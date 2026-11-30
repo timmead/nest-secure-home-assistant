@@ -1,0 +1,4 @@
+# Pinned third-party sources. Change only on a deliberate upstream bump.
+UPSTREAM_REPO=https://github.com/osahum/nest-secure-resurrection.git
+UPSTREAM_COMMIT=5da33b4a7cf26105ab09ab79401a5bfcfd89e8a5
+OPENWEAVE_COMMIT=e3c8ca3d416a2e1687d6f5b7cec0b7d0bf1e590e

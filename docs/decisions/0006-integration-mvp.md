@@ -8,7 +8,7 @@ Plan 3 builds the Home Assistant integration against the simulator (upstream's r
 
 ## Decision
 
-- **The service user is created only when the Guard already has a user.** On an unprovisioned app `GET /users` is empty, and the first user created becomes the owner, so creating ours first would make it the owner.
+- **The service user is created only when the Guard has an owner, the user with `dict_key` 1.** Upstream gives a new user the smallest free `dict_key` and treats `dict_key` 1 as the owner. On an unprovisioned app `GET /users` is empty, and after the owner is deleted `dict_key` 1 is free, so in both cases ours would become the owner. Without an owner, arm and disarm without a code are unavailable and a warning is logged once.
 - **Arm also sends the service passcode when no code is given.** History then reads "Home Assistant" and not "Owner".
 - **A 60 s consistency refresh runs alongside the stream, and motion expiry is computed locally.** The `online` flag going stale is never pushed, and `last_motion_utc` is enough to expire motion without another request.
 - **One config entry, `unique_id = "secure_alarm_companion"`, and the manifest does not set `single_config_entry`.** That flag would abort rediscovery before `async_step_hassio` runs, so a reinstalled app's new token could never reach the entry.
@@ -25,6 +25,6 @@ Plan 3 builds the Home Assistant integration against the simulator (upstream's r
 
 ## Consequences
 
-- Code-less disarm needs an enrolled Guard with at least one user.
+- Code-less arm and disarm need an enrolled Guard with an owner (`dict_key` 1).
 - The service passcode is also a keypad code (spec §6.3).
 - Detect temperature is the battery temperature reading (`battery_temperature_c`), the only temperature upstream exposes.

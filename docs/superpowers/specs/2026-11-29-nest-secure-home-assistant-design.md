@@ -209,7 +209,7 @@ Domain `secure_alarm_companion`, `iot_class: local_push`, `integration_type: hub
 
 - **Config flow:** `hassio` discovery (host, port, token from the app), manual `user` step for servers run outside Home Assistant, `reauth`, `reconfigure`.
 - One entry, `unique_id` = the domain. Rediscovery updates host, port and token (a reinstalled app has a new token). Reconfigure is deferred to plan 6.
-- **Data:** one coordinator, pushed by the SSE event stream, with a 60 s consistency refresh because `online` staleness and motion end are never pushed. The app state sensor polls the controller every 30 s. It holds an SSE connection, replaces its snapshot on each `state` event, refetches on reconnect, and expires motion locally with timers. Guard `online: false` or a lost stream marks entities unavailable.
+- **Data:** one coordinator, pushed by the SSE event stream, with a 60 s consistency refresh because `online` staleness and motion end are never pushed. The coordinator holds an SSE connection, replaces its snapshot on each `state` event, refetches on reconnect, and expires motion locally with timers. The app state sensor polls the controller every 30 s. Guard `online: false` or a lost stream marks entities unavailable.
 - **Diagnostics** with tokens, serials, tag IDs and passcode lengths redacted.
 
 ### 6.2 Devices and entities
@@ -249,7 +249,7 @@ The API requires a passcode to disarm, and code-less disarm is a requirement so 
 - **A code is supplied** (keypad card, service call): passed through; the action is attributed to that passcode's owner.
 - **No code is supplied:** the integration uses its own service user.
 
-**Service user.** Once the Guard has at least one user, the integration calls `POST /api/v1/users` to create a user named "Home Assistant" with role "Service", an always-active schedule and a random 8-digit passcode from a cryptographic source. The passcode and the returned user ID are stored in the config entry and never shown. The integration removes the user when the integration is removed. History then reads "Disarmed by Home Assistant". It waits for an existing user because the first user created becomes the owner. Arm without a code also uses it, so history is attributed to Home Assistant (ADR 0006).
+**Service user.** Once the Guard has an owner (the user with `dict_key` 1), the integration calls `POST /api/v1/users` to create a user named "Home Assistant" with role "Service", an always-active schedule and a random 8-digit passcode from a cryptographic source. The passcode and the returned user ID are stored in the config entry and never shown. The integration removes the user when the integration is removed; this is best effort, and if the app is unreachable at removal a warning asks the user to remove the "Home Assistant" user in the app. History then reads "Disarmed by Home Assistant". It waits for the owner because upstream gives a new user the smallest free `dict_key` and treats `dict_key` 1 as the owner: on an empty Guard, or after the owner is deleted, the user created would become the owner. Until there is an owner, arm and disarm without a code are unavailable. Arm without a code also uses it, so history is attributed to Home Assistant (ADR 0006).
 
 - If the user is missing or its passcode is rejected, the integration recreates it and raises a repair notice.
 - A "rotate service passcode" action is offered in the options flow.

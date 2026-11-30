@@ -142,22 +142,31 @@ def _array(tag: int, *items: bytes) -> bytes:
     return bytes([0x36, tag]) + b"".join(items) + b"\x18"
 
 
-def security_event_notify(mode: int, state: int, ts_ms: int, actor_uid: int | None = None) -> str:
+def security_event_notify(
+    mode: int, state: int, ts_ms: int, actor: tuple[int, bytes] | None = None
+) -> str:
     """WDM NotificationRequest hex carrying one 0x235a0303 arm-transition event.
 
-    Layout mirrors what upstream's parse_wdm_notification reads: tag 23 holds the
-    event list; each event has profile (15), event_type (17), timestamp_ms (12)
-    and data (50). Data tag 1 is the arm mode, tag 5 the arm state, and tag 3 the
-    actor (method code 1 plus a 2-byte header and little-endian user id).
+    PROVENANCE: these event bytes are SYNTHETIC. They mirror what upstream's
+    decoder (parse_wdm_notification / _format_event_record in wyse_guard_api.py)
+    reads; they are not a capture from a real Guard. Reconcile them with a real
+    Guard's events in plan 4 / spike S1.
+
+    Layout: tag 23 holds the event list; each event has profile (15), event_type
+    (17), timestamp_ms (12) and data (50). Data tag 1 is the arm mode, tag 5 the
+    arm state, and tag 3 the actor: (method code, 10-byte blob), the blob being a
+    2-byte header plus the little-endian user id. The actor is whatever the arm
+    command carried (upstream sends method 4, which it labels "Nest Tag").
     """
-    actor = b""
-    if actor_uid is not None:
-        actor = _struct(3, _uint(1, 3, 1), _bytes(2, b"\x00\x00" + actor_uid.to_bytes(8, "little")))
+    actor_tlv = b""
+    if actor is not None:
+        method, blob = actor
+        actor_tlv = _struct(3, _uint(1, method, 1), _bytes(2, blob))
     event = _struct(
         None,
         _uint(15, ARM_EVENT_PROFILE, 4),
         _uint(17, 1, 1),
         _uint(12, ts_ms, 8),
-        _struct(50, _uint(1, mode, 1), _uint(5, state, 1), actor),
+        _struct(50, _uint(1, mode, 1), _uint(5, state, 1), actor_tlv),
     )
     return _struct(None, _array(23, event)).hex()

@@ -11,11 +11,19 @@ for role in directory pairing gateway; do
     || { echo "FAIL: ${role} never logged ready"; exit 1; }
 done
 for port in 11095 11096 11097; do
-  python3 - "$port" <<'PY' || { echo "FAIL: nothing accepting TCP on $1"; exit 1; }
+  python3 - "$port" <<'PY' || { echo "FAIL: nothing accepting TCP on ${port}"; exit 1; }
 import socket, sys
 socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3).close()
 PY
 done
-docker exec sac-s2 ip -6 addr show dev service-tun0 | grep -q "inet6 fd" \
-  || { echo "FAIL: service-tun0 has no ULA address"; exit 1; }
+# ADR 0001: upstream's start_v2_containers() requires non-tentative service-tun0
+# ULAs <fd... fabric prefix>:5:1ab4:3002:0 + :11 :12 :10 :3 :5.
+tun="$(docker exec sac-s2 ip -6 addr show dev service-tun0)"
+if grep -q tentative <<<"$tun"; then
+  echo "FAIL: service-tun0 has tentative addresses"; exit 1
+fi
+for suffix in :11 :12 :10 :3 :5; do
+  grep -Eq "inet6 fd[0-9a-f:]*:5:1ab4:3002:0${suffix}/" <<<"$tun" \
+    || { echo "FAIL: service-tun0 missing ULA suffix ${suffix}"; exit 1; }
+done
 echo S2-OK

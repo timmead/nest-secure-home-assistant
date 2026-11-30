@@ -10,7 +10,24 @@ from pathlib import Path
 from . import fixtures
 
 ARM_PROFILE = "0x235a0303"
+# PROVENANCE: the security events this simulator emits are SYNTHETIC. They are
+# built to match what upstream's decoder reads and echo the actor carried by the
+# arm command (as upstream's _build_arm_command_args_hex encodes it). They are
+# not a capture from a real Guard; reconcile with one in plan 4 / spike S1.
 KEEPALIVE_S = 30.0
+
+
+def parse_arm_actor(args_tlv_hex: str) -> tuple[int, bytes] | None:
+    """Decode (method, 10-byte blob) from upstream's arm args: {1: mode, 2: {1: method, 2: blob}}."""
+    try:
+        raw = bytes.fromhex(args_tlv_hex)
+    except ValueError:
+        return None
+    # 15 | 24 01 <mode> | 35 02 | 24 01 <method> | 30 02 0a <blob 10> | 18 | 18
+    if len(raw) < 20 or raw[4:6] != b"\x35\x02" or raw[6:8] != b"\x24\x01" \
+            or raw[9:12] != b"\x30\x02\x0a":
+        return None
+    return raw[8], raw[12:22]
 
 
 def atomic_write_json(path: Path, payload: dict) -> None:
@@ -30,6 +47,7 @@ class SimGateway:
         self._mode = 1
         self._state = 1
         self._armed_at: float | None = None
+        self._actor: tuple[int, bytes] | None = None  # actor of the last arm command
         self._deltas: list[dict] = []
         self._last_write = 0.0
         self._stop = threading.Event()
@@ -71,7 +89,9 @@ class SimGateway:
             return  # half-written; retry on the next tick
         self.command_file.unlink(missing_ok=True)
         if cmd.get("profile_id") == ARM_PROFILE:
-            self._apply_arm(int(cmd["args_tlv_hex"][6:8], 16))
+            args = cmd["args_tlv_hex"]
+            self._actor = parse_arm_actor(args)
+            self._apply_arm(int(args[6:8], 16))
         atomic_write_json(
             self.result_file,
             {
@@ -99,11 +119,14 @@ class SimGateway:
         self._write_state()
 
     def _record_event(self, mode: int, state: int) -> None:
-        """Append an arm-transition event to the WDM deltas, as the real Guard does."""
+        """Append a synthetic arm-transition event to the WDM deltas.
+
+        The actor is the one from the command that started arming, also for the
+        exit-delay completion (ARMING -> ARMED), which has no command of its own.
+        """
         ts_ms = int(time.time() * 1000)
         self._deltas.append({
             "seq": len(self._deltas) + 2,  # seq 1 is the initial notify
             "ts_utc": fixtures.utc_now(),
-            "hex": fixtures.security_event_notify(
-                mode, state, ts_ms, actor_uid=int(fixtures.GUARD_NODE_ID, 16)),
+            "hex": fixtures.security_event_notify(mode, state, ts_ms, actor=self._actor),
         })

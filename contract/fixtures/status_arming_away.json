@@ -15,7 +15,7 @@
       "battery_degraded": false,
       "battery_health": "OK",
       "battery_health_reason": null,
-      "battery_measured_utc": "<volatile>",
+      "battery_measured_utc": null,
       "battery_resistance_ohm": null,
       "battery_resistance_raw": null,
       "battery_status": "OK",
@@ -73,7 +73,7 @@
     "where_id": null
   },
   "exit_allowance_sec": 60,
-  "expected_arm_time_ms": "<volatile>",
+  "expected_arm_time_ms": null,
   "google_assistant_setup": false,
   "guard_options": {
     "arming_requires_auth": false,
@@ -105,7 +105,7 @@
     "charging": true
   },
   "prealarm_duration_sec": 30,
-  "prealarm_end_time_ms": "<volatile>",
+  "prealarm_end_time_ms": null,
   "remote_control_supported": true,
   "server_ts_utc": "<volatile>",
   "settings": {
@@ -121,7 +121,7 @@
     "fresh": true,
     "keepalive_count": 0,
     "key_id": "0x2e2f",
-    "last_keepalive_utc": "<volatile>",
+    "last_keepalive_utc": null,
     "last_notify_utc": "<volatile>",
     "notify_count": 0,
     "service_endpoint_id": "18b4300200000003",

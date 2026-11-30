@@ -25,7 +25,7 @@ _VOLATILE_KEY = re.compile(r"(_utc|_ms)$|^age_seconds$")
 def normalise(value):
     if isinstance(value, dict):
         return {
-            k: VOLATILE if _VOLATILE_KEY.search(k) and not isinstance(v, (dict, list)) else normalise(v)
+            k: VOLATILE if _VOLATILE_KEY.search(k) and v is not None and not isinstance(v, (dict, list)) else normalise(v)
             for k, v in value.items()
         }
     if isinstance(value, list):

@@ -16,11 +16,13 @@ EXPECTED = {
 def test_normalise_masks_volatile_values():
     raw = {"arm_mode": "DISARMED", "server_ts_utc": "2026-01-01T00:00:00Z",
            "subscription": {"age_seconds": 3, "timeout_sec": 120},
-           "detects": [{"last_seen_utc": "x", "node_id": "n"}], "id": "user_1"}
+           "detects": [{"last_seen_utc": "x", "node_id": "n"}], "id": "user_1",
+           "expected_arm_time_ms": None, "prealarm_end_time_ms": None, "x_utc": None}
     assert normalise(raw) == {
         "arm_mode": "DISARMED", "server_ts_utc": "<volatile>",
         "subscription": {"age_seconds": "<volatile>", "timeout_sec": 120},
         "detects": [{"last_seen_utc": "<volatile>", "node_id": "n"}], "id": "user_1",
+        "expected_arm_time_ms": None, "prealarm_end_time_ms": None, "x_utc": None,
     }
 
 

@@ -159,6 +159,9 @@ Guard CA, a device cert for node `18b430000000a001`, a token from
     the default `0x18b4300000000001` and ignores a real Guard.
   - `WYSE_GATEWAY_PORT`/`WYSE_PAIRING_PORT` are the *advertised host* ports;
     `WYSE_LISTEN_PORT` is the *in-container* port. They differ for the gateway.
+    `WYSE_GATEWAY_PORT` must always be set explicitly: upstream's unset default (11098)
+    equals the directory's in-container listen port and is not published on the host,
+    so a missing value would fail silently.
   - The service config's directory endpoint is `<HA host LAN IP>:11095`
     (`create_owner_pki_v2.py --directory-host`).
   - A supervisor must run the three processes and exit (or restart) if any one dies.

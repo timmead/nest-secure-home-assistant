@@ -3,8 +3,9 @@
 # Upstream's openweave-core.patch copies the file in but never lists it.
 #
 # Copyright (c) 2026 Secure Alarm Companion contributors
-# Licensed under the Apache License, Version 2.0; derived from OpenWeave
-# (src/test-apps/Makefile.am). See NOTICE.
+# Licensed under the Apache License, Version 2.0. Derived from OpenWeave
+# (src/test-apps/Makefile.am; Copyright (c) 2019-2020 Google LLC,
+# Copyright (c) 2013-2018 Nest Labs, Inc.). See NOTICE.
 #
 diff --git a/src/test-apps/Makefile.am b/src/test-apps/Makefile.am
 --- a/src/test-apps/Makefile.am

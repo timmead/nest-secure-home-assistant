@@ -1,6 +1,8 @@
 # Secure Alarm Companion: build of the upstream OpenWeave owner service.
 # Build context: the repository root (for upstream.lock).
 # The build steps follow upstream's server/Dockerfile (Apache-2.0); see NOTICE.
+# This file is licensed under the Apache License, Version 2.0, as a derivative of
+# that Dockerfile (see NOTICE); the rest of this repository is MIT.
 
 FROM ubuntu:22.04 AS builder
 ENV DEBIAN_FRONTEND=noninteractive

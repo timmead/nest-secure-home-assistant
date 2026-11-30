@@ -5,7 +5,7 @@
       "battery_degraded": false,
       "battery_health": "OK",
       "battery_health_reason": null,
-      "battery_measured_utc": "<volatile>",
+      "battery_measured_utc": null,
       "battery_resistance_ohm": null,
       "battery_resistance_raw": null,
       "battery_status": "OK",

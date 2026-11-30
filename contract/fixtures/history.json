@@ -8,7 +8,7 @@
       "kind": "ARMED_HOME",
       "profile_id": "0x235a0303",
       "severity": "info",
-      "subtitle": "Owner via Passcode",
+      "subtitle": "Owner via Nest Tag",
       "title": "Armed: Home and Guarding",
       "ts_ms": "<volatile>",
       "ts_utc": "<volatile>"
@@ -21,7 +21,7 @@
       "kind": "ARMED_HOME",
       "profile_id": "0x235a0303",
       "severity": "info",
-      "subtitle": "Owner via Passcode",
+      "subtitle": "Owner via Nest Tag",
       "title": "Arming started: Home and Guarding",
       "ts_ms": "<volatile>",
       "ts_utc": "<volatile>"
@@ -34,7 +34,7 @@
       "kind": "DISARMED",
       "profile_id": "0x235a0303",
       "severity": "info",
-      "subtitle": "Disarmed by Owner via Passcode",
+      "subtitle": "Disarmed by Owner via Nest Tag",
       "title": "Security set to Off",
       "ts_ms": "<volatile>",
       "ts_utc": "<volatile>"
@@ -47,7 +47,7 @@
       "kind": "ARMED_AWAY",
       "profile_id": "0x235a0303",
       "severity": "info",
-      "subtitle": "Owner via Passcode",
+      "subtitle": "Owner via Nest Tag",
       "title": "Armed: Away and Guarding",
       "ts_ms": "<volatile>",
       "ts_utc": "<volatile>"
@@ -60,7 +60,7 @@
       "kind": "ARMED_AWAY",
       "profile_id": "0x235a0303",
       "severity": "info",
-      "subtitle": "Owner via Passcode",
+      "subtitle": "Owner via Nest Tag",
       "title": "Arming started: Away and Guarding",
       "ts_ms": "<volatile>",
       "ts_utc": "<volatile>"

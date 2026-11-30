@@ -1,0 +1,57 @@
+"""Push coordinator: the Guard snapshot from the app's event stream."""
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import SacAuthError, SacClient, SacConnectionError, SacError
+from .const import CONSISTENCY_REFRESH, DOMAIN, LOGGER
+
+STATUS_EVENTS = ("state", "arm_change")  # both carry the full normalised status
+MAX_BACKOFF_S = 30.0
+
+
+class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
+    """Holds the latest status. None means the app has no Guard yet (spec §5.6)."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: SacClient) -> None:
+        super().__init__(hass, LOGGER, config_entry=entry, name=DOMAIN,
+                         update_interval=CONSISTENCY_REFRESH)
+        self.client = client
+
+    async def _async_update_data(self) -> dict[str, Any] | None:
+        try:
+            return await self.client.get_status()
+        except SacAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except SacError as err:
+            raise UpdateFailed(str(err)) from err
+
+    @callback
+    def async_start_stream(self) -> None:
+        self.config_entry.async_create_background_task(
+            self.hass, self._run_stream(), f"{DOMAIN} event stream")
+
+    async def _run_stream(self) -> None:
+        backoff = 1.0
+        while True:
+            try:
+                async for name, payload in self.client.events():
+                    backoff = 1.0
+                    if name in STATUS_EVENTS and isinstance(payload, dict):
+                        self.async_set_updated_data(payload)
+                raise SacConnectionError("event stream closed by the app")
+            except SacAuthError:
+                self.config_entry.async_start_reauth(self.hass)
+                return
+            except SacError as err:
+                LOGGER.debug("event stream: %s; reconnecting in %.0f s", err, backoff)
+                self.async_set_update_error(UpdateFailed(str(err)))
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, MAX_BACKOFF_S)
+            await self.async_refresh()  # catch up; the stream's first frame follows anyway

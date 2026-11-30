@@ -1,0 +1,4 @@
+# Build context allow-list: only what the Dockerfile copies.
+*
+!upstream.lock
+!app/secure_alarm_companion/

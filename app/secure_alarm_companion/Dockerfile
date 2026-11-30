@@ -37,7 +37,10 @@ RUN . /build/upstream.lock \
          && git -C "third_party/${dep}/repo" checkout -q --detach FETCH_HEAD; \
        done
 
-# 3. Apply upstream's patches and add its sources.
+# 3. Apply upstream's patches and add its sources, then our build fix
+# (docs/decisions/0002-amd64-build.md: compile MockTunnelServer.cpp into
+# mock_device). Both touch Makefile.am, so bootstrap runs once, after both.
+COPY app/secure_alarm_companion/patches/ /build/sac-patches/
 RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEnrollment.cpp \
        upstream/server/patches/MockTunnelServer.cpp openweave-src/src/test-apps/ \
     && mkdir owner-service \
@@ -45,12 +48,6 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
           upstream/server/owner-service/wyse_owner_service_v2.mk owner-service/ \
     && cd openweave-src \
     && git apply /build/upstream/server/patches/openweave-core.patch \
-    && ./bootstrap
-
-# 3b. Our own build fix (see docs/decisions/0002-amd64-build.md): compile
-# MockTunnelServer.cpp into mock_device, then regenerate the build system.
-COPY app/secure_alarm_companion/patches/ /build/sac-patches/
-RUN cd openweave-src \
     && git apply /build/sac-patches/mock-device-tunnel-server.patch \
     && ./bootstrap
 
@@ -81,12 +78,17 @@ RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
 FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 libsqlite3-0 iproute2 python3 \
+    libstdc++6 libsqlite3-0 iproute2 python3 python3-six \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/owner-service/owner-service-v2 /usr/local/bin/owner-service-v2
 COPY --from=builder /build/openweave-build/src/tools/weave/weave /usr/local/bin/weave
-COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/openweave-python/openweave
-COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/openweave-python/openweave/_WeaveDeviceMgr.so
 COPY --from=builder /build/upstream/server/owner-service/*.py /opt/sac/upstream/owner-service/
-COPY --from=builder /build/upstream/server/enrollment/*.py /opt/sac/upstream/enrollment/
+# Upstream's install layout (NSR_INSTALL_DIR default): enrollment scripts with
+# the openweave package beside them. Upstream scripts put this directory on
+# sys.path themselves.
+COPY --from=builder /build/upstream/server/enrollment/*.py /opt/nest-guard-enrollment/
+COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/nest-guard-enrollment/openweave
+COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
+# Upstream's hard-coded data root resolves into the app's /data volume.
+RUN ln -s /data/nest-guard-controller /var/lib/nest-guard-controller

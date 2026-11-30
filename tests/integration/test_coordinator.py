@@ -1,5 +1,10 @@
+import asyncio
+from unittest.mock import Mock, patch
+
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+
+from custom_components.secure_alarm_companion.api import SacAuthError, SacConnectionError
 
 from .conftest import make_entry, wait_for
 
@@ -29,7 +34,7 @@ async def test_no_guard_then_guard_appears(hass, empty_sim):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_stream_loss_marks_failure_and_recovers(hass, sim, tmp_path):
+async def test_stream_loss_marks_failure(hass, sim):
     entry = make_entry(sim)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -56,3 +61,54 @@ async def test_app_unreachable_is_retried(hass, sim):
     entry.add_to_hass(hass)
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def _setup_with_first_failure(hass, sim, exc):
+    entry = make_entry(sim)
+    entry.add_to_hass(hass)
+    # setup starts the stream; patch the client class method so the first call fails
+    from custom_components.secure_alarm_companion.api import SacClient
+    real = SacClient.events
+    calls = []
+
+    def events(self):
+        calls.append(1)
+        if len(calls) == 1:
+            raise exc
+        return real(self)
+
+    with patch.object(SacClient, "events", events):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        coordinator = entry.runtime_data.coordinator
+        await wait_for(hass, lambda: not coordinator.last_update_success, timeout=5)
+        await wait_for(hass, lambda: coordinator.last_update_success and coordinator.data, timeout=15)
+        assert len(calls) >= 2
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_stream_recovers_after_connection_error(hass, sim):
+    await _setup_with_first_failure(hass, sim, SacConnectionError("boom"))
+
+
+async def test_stream_survives_unexpected_exception(hass, sim, caplog):
+    await _setup_with_first_failure(hass, sim, ValueError("bad frame"))
+    assert "event stream failed unexpectedly" in caplog.text
+
+
+async def test_stream_auth_error_starts_reauth_and_ends_loop(hass, sim):
+    from custom_components.secure_alarm_companion.api import SacClient
+    entry = make_entry(sim)
+    entry.add_to_hass(hass)
+    calls = []
+
+    def events(self):
+        calls.append(1)
+        raise SacAuthError("nope")
+
+    with patch.object(SacClient, "events", events), \
+            patch.object(type(entry), "async_start_reauth", Mock()) as reauth:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await wait_for(hass, lambda: reauth.called)
+        await asyncio.sleep(1.5)
+        assert len(calls) == 1
+        assert await hass.config_entries.async_unload(entry.entry_id)

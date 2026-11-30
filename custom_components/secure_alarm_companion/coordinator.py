@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -39,10 +40,14 @@ class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
 
     async def _run_stream(self) -> None:
         backoff = 1.0
+        failing = False
         while True:
             try:
                 async for name, payload in self.client.events():
                     backoff = 1.0
+                    if failing:
+                        failing = False
+                        LOGGER.info("event stream recovered")
                     if name in STATUS_EVENTS and isinstance(payload, dict):
                         self.async_set_updated_data(payload)
                 raise SacConnectionError("event stream closed by the app")
@@ -50,8 +55,17 @@ class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
                 self.config_entry.async_start_reauth(self.hass)
                 return
             except SacError as err:
-                LOGGER.debug("event stream: %s; reconnecting in %.0f s", err, backoff)
+                self._log_stream_failure(failing, "event stream: %s; reconnecting in %.0f s", err, backoff)
+                failing = True
                 self.async_set_update_error(UpdateFailed(str(err)))
+            except Exception as err:  # noqa: BLE001 - the loop must survive anything but cancellation
+                LOGGER.exception("event stream failed unexpectedly; reconnecting")
+                failing = True
+                self.async_set_update_error(UpdateFailed(type(err).__name__))
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, MAX_BACKOFF_S)
             await self.async_refresh()  # catch up; the stream's first frame follows anyway
+
+    @staticmethod
+    def _log_stream_failure(repeat: bool, msg: str, *args: object) -> None:
+        LOGGER.log(logging.DEBUG if repeat else logging.WARNING, msg, *args)

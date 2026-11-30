@@ -94,3 +94,14 @@ def test_subprocess_runner_raises_with_output(tmp_path):
     with pytest.raises(StagingError, match="boom"):
         staging.subprocess_runner([sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"], None)
     staging.subprocess_runner([sys.executable, "-c", "pass"], {"X": "1"})
+
+
+def test_copy_replaces_stale_tmp_and_applies_mode(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.write_bytes(b"key")
+    stale = tmp_path / "dst.tmp"
+    stale.write_bytes(b"old")
+    os.chmod(stale, 0o666)
+    staging._copy(src, dst, 0o600)
+    assert dst.read_bytes() == b"key" and stat.S_IMODE(os.stat(dst).st_mode) == 0o600
+    assert not stale.exists()

@@ -140,3 +140,20 @@ def test_provision_unexpected_error_is_a_500(serve):
     status, _, body = call(serve(ingress=True, stage_fn=missing) + "/controller/v1/provision", "POST",
                            {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
     assert status == 500 and "/data/missing" in json.loads(body)["error"]
+
+
+def test_provision_with_a_corrupt_record_is_a_500_not_a_400(serve, layout):
+    layout.provisioning_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.provisioning_file.write_text("")
+    status, _, body = call(serve(ingress=True) + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
+    assert status == 500 and "unreadable" in json.loads(body)["error"]
+
+
+def test_handler_has_a_socket_timeout():
+    from sac_controller import server as srv_mod
+    srv = srv_mod.make_server(None, host="127.0.0.1", port=0, token_reader=lambda: "x")
+    try:
+        assert srv.RequestHandlerClass.timeout == 30
+    finally:
+        srv.server_close()

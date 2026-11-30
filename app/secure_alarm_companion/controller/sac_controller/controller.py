@@ -10,7 +10,7 @@ from . import __version__, provisioning, staging
 from .lifecycle import State, derive_state, tunnel_problems
 from .options import Options, advertise_host_problem
 from .paths import Layout
-from .provisioning import Provisioning, normalise_id
+from .provisioning import CorruptRecord, Provisioning, normalise_id
 
 log = logging.getLogger("sac.controller")
 
@@ -33,6 +33,12 @@ class NotReady(ProvisionError):
 
 class ProvisionFailed(ProvisionError):
     status = 500
+
+
+def _corrupt_message(err: Exception) -> str:
+    return (f"The provisioning record is unreadable ({err}); the Guard cannot be served. "
+            "Restore the app's data from a backup or reinstall the app; re-provisioning "
+            "arrives in a later version.")
 
 
 class Controller:
@@ -59,7 +65,11 @@ class Controller:
                 node, fabric = normalise_id(guard_node_id), normalise_id(fabric_id)
             except ValueError as err:
                 raise InvalidRequest(str(err)) from None
-            if provisioning.load(self._layout) is not None:
+            try:
+                existing = provisioning.load(self._layout)
+            except CorruptRecord as err:
+                raise ProvisionFailed(_corrupt_message(err)) from None
+            if existing is not None:
                 raise AlreadyProvisioned("This app is already provisioned. Re-provisioning "
                                          "arrives in a later version.")
             host = self._options_loader().advertise_host
@@ -82,7 +92,11 @@ class Controller:
         opts = self._options_loader()
         health = self._probe_health()  # blocking I/O: no lock held
         with self._lock:
-            record = provisioning.load(self._layout)
+            corrupt: Optional[str] = None
+            try:
+                record = provisioning.load(self._layout)
+            except CorruptRecord as err:
+                record, corrupt = None, _corrupt_message(err)
             staged = staging.is_staged(self._layout)
             if record is not None and self._provisioned_at is None:
                 self._provisioned_at = self._clock()  # provisioned before this boot
@@ -94,9 +108,12 @@ class Controller:
             if record is not None and connected and not self._layout.enrolled_file.exists():
                 provisioning.mark_enrolled(self._layout)
                 log.info("guard connected; state is ENROLLED")
-            state, problems = derive_state(
-                provisioning=record, advertise_host=opts.advertise_host, staged=staged,
-                enrolled=self._layout.enrolled_file.exists(), tunnel_problems=tunnel)
+            if corrupt is not None:
+                state, problems = State.FAULT, [corrupt]
+            else:
+                state, problems = derive_state(
+                    provisioning=record, advertise_host=opts.advertise_host, staged=staged,
+                    enrolled=self._layout.enrolled_file.exists(), tunnel_problems=tunnel)
             if state is State.FAULT and self._last_state is not State.FAULT:
                 for p in problems:
                     log.error("FAULT: %s", p)

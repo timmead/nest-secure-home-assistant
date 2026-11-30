@@ -55,3 +55,17 @@ def test_advertise_host_problem():
     assert advertise_host_problem("fd00::1") is not None
     assert advertise_host_problem("1.2.3") is not None
     assert advertise_host_problem("bad host") is not None
+
+
+def test_unreadable_options_use_defaults(tmp_path, monkeypatch, caplog):
+    p = tmp_path / "options.json"
+    p.write_text("{}")
+
+    def denied(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(type(p), "read_text", denied)
+    opts = load_options(p)
+    assert opts == Options(advertise_host="", log_level="info")
+    assert advertise_host_problem(opts.advertise_host) is not None
+    assert "cannot read" in caplog.text

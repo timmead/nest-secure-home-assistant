@@ -30,6 +30,7 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "sac-controller"
+        timeout = 30  # idle or stalled connections must not pin a thread forever
 
         def log_message(self, fmt, *args):  # quiet; never logs headers or bodies
             pass
@@ -89,16 +90,22 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
             if length > MAX_BODY:
                 self.close_connection = True
                 return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Body too large"})
+            # Only the parse is inside "except ValueError": nothing the controller
+            # raises may be reported as a malformed body.
             try:
                 body = json.loads(self.rfile.read(length) or b"null")
+            except OSError:  # the client stalled past the socket timeout
+                self.close_connection = True
+                return self._json(HTTPStatus.REQUEST_TIMEOUT, {"error": "Request timed out"})
+            except ValueError:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
+            try:
                 if not isinstance(body, dict):
                     raise InvalidRequest("Body must be a JSON object")
                 node, fabric = body.get("guard_node_id"), body.get("fabric_id")
                 if not isinstance(node, str) or not isinstance(fabric, str):
                     raise InvalidRequest("guard_node_id and fabric_id are required strings")
                 return self._json(HTTPStatus.OK, controller.provision(node, fabric))
-            except ValueError:
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
             except ProvisionError as err:
                 return self._json(err.status, {"error": str(err)})
 

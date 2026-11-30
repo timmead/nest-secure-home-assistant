@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("sac.options")
 
 DEFAULT_OPTIONS_FILE = Path("/data/options.json")
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -22,6 +25,10 @@ def load_options(path: Path = DEFAULT_OPTIONS_FILE) -> Options:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        raw = {}
+    except PermissionError as err:
+        # Same outcome as a missing file: advertise_host shows as not set.
+        log.error("cannot read %s (%s); using defaults", path, err)
         raw = {}
     return Options(
         advertise_host=str(raw.get("advertise_host") or "").strip(),

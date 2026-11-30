@@ -94,3 +94,22 @@ def test_wait_for_provisioning_blocks_until_staged(layout, tmp_path):
 def test_exec_role_rejects_unknown_role():
     with pytest.raises(SystemExit):
         exec_role.main(["nonsense"])
+
+
+def test_wait_for_provisioning_survives_a_corrupt_record(layout, tmp_path, capsys):
+    layout.provisioning_file.parent.mkdir(parents=True)
+    layout.provisioning_file.write_text("")  # torn: created, never written
+    sleeps = []
+
+    def sleep(s):
+        sleeps.append(s)
+        if len(sleeps) == 3:  # still corrupt after several polls: it must keep waiting
+            provisioning.save(layout, PROV)
+            fake_identity(layout)
+            from sac_controller.staging import stage
+            stage(layout, enrollment_dir=tmp_path, run=Recorder(layout))
+
+    assert exec_role.wait_for_provisioning(layout, "gateway", sleep=sleep) == PROV
+    assert len(sleeps) == 3
+    out = capsys.readouterr().out
+    assert out.count("provisioning record is unreadable") == 1  # logged once

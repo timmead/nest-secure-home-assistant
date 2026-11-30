@@ -1,8 +1,8 @@
 """s6 entry point for one long-running service.
 
-Runs as root only long enough to wait for provisioning, then execs setpriv,
-which drops to the sac user before the service starts. Never exits while waiting,
-because any exit of a longrun stops the container (spec §5.2).
+Runs as root while waiting for provisioning (it only polls files), then execs
+setpriv, which drops to the sac user before the service starts. Never exits while
+waiting, because any exit of a longrun stops the container (spec §5.2).
 """
 from __future__ import annotations
 
@@ -13,15 +13,24 @@ from typing import Callable, NoReturn
 
 from . import provisioning, staging
 from .paths import ROLES, Layout
-from .provisioning import Provisioning
+from .provisioning import CorruptRecord, Provisioning
 from .roles import guard_api_command, role_argv, role_env
 
 
 def wait_for_provisioning(layout: Layout, role: str, *, sleep: Callable[[float], None] = time.sleep,
                           poll_s: float = 2.0) -> Provisioning:
     announced = False
+    corrupt_reported = False
     while True:
-        record = provisioning.load(layout)
+        try:
+            record = provisioning.load(layout)
+        except CorruptRecord as err:
+            if not corrupt_reported:
+                print(f"[sac] {role}: the provisioning record is unreadable ({err}); waiting",
+                      flush=True)
+                corrupt_reported = True
+            sleep(poll_s)
+            continue
         if record is not None and staging.is_staged(layout):
             return record
         if not announced:

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
 from .paths import Layout
+from .provisioning import fsync_dir
 
 ENDPOINTS = {
     "directory": "18b4300200000001",
@@ -56,9 +57,16 @@ def generate_pki(layout: Layout, advertise_host: str, *, pki_script: Path, weave
 
 def _copy(src: Path, dst: Path, mode: int) -> None:
     tmp = dst.with_name(dst.name + ".tmp")
+    tmp.unlink(missing_ok=True)  # a stale file would keep its old mode
     shutil.copyfile(src, tmp)
     os.chmod(tmp, mode)
+    fd = os.open(tmp, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     os.replace(tmp, dst)
+    fsync_dir(dst.parent)
 
 
 def _plan(layout: Layout) -> list[tuple[Path, Path, int]]:

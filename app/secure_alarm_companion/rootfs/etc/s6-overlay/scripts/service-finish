@@ -5,6 +5,8 @@
 if [ "$1" -eq 256 ]; then code=$((128 + $2)); else code="$1"; fi
 if [ "$code" -ne 0 ]; then
   echo "[sac] service exited with code $code; stopping the app" >&2
-  echo "$code" > /run/s6-linux-init-container-results/exitcode
+  # Keep the first failure: siblings stopped by the halt exit 143 and must not overwrite it.
+  results=/run/s6-linux-init-container-results/exitcode
+  if [ ! -s "$results" ] || [ "$(cat "$results")" = 0 ]; then echo "$code" > "$results"; fi
   exec /run/s6/basedir/bin/halt
 fi

@@ -9,6 +9,7 @@ NAME=sac-ct
 NET=sac-ct-net
 APP_IP=172.30.33.10
 DATA="$(mktemp -d)"
+chmod 0755 "$DATA"  # a Supervisor-created /data, not mktemp's 0700
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true

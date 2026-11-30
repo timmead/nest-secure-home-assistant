@@ -26,3 +26,13 @@ def test_short_token_is_replaced(layout):
     layout.token_file.parent.mkdir(parents=True)
     layout.token_file.write_text("short\n")
     assert len(ensure_token(layout.token_file)) == 64
+
+
+def test_token_write_replaces_stale_tmp_with_mode_0600(layout):
+    layout.token_file.parent.mkdir(parents=True)
+    stale = layout.token_file.with_name(layout.token_file.name + ".tmp")
+    stale.write_text("old")
+    os.chmod(stale, 0o666)
+    ensure_token(layout.token_file)
+    assert stat.S_IMODE(os.stat(layout.token_file).st_mode) == 0o600
+    assert not stale.exists()

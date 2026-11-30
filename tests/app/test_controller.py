@@ -226,3 +226,24 @@ def test_health_probe_runs_outside_the_lock(layout):
     c.refresh()
     c.refresh()
     assert seen["other_thread_finished"] is True
+
+
+def _corrupt(layout):
+    layout.provisioning_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.provisioning_file.write_text('{"guard_node_id": "18b4')
+
+
+def test_refresh_reports_a_corrupt_record_as_fault(layout, tmp_path):
+    c, *_ = make(layout, tmp_path)
+    _corrupt(layout)
+    snap = c.refresh()
+    assert snap["state"] == "FAULT"
+    assert snap["problems"][0].startswith("The provisioning record is unreadable (")
+    assert snap["guard_node_id"] is None
+
+
+def test_provision_with_a_corrupt_record_is_a_500(layout, tmp_path):
+    c, *_ = make(layout, tmp_path)
+    _corrupt(layout)
+    with pytest.raises(ProvisionFailed, match="unreadable"):
+        c.provision("18b430000000a001", FABRIC)

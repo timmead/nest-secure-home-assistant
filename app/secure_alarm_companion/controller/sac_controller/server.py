@@ -1,0 +1,112 @@
+"""Ingress page and controller HTTP API.
+
+Ingress requests arrive only from 172.30.32.2 (the Supervisor's proxy, which has
+already checked that the user is a Home Assistant admin: panel_admin). Every
+other caller may only read state, with the API bearer token.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from typing import Callable
+from urllib.parse import urlparse
+
+from .controller import Controller, InvalidRequest, ProvisionError
+
+INGRESS_PEERS = frozenset({"172.30.32.2"})
+MAX_BODY = 4096
+
+
+class ControllerHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
+                ingress_peers: frozenset = INGRESS_PEERS) -> ControllerHTTPServer:
+    page = resources.files("sac_controller").joinpath("page.html").read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "sac-controller"
+        timeout = 30  # idle or stalled connections must not pin a thread forever
+
+        def log_message(self, fmt, *args):  # quiet; never logs headers or bodies
+            pass
+
+        def _ingress(self) -> bool:
+            return self.client_address[0] in ingress_peers
+
+        def _bearer_ok(self) -> bool:
+            auth = self.headers.get("Authorization") or ""
+            if not auth.startswith("Bearer "):
+                return False
+            try:
+                # Bytes, not str: compare_digest rejects non-ASCII str, and headers can carry it.
+                return hmac.compare_digest(auth[7:].strip().encode("utf-8"),
+                                           token_reader().encode("utf-8"))
+            except Exception:
+                return False
+
+        def _send(self, status: int, body: bytes, ctype: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status: int, payload) -> None:
+            self._send(status, (json.dumps(payload) + "\n").encode(), "application/json; charset=utf-8")
+
+        def do_GET(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            if path in ("/", "/index.html"):
+                if not self._ingress():
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                return self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
+            if path == "/controller/v1/state":
+                if not (self._ingress() or self._bearer_ok()):
+                    return self._json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized"})
+                return self._json(HTTPStatus.OK, controller.snapshot())
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            if path != "/controller/v1/provision":
+                return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            if not self._ingress():
+                return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected application/json"})
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                length = -1
+            if length < 0:
+                self.close_connection = True
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            if length > MAX_BODY:
+                self.close_connection = True
+                return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Body too large"})
+            # Only the parse is inside "except ValueError": nothing the controller
+            # raises may be reported as a malformed body.
+            try:
+                body = json.loads(self.rfile.read(length) or b"null")
+            except OSError:  # the client stalled past the socket timeout
+                self.close_connection = True
+                return self._json(HTTPStatus.REQUEST_TIMEOUT, {"error": "Request timed out"})
+            except ValueError:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
+            try:
+                if not isinstance(body, dict):
+                    raise InvalidRequest("Body must be a JSON object")
+                node, fabric = body.get("guard_node_id"), body.get("fabric_id")
+                if not isinstance(node, str) or not isinstance(fabric, str):
+                    raise InvalidRequest("guard_node_id and fabric_id are required strings")
+                return self._json(HTTPStatus.OK, controller.provision(node, fabric))
+            except ProvisionError as err:
+                return self._json(err.status, {"error": str(err)})
+
+    return ControllerHTTPServer((host, port), Handler)

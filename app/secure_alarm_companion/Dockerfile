@@ -37,7 +37,10 @@ RUN . /build/upstream.lock \
          && git -C "third_party/${dep}/repo" checkout -q --detach FETCH_HEAD; \
        done
 
-# 3. Apply upstream's patches and add its sources.
+# 3. Apply upstream's patches and add its sources, then our build fix
+# (docs/decisions/0002-amd64-build.md: compile MockTunnelServer.cpp into
+# mock_device). Both touch Makefile.am, so bootstrap runs once, after both.
+COPY app/secure_alarm_companion/patches/ /build/sac-patches/
 RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEnrollment.cpp \
        upstream/server/patches/MockTunnelServer.cpp openweave-src/src/test-apps/ \
     && mkdir owner-service \
@@ -45,12 +48,6 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
           upstream/server/owner-service/wyse_owner_service_v2.mk owner-service/ \
     && cd openweave-src \
     && git apply /build/upstream/server/patches/openweave-core.patch \
-    && ./bootstrap
-
-# 3b. Our own build fix (see docs/decisions/0002-amd64-build.md): compile
-# MockTunnelServer.cpp into mock_device, then regenerate the build system.
-COPY app/secure_alarm_companion/patches/ /build/sac-patches/
-RUN cd openweave-src \
     && git apply /build/sac-patches/mock-device-tunnel-server.patch \
     && ./bootstrap
 
@@ -62,7 +59,7 @@ RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
     && /build/openweave-src/configure \
-        --with-target-network=sockets --with-crypto=openssl --with-bluez=no \
+        --with-target-network=sockets --with-crypto=openssl --with-openssl=/usr --with-bluez=no \
         --disable-java --disable-docs --disable-warnings-as-errors \
         'CFLAGS=-g -O2 -Wno-error' 'CXXFLAGS=-g -O2 -Wno-error' LIBS=-lsqlite3 \
     && make -j"$(nproc)" -C third_party \
@@ -78,15 +75,65 @@ RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
     && make -C src/test-apps -f Makefile -f /build/owner-service/wyse_owner_service_v2.mk \
          CHECK_DIR=/build/owner-service owner-service-v2
 
-FROM ubuntu:22.04
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 libsqlite3-0 iproute2 python3 \
+# s6-overlay v3, pinned by version and sha256 (released 2026-07-16).
+FROM ubuntu:22.04 AS s6
+ARG TARGETARCH
+ARG S6_OVERLAY_VERSION=3.2.3.2
+ARG S6_SHA256_NOARCH=5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec58049b57eb2eda12
+ARG S6_SHA256_X86_64=e6befcc96a437a3831386ecfc51808c5d3e939dc5fe3c02ae9284599e8aa2408
+ARG S6_SHA256_AARCH64=b17f17a82e7a515c682a91edaf2ffdabb73f891981b6c1fd712115693a2f8b4c
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xz-utils \
     && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:?BuildKit must set TARGETARCH}" in \
+      amd64) arch=x86_64; sum="$S6_SHA256_X86_64" ;; \
+      arm64) arch=aarch64; sum="$S6_SHA256_AARCH64" ;; \
+      *) echo "unsupported TARGETARCH $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    base="https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}"; \
+    curl -fsSL -o /tmp/noarch.tar.xz "$base/s6-overlay-noarch.tar.xz"; \
+    curl -fsSL -o /tmp/arch.tar.xz "$base/s6-overlay-${arch}.tar.xz"; \
+    echo "${S6_SHA256_NOARCH}  /tmp/noarch.tar.xz" | sha256sum -c -; \
+    echo "${sum}  /tmp/arch.tar.xz" | sha256sum -c -; \
+    mkdir /s6root; \
+    tar -C /s6root -Jxpf /tmp/noarch.tar.xz; \
+    tar -C /s6root -Jxpf /tmp/arch.tar.xz
+
+FROM ubuntu:22.04
+ARG BUILD_VERSION=dev
+ARG BUILD_ARCH=amd64
+ENV DEBIAN_FRONTEND=noninteractive
+# libssl3: OpenWeave links the system libcrypto (ADR 0004).
+# python3-six: openweave/WeaveDeviceMgr.py imports it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six openssl \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=s6 /s6root/ /
+RUN groupadd --system --gid 990 sac \
+    && useradd --system --uid 990 --gid sac --home-dir /nonexistent --no-create-home \
+       --shell /usr/sbin/nologin sac
 
 COPY --from=builder /build/owner-service/owner-service-v2 /usr/local/bin/owner-service-v2
 COPY --from=builder /build/openweave-build/src/tools/weave/weave /usr/local/bin/weave
-COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/openweave-python/openweave
-COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/openweave-python/openweave/_WeaveDeviceMgr.so
 COPY --from=builder /build/upstream/server/owner-service/*.py /opt/sac/upstream/owner-service/
-COPY --from=builder /build/upstream/server/enrollment/*.py /opt/sac/upstream/enrollment/
+# Upstream's install layout (NSR_INSTALL_DIR default): enrollment scripts with
+# the openweave package beside them. Upstream scripts put this directory on
+# sys.path themselves.
+COPY --from=builder /build/upstream/server/enrollment/*.py /opt/nest-guard-enrollment/
+COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/nest-guard-enrollment/openweave
+COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
+# Upstream's hard-coded data root resolves into the app's /data volume.
+RUN ln -s /data/nest-guard-controller /var/lib/nest-guard-controller
+
+COPY app/secure_alarm_companion/controller/sac_controller /opt/sac/controller/sac_controller
+COPY app/secure_alarm_companion/rootfs/ /
+
+ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
+    S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
+    PYTHONDONTWRITEBYTECODE=1
+LABEL io.hass.type="app" \
+      io.hass.name="Secure Alarm Companion" \
+      io.hass.version="${BUILD_VERSION}" \
+      io.hass.arch="${BUILD_ARCH}" \
+      io.hass.url="https://github.com/timmead/nest-secure-home-assistant"
+ENTRYPOINT ["/init"]

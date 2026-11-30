@@ -5,14 +5,19 @@ IMAGE="${1:?usage: smoke.sh <image>}"
 docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   test -x /usr/local/bin/owner-service-v2
   test -x /usr/local/bin/weave
-  test -f /opt/openweave-python/openweave/_WeaveDeviceMgr.so
+  test -f /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
+  test -f /opt/nest-guard-enrollment/guard_alarm.py
+  test -f /opt/nest-guard-enrollment/detect_enroll.py
   test -f /opt/sac/upstream/owner-service/wyse_guard_api.py
-  test -f /opt/sac/upstream/enrollment/guard_alarm.py
+  test "$(readlink /var/lib/nest-guard-controller)" = /data/nest-guard-controller
   for f in /usr/local/bin/owner-service-v2 /usr/local/bin/weave \
-           /opt/openweave-python/openweave/_WeaveDeviceMgr.so; do
+           /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so; do
     if ldd "$f" | grep -q "not found"; then echo "unresolved libs in $f"; ldd "$f"; exit 1; fi
   done
   python3 --version | grep -q "Python 3.10"
   cd /opt/sac/upstream/owner-service && python3 -c "import wyse_guard_api"
+  cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import WeaveDeviceMgr"
+  test -x /init && command -v setpriv >/dev/null && command -v openssl >/dev/null
+  id sac | grep -q "uid=990(sac) gid=990(sac)"
   echo SMOKE-OK
 '

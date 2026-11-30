@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONPATH=/opt/sac/controller PYTHONDONTWRITEBYTECODE=1
+exec /usr/bin/python3 -m sac_controller.exec_role pairing

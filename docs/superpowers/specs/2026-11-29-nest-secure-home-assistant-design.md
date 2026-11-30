@@ -102,7 +102,7 @@ repository.yaml                  # HA app repository manifest
 app/secure_alarm_companion/                 # the HA app
   config.yaml  Dockerfile  apparmor.txt  DOCS.md  translations/
   patches/                       # our patches against upstream at the pinned commit
-  controller/                    # our Python service (wizard, provisioning, lifecycle)
+  controller/sac_controller/     # our Python service (wizard, provisioning, lifecycle)
   rootfs/etc/s6-overlay/...      # service definitions
 custom_components/secure_alarm_companion/   # the integration
 blueprints/                      # automation blueprints
@@ -119,21 +119,29 @@ Licensing: this repo is MIT; upstream and OpenWeave are Apache-2.0. Our patches 
 
 ### 5.1 Container
 
-- **Base and build:** multi-stage Dockerfile. The build stage clones openweave-core and upstream at pinned commits, applies upstream's patches then ours, and compiles. The runtime stage is Ubuntu 22.04 based so the Python 3.10 binding loads, with s6-overlay v3 added. Prebuilt `amd64` and `aarch64` images are published to GHCR by CI using native runners; users never compile.
-- **`config.yaml` essentials:** `init: false`, `ports` 11095–11097 TCP and UDP, `privileged: [NET_ADMIN]`, `devices: [/dev/net/tun]`, `ingress: true`, `discovery: [secure_alarm_companion]`, `watchdog` on the API health endpoint, `backup: cold`, custom `apparmor.txt`. Port 8420 is not published to the LAN. Expected security rating: 7.
-- **Options:** `advertise_host` (the stable LAN IP or hostname of the HA host; required), log level. Everything else is set through the wizard.
+- **Base and build:** multi-stage Dockerfile. The build stage clones openweave-core and upstream at pinned commits, applies upstream's patches then ours, and compiles against the system OpenSSL 3 (ADR 0004). The runtime stage is Ubuntu 22.04 based so the Python 3.10 binding loads, with s6-overlay 3.2.3.2 added. Prebuilt `amd64` and `aarch64` images are published to GHCR by CI using native runners (`image: ghcr.io/timmead/{arch}-secure-alarm-companion`); users never compile. The packages must be made public after the first publish.
+- **`config.yaml` essentials (as built, ADR 0003):** `init: false`, `ports` written container-port to host-port as in ADR 0001 (`11098: 11095` directory, `11095: 11096` gateway, `11097: 11097` pairing, each TCP and UDP), `privileged: [NET_ADMIN]`, `devices: [/dev/net/tun]`, `ingress: true`, `discovery: [secure_alarm_companion]`, no `hassio_api`, `watchdog` on the API health endpoint (`http://[HOST]:[PORT:8420]/api/v1/health`), `backup: cold`. The default AppArmor profile applies until plan 9 adds a custom `apparmor.txt`. Port 8420 is not published to the LAN. Expected security rating: 7 (not yet checked).
+- **Options:** `advertise_host` (`str?`, the stable LAN IP or hostname of the HA host): optional in the schema so the app can start, but provisioning refuses until it is set. Also log level. Everything else is set through the wizard.
 - **Persistence:** all state under `/data` (PKI, accounts database, settings, history, provisioning state). Backups therefore contain passcodes and private keys; the docs say so.
 
 ### 5.2 Processes (s6-rc)
 
 | Service | Type | Role |
 |---|---|---|
-| `init-nest` | oneshot | Create directories, migrate state, generate the API token |
+| `init-sac` | oneshot | Create directories, migrate state, generate the API token |
 | `controller` | longrun | Ours. Always running. Wizard UI, provisioning, lifecycle, discovery |
 | `directory`, `pairing`, `gateway` | longrun | Upstream binary, one per role. Each waits until provisioning state exists |
 | `guard-api` | longrun | Upstream API on the internal interface only |
 
-A crash of any longrun stops the container so the Supervisor watchdog restarts it.
+Everything runs as the `sac` user (uid and gid 990). Only `init-sac` and the role launcher (`exec_role`) run as root. `exec_role` waits as root while the app is `UNPROVISIONED`, polling files only, then execs `setpriv`. The capability bounding set is empty for every process except the gateway, which keeps `NET_ADMIN` only.
+
+| Service | User | Capabilities |
+|---|---|---|
+| `init-sac` | root | n/a (oneshot) |
+| `controller`, `guard-api`, `directory`, `pairing` | `sac` | none |
+| `gateway` | `sac` | `NET_ADMIN` |
+
+A crash of any longrun stops the container. The Supervisor restarts it only if the user has turned on *Watchdog* (and *Start on boot*) on the app's Info tab: the Supervisor's per-app user option `watchdog` defaults to `false` (`supervisor/apps/validate.py`, `SCHEMA_APP_USER`, `vol.Optional(ATTR_WATCHDOG, default=False)`, line 632 of `main` on 2026-11-29). DOCS.md and the README say so.
 
 ### 5.3 Three roles in one container
 
@@ -185,12 +193,12 @@ The wizard steps in 5.5 are a state machine in the controller with two front end
 
 Kept minimal and each offered upstream:
 
-- Configurable paths, container name and script locations (remove hard-coded `/var/lib`, `/opt`, `wyse-*`).
+- Not needed: configurable paths. The API is started by our launcher with explicit paths, and `/var/lib/nest-guard-controller` is symlinked into `/data` (ADR 0003).
 - Listen port or bind address (per S2).
 - Structured actor on arm and disarm: `user_id`, `method` code and tag ID if the Guard reports one, in history events, plus `last_change` in status and on the `arm_change` event.
 - A distinct method code for commands sent by the API, if S4 shows they are mislabelled as tag actions.
 - Sanitise user names before writing the settings file.
-- Disable the `/ghome/*` routes entirely.
+- Done without a patch: `/ghome/*` is disabled in the launcher (ADR 0003).
 - `--stdin` on the BLE tool is replaced by the library refactor above.
 
 ## 6. The Home Assistant integration

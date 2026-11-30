@@ -1,0 +1,93 @@
+"""Controller process: lifecycle loop, ingress server, discovery."""
+from __future__ import annotations
+
+import http.client
+import json
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from functools import partial
+from pathlib import Path
+
+from . import discovery, staging
+from .controller import Controller
+from .init_data import read_token
+from .options import DEFAULT_OPTIONS_FILE, load_options
+from .paths import Layout
+from .server import make_server
+
+API_HEALTH_URL = "http://127.0.0.1:8420/api/v1/health"
+INGRESS_PORT = 8099
+PKI_SCRIPT = Path("/opt/sac/upstream/owner-service/create_owner_pki_v2.py")
+ENROLLMENT_DIR = Path("/opt/nest-guard-enrollment")
+WEAVE_TOOL = "/usr/local/bin/weave"
+log = logging.getLogger("sac")
+
+
+def read_tunnel() -> str:
+    proc = subprocess.run(["ip", "-6", "addr", "show", "dev", "service-tun0"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def api_health() -> dict | None:
+    try:
+        with urllib.request.urlopen(API_HEALTH_URL, timeout=3) as resp:
+            body = json.loads(resp.read())
+    except (OSError, ValueError, http.client.HTTPException) as err:
+        if isinstance(err, urllib.error.HTTPError):
+            err.close()
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def refresh_once(controller: Controller) -> None:
+    try:
+        controller.refresh()
+    except Exception:
+        log.exception("refresh failed; the lifecycle loop continues")
+
+
+def main() -> int:
+    options_file = Path(os.environ.get("SAC_OPTIONS_FILE", str(DEFAULT_OPTIONS_FILE)))
+    level = load_options(options_file).log_level.upper()
+    logging.basicConfig(stream=sys.stdout, level=getattr(logging, level, logging.INFO),
+                        format="[sac] %(levelname)s %(name)s: %(message)s")
+    layout = Layout.from_env()
+    controller = Controller(
+        layout,
+        options_loader=partial(load_options, options_file),
+        generate_pki=partial(staging.generate_pki, pki_script=PKI_SCRIPT, weave_tool=WEAVE_TOOL,
+                             run=staging.subprocess_runner),
+        stage=partial(staging.stage, enrollment_dir=ENROLLMENT_DIR, run=staging.subprocess_runner),
+        read_tunnel=read_tunnel,
+        api_health=api_health,
+    )
+    token = partial(read_token, layout.token_file)
+    server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token)
+    threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
+
+    supervisor_token = os.environ.get("SUPERVISOR_TOKEN")
+    if supervisor_token:
+        threading.Thread(
+            target=discovery.announce_forever, name="discovery", daemon=True,
+            args=(lambda: discovery.build_config(host=socket.gethostname(), token=token()),),
+            kwargs=dict(supervisor_url="http://supervisor", supervisor_token=supervisor_token,
+                        api_ready=lambda: api_health() is not None),
+        ).start()
+    else:
+        log.warning("SUPERVISOR_TOKEN not set; not announcing discovery")
+
+    while True:
+        refresh_once(controller)
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

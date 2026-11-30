@@ -1,0 +1,16 @@
+configuration:
+  advertise_host:
+    name: Advertised host
+    description: >-
+      The fixed LAN IPv4 address of this Home Assistant host. The Guard is told to
+      connect here. Changing it later means re-enrolling the Guard.
+  log_level:
+    name: Log level
+    description: How much the app logs.
+network:
+  11098/tcp: Weave directory (the Guard connects here first)
+  11098/udp: Weave directory (UDP)
+  11095/tcp: Weave gateway (tunnel)
+  11095/udp: Weave gateway (UDP)
+  11097/tcp: Weave pairing
+  11097/udp: Weave pairing (UDP)

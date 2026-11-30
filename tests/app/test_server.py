@@ -1,0 +1,159 @@
+import http.client
+import json
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import pytest
+
+from sac_controller.controller import Controller
+from sac_controller.options import Options
+from sac_controller.server import make_server
+from sac_controller.staging import stage
+from tests.app.test_staging import Recorder, fake_identity
+
+TOKEN = "t" * 64
+
+
+@pytest.fixture
+def serve(layout, tmp_path):
+    servers = []
+
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None):
+        c = Controller(layout, options_loader=lambda: Options(host, "info"),
+                       generate_pki=lambda lay, h: fake_identity(lay),
+                       stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
+                       read_tunnel=lambda: "", api_health=lambda: None)
+        srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
+                          ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset())
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        return f"http://127.0.0.1:{srv.server_address[1]}"
+
+    yield start
+    for s in servers:
+        s.shutdown()
+        s.server_close()
+
+
+def call(url, method="GET", body=None, token=None, ctype="application/json", raw=None):
+    data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", ctype)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.headers.get("Content-Type", ""), resp.read().decode()
+    except urllib.error.HTTPError as err:
+        with err:
+            return err.code, err.headers.get("Content-Type", ""), err.read().decode()
+
+
+def test_page_is_ingress_only(serve):
+    status, ctype, body = call(serve(ingress=True) + "/")
+    assert status == 200 and ctype.startswith("text/html") and "Secure Alarm Companion" in body
+    assert call(serve(ingress=False) + "/")[0] == 403
+
+
+def test_state_needs_ingress_or_token(serve):
+    outside = serve(ingress=False)
+    assert call(outside + "/controller/v1/state")[0] == 401
+    assert call(outside + "/controller/v1/state", token="wrong")[0] == 401
+    status, _, body = call(outside + "/controller/v1/state", token=TOKEN)
+    assert status == 200 and json.loads(body)["state"] == "UNPROVISIONED"
+    assert call(serve(ingress=True) + "/controller/v1/state")[0] == 200
+
+
+def test_provision_over_ingress(serve):
+    base = serve(ingress=True)
+    status, _, body = call(base + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
+    assert status == 200 and json.loads(body)["state"] == "PROVISIONED"
+    status, _, body = call(base + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
+    assert status == 409 and "error" in json.loads(body)
+
+
+@pytest.mark.parametrize("kwargs,expected", [
+    (dict(body={"guard_node_id": "zz", "fabric_id": "1"}), 400),
+    (dict(body={"fabric_id": "1"}), 400),
+    (dict(raw=b"not json"), 400),
+    (dict(body={"guard_node_id": "1", "fabric_id": "1"}, ctype="text/plain"), 415),
+    (dict(raw=b"{" + b" " * 5000 + b"}"), 413),
+])
+def test_provision_rejects_bad_requests(serve, kwargs, expected):
+    assert call(serve(ingress=True) + "/controller/v1/provision", "POST", **kwargs)[0] == expected
+
+
+def test_provision_needs_host(serve):
+    status, _, body = call(serve(ingress=True, host="") + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "1", "fabric_id": "1"})
+    assert status == 412 and "advertise_host" in json.loads(body)["error"]
+
+
+def test_provision_refused_outside_ingress(serve):
+    status, *_ = call(serve(ingress=False) + "/controller/v1/provision", "POST",
+                      {"guard_node_id": "1", "fabric_id": "1"}, token=TOKEN)
+    assert status == 403
+
+
+def test_unknown_path(serve):
+    assert call(serve(ingress=True) + "/nope")[0] == 404
+
+
+def raw_request(base, path, headers, method="GET"):
+    """Send exact header bytes, which urllib would not let us do with non-ASCII values."""
+    parts = urllib.parse.urlsplit(base)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=10)
+    try:
+        conn.putrequest(method, path)
+        for name, value in headers:
+            conn.putheader(name, value)
+        conn.endheaders()
+        resp = conn.getresponse()
+        return resp.status, resp.read().decode()
+    finally:
+        conn.close()
+
+
+def test_non_ascii_bearer_is_unauthorised(serve):
+    status, _ = raw_request(serve(ingress=False), "/controller/v1/state",
+                            [("Authorization", b"Bearer \xc3\xa9" + b"x" * 10)])
+    assert status == 401
+
+
+@pytest.mark.parametrize("value", ["abc", "-1"])
+def test_malformed_content_length_is_400(serve, value):
+    status, body = raw_request(serve(ingress=True), "/controller/v1/provision",
+                               [("Content-Type", "application/json"), ("Content-Length", value)],
+                               method="POST")
+    assert status == 400 and "error" in json.loads(body)
+
+
+def test_provision_unexpected_error_is_a_500(serve):
+    def missing(lay):
+        raise FileNotFoundError("/data/missing")
+
+    status, _, body = call(serve(ingress=True, stage_fn=missing) + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
+    assert status == 500 and "/data/missing" in json.loads(body)["error"]
+
+
+def test_provision_with_a_corrupt_record_is_a_500_not_a_400(serve, layout):
+    layout.provisioning_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.provisioning_file.write_text("")
+    status, _, body = call(serve(ingress=True) + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
+    assert status == 500 and "unreadable" in json.loads(body)["error"]
+
+
+def test_handler_has_a_socket_timeout():
+    from sac_controller import server as srv_mod
+    srv = srv_mod.make_server(None, host="127.0.0.1", port=0, token_reader=lambda: "x")
+    try:
+        assert srv.RequestHandlerClass.timeout == 30
+    finally:
+        srv.server_close()

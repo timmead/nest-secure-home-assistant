@@ -24,9 +24,9 @@ that works.
 OPENSSL_CPPFLAGS='-DWEAVE_WITH_OPENSSL=1 -I/build/openweave-build/third_party/openssl/x86_64-pc-linux-gnu/include'
 OPENSSL_LDFLAGS='-L/build/openweave-build/third_party/openssl/x86_64-pc-linux-gnu'
 OPENSSL_LIBS='-lcrypto'
-third_party/openssl/x86_64-pc-linux-gnu/{libcrypto.a,libssl.a}   exist (built in-tree)
+third_party/openssl/x86_64-pc-linux-gnu/{libcrypto.a (16.7 MB),libssl.a (3.9 MB)}   exist (built in-tree)
 third_party/openssl/openssl.version: 1.1.0e
-runtime image: ldd of owner-service-v2 and _WeaveDeviceMgr.so -> no dynamic libssl/libcrypto
+runtime image: ldd of owner-service-v2, weave and _WeaveDeviceMgr.so -> no dynamic libssl/libcrypto
 binaries (size / DT_NEEDED libssl|libcrypto / defined EVP_,EC_KEY_,BN_ symbols in nm):
   owner-service-v2   15.8 MB / none / 629
   weave              11.3 MB / none / 629
@@ -109,5 +109,5 @@ arm64 build and the device-manager binding at runtime on the Green are
 likewise unconfirmed. If S1 shows a regression, revert the two Dockerfile
 changes; the vendored 1.1.0e then needs the exposure decision (accept it on the
 LAN with the Weave ports never forwarded to the internet, block installation
-until a fix exists, or a follow-up to port to OpenSSL 3 or vendor 1.1.1w, which is also end of
-life since September 2023).
+until a fix exists, or a follow-up to port to OpenSSL 3 or vendor 1.1.1w, which
+is also end of life since September 2023).

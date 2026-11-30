@@ -1,0 +1,119 @@
+# Licensed under the Apache License 2.0.
+# The hex payloads below are copied from the test suite of Nest Secure
+# Resurrection (server/tests/test_wyse_guard_api.py, Apache-2.0); see NOTICE.
+"""Seed data for the simulator."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+GUARD_NODE_ID = "18b4300000000001"
+DETECT_NODE_ID = "18b4300000000002"
+OWNER_PIN = "5566"
+
+# Arm mode and arm state as they appear in GUARD_NOTIFY_HEX.
+_ARM_DISARMED = "200101200301"
+
+GUARD_NOTIFY_HEX = (
+    "1525010110360a"
+    # 0x0017 DeviceIdentity
+    "15370135012402172701010000000030b4181818270267eb5fcae238c160350a"
+    "25015a232c02044e65737424030c2c041b4e6573742047756172642028317374204765"
+    "6e65726174696f6e292405132c0610303041413030414130303030303030312c0705312e34"
+    "2d372c0807323031372d3131270a77665544332211001818"
+    # 0x0019 ACPowerSource
+    "15370135012402192701010000000030b418181827024385a75be6990be2350a2005012006011818"
+    # 0x001c BatteryPowerSource (4178 mV)
+    "153701350124021c2701010000000030b418181827027bcb892abe2a108f350a"
+    "2502521020050120060229071818"
+    # 0x235a0303 SecurityArm (1=mode, 3=state, 5=exit allowance 60 s)
+    "1537013501260203035a232701010000000030b418181827021000000000000000350a"
+    "20010120030120053c1818"
+    # 0x235a0301 SecurityAlarming (1=1 not alarming, 4=30 s pre-alarm)
+    "1537013501260201035a232701010000000030b418181827021100000000000000350a"
+    "20010120041e1818"
+    "1818"
+)
+
+DETECT_NOTIFY_HEX = (
+    "1525010110360a"
+    # 0x0017 DeviceIdentity
+    "1537013501240217181827020100000000000000350a"
+    "25015a232403082405102c0610303041413030414130303030303030322c0705312e332d321818"
+    # 0x001c Battery
+    "153701350124021c181827020200000000000000350a20050129071818"
+    # 0x0e07 Tamper (clear)
+    "15370135012502070e181827020300000000000000350a2001011818"
+    # 0x235a020a OpenClose (open)
+    "153701350126020a025a23181827020400000000000000350a2001021818"
+    # 0x235a0214 Button (up, 3 presses)
+    "1537013501260214025a23181827020500000000000000350a2001022003031818"
+    "18"
+    "361715240201240301260f01025a23241101353224010118181818"
+)
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def guard_snapshot(mode: int = 1, state: int = 1) -> dict:
+    """Guard WDM state file content with the given arm mode and state."""
+    now = utc_now()
+    assert GUARD_NOTIFY_HEX.count(_ARM_DISARMED) == 1
+    notify = GUARD_NOTIFY_HEX.replace(_ARM_DISARMED, f"2001{mode:02x}2003{state:02x}")
+    return {
+        "guard_node_id": GUARD_NODE_ID,
+        "service_endpoint_id": "18b4300200000003",
+        "subscription_id": "0000000000001001",
+        "key_id": "0x2e2f",
+        "timeout_sec": 120,
+        "subscribed_at_utc": now,
+        "last_notify_utc": now,
+        "counter_sub_confirmed": True,
+        "initial_notifys": [{"seq": 1, "ts_utc": now, "hex": notify}],
+        "recent_deltas": [],
+        "settings_push": {
+            "pushed_at_utc": now,
+            "ack_profile": "0x00000000",
+            "ack_code": "0x0000",
+            "data_version": 4,
+            "pincodes_configured": True,
+            "config_done": True,
+            "timezone_name": "UTC",
+        },
+    }
+
+
+def detects_snapshot() -> dict:
+    now = utc_now()
+    return {
+        "detects": {
+            DETECT_NODE_ID: {
+                "node_id": DETECT_NODE_ID,
+                "subscription_id": "0000000000001005",
+                "timeout_sec": 1200,
+                "subscribed_at_utc": now,
+                "last_notify_utc": now,
+                "counter_sub_confirmed": True,
+                "settings_ack_code": "0x0000",
+                "initial_notifys": [{"seq": 1, "ts_utc": now, "hex": DETECT_NOTIFY_HEX}],
+                "recent_deltas": [],
+            }
+        }
+    }
+
+
+def settings() -> dict:
+    """Initial guard-settings.json: one owner with OWNER_PIN. All keys are fake."""
+    return {
+        "pin": OWNER_PIN,
+        "user_id": GUARD_NODE_ID,
+        "fabric_secret_hex": "aa" * 36,
+        "epoch_key_hex": "bb" * 32,
+        "master_key_physical_hex": "cc" * 32,
+        "master_key_structure_hex": "dd" * 32,
+        "master_key_control_hex": "ee" * 32,
+        "timezone_name": "UTC",
+        "utc_offset_minutes": 0,
+        "version": 1,
+    }

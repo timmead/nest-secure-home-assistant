@@ -112,3 +112,31 @@ async def test_stream_auth_error_starts_reauth_and_ends_loop(hass, sim):
         await asyncio.sleep(1.5)
         assert len(calls) == 1
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_unexpected_failure_logs_once_per_outage(hass, sim, caplog):
+    import logging
+
+    from custom_components.secure_alarm_companion.api import SacClient
+    entry = make_entry(sim)
+    entry.add_to_hass(hass)
+    real = SacClient.events
+    calls = []
+
+    def events(self):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise ValueError("bad frame")
+        return real(self)
+
+    caplog.set_level(logging.DEBUG)
+    with patch.object(SacClient, "events", events):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        coordinator = entry.runtime_data.coordinator
+        await wait_for(hass, lambda: len(calls) >= 3 and coordinator.last_update_success, timeout=20)
+        await wait_for(hass, lambda: any("recovered" in r.getMessage() for r in caplog.records))
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    loud = [r for r in caplog.records
+            if "failed unexpectedly; reconnecting" in r.getMessage() and r.levelno >= logging.WARNING]
+    assert len(loud) == 1 and loud[0].exc_info
+    assert any("recovered" in r.getMessage() and r.levelno == logging.INFO for r in caplog.records)

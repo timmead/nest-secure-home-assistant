@@ -59,7 +59,10 @@ class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
                 failing = True
                 self.async_set_update_error(UpdateFailed(str(err)))
             except Exception as err:  # noqa: BLE001 - the loop must survive anything but cancellation
-                LOGGER.exception("event stream failed unexpectedly; reconnecting")
+                if failing:
+                    LOGGER.debug("event stream failed unexpectedly again: %s", type(err).__name__)
+                else:
+                    LOGGER.warning("event stream failed unexpectedly; reconnecting", exc_info=True)
                 failing = True
                 self.async_set_update_error(UpdateFailed(type(err).__name__))
             await asyncio.sleep(backoff)

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Oneshot, as root: hand the data root to the sac user, then create the
+# directories and the API token as that user.
+set -euo pipefail
+ROOT=/data/nest-guard-controller
+install -d -m 0700 -o sac -g sac "$ROOT"
+chown -R sac:sac "$ROOT"
+# The Supervisor rewrites options.json at every start; the controller runs as sac.
+if [ -f /data/options.json ]; then chmod 0644 /data/options.json; fi
+export PYTHONPATH=/opt/sac/controller PYTHONDONTWRITEBYTECODE=1
+exec setpriv --reuid=sac --regid=sac --init-groups --inh-caps=-all --bounding-set=-all \
+  --no-new-privs -- /usr/bin/python3 -m sac_controller.init_data

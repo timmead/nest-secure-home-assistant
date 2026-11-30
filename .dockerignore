@@ -2,3 +2,4 @@
 *
 !upstream.lock
 !app/secure_alarm_companion/
+**/__pycache__

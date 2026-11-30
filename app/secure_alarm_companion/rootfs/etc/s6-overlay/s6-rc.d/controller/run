@@ -1,0 +1,4 @@
+#!/command/with-contenv sh
+export PYTHONPATH=/opt/sac/controller PYTHONDONTWRITEBYTECODE=1
+exec setpriv --reuid=sac --regid=sac --init-groups --inh-caps=-all --bounding-set=-all \
+  --no-new-privs -- /usr/bin/python3 -m sac_controller.main

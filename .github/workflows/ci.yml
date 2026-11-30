@@ -48,3 +48,4 @@ jobs:
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
       - run: app/tests/smoke.sh sac-dev:ci
+      - run: app/tests/container.sh sac-dev:ci

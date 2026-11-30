@@ -17,5 +17,7 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   python3 --version | grep -q "Python 3.10"
   cd /opt/sac/upstream/owner-service && python3 -c "import wyse_guard_api"
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import WeaveDeviceMgr"
+  test -x /init && command -v setpriv >/dev/null && command -v openssl >/dev/null
+  id sac | grep -q "uid=990(sac) gid=990(sac)"
   echo SMOKE-OK
 '

@@ -1,0 +1,38 @@
+name: Secure Alarm Companion
+version: "0.1.0"
+slug: secure_alarm_companion
+description: Local service for Nest Secure alarm hardware (Guard, Detect, Tag). Not affiliated with Google.
+url: https://github.com/timmead/nest-secure-home-assistant
+arch:
+  - amd64
+  - aarch64
+image: ghcr.io/timmead/{arch}-secure-alarm-companion
+init: false
+startup: services
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:shield-home
+panel_title: Secure Alarm
+panel_admin: true
+discovery:
+  - secure_alarm_companion
+watchdog: http://[HOST]:[PORT:8420]/api/v1/health
+backup: cold
+privileged:
+  - NET_ADMIN
+devices:
+  - /dev/net/tun
+# Container port: host port (ADR 0001). The Guard is told 11095/11096/11097.
+ports:
+  11098/tcp: 11095
+  11098/udp: 11095
+  11095/tcp: 11096
+  11095/udp: 11096
+  11097/tcp: 11097
+  11097/udp: 11097
+options:
+  log_level: info
+schema:
+  advertise_host: "str?"
+  log_level: list(debug|info|warning|error)

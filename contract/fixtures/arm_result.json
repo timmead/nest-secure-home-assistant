@@ -1,0 +1,13 @@
+{
+  "actor": "Owner",
+  "detail": "command_accepted",
+  "id": "<volatile>",
+  "ok": true,
+  "outcome": "SUCCESS",
+  "resp_hex": "",
+  "resp_msg_type": 0,
+  "resp_profile": "0x00000000",
+  "status_code": "0x0000",
+  "status_profile": "0x00000000",
+  "ts_utc": "<volatile>"
+}

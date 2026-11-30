@@ -4,7 +4,11 @@
       "user": {
         "title": "Connect to Secure Alarm Companion",
         "description": "Only needed when the service runs outside this Home Assistant. With the Secure Alarm Companion app installed, it is found automatically.",
-        "data": {"host": "Host", "port": "Port", "token": "API token"}
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "API token"
+        }
       },
       "hassio_confirm": {
         "title": "Secure Alarm Companion",
@@ -13,7 +17,9 @@
       "reauth_confirm": {
         "title": "API token rejected",
         "description": "The app rejected the stored API token. Enter the token from the app's data folder (accounts/api-token), or restart the app so it announces itself again.",
-        "data": {"token": "API token"}
+        "data": {
+          "token": "API token"
+        }
       }
     },
     "error": {
@@ -25,6 +31,26 @@
       "reauth_successful": "The token was updated.",
       "cannot_connect": "Cannot reach the app.",
       "invalid_auth": "The API token was rejected."
+    }
+  },
+  "exceptions": {
+    "invalid_pin": {
+      "message": "Incorrect passcode."
+    },
+    "passcode_disabled": {
+      "message": "This passcode is paused."
+    },
+    "outside_schedule": {
+      "message": "This passcode is outside its scheduled hours."
+    },
+    "code_required": {
+      "message": "A passcode is required to disarm."
+    },
+    "command_failed": {
+      "message": "The Guard did not accept the command: {message}"
+    },
+    "cannot_connect": {
+      "message": "Cannot reach the Secure Alarm Companion app."
     }
   }
 }

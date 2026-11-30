@@ -12,7 +12,7 @@ from .api import SacClient
 from .const import CONF_CONTROLLER_PORT, CONF_TOKEN
 from .coordinator import SacCoordinator
 
-PLATFORMS: list[Platform] = []
+PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL]
 
 
 @dataclass

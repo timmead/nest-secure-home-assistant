@@ -1,0 +1,121 @@
+"""The controller's model: lifecycle snapshot and manual provisioning."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Callable, Optional
+
+from . import __version__, provisioning, staging
+from .lifecycle import State, derive_state, tunnel_problems
+from .options import Options, advertise_host_problem
+from .paths import Layout
+from .provisioning import Provisioning, normalise_id
+
+log = logging.getLogger("sac.controller")
+
+
+class ProvisionError(Exception):
+    status = 400
+
+
+class InvalidRequest(ProvisionError):
+    status = 400
+
+
+class AlreadyProvisioned(ProvisionError):
+    status = 409
+
+
+class NotReady(ProvisionError):
+    status = 412
+
+
+class ProvisionFailed(ProvisionError):
+    status = 500
+
+
+class Controller:
+    def __init__(self, layout: Layout, *, options_loader: Callable[[], Options],
+                 generate_pki: Callable[[Layout, str], None], stage: Callable[[Layout], None],
+                 read_tunnel: Callable[[], str], api_health: Callable[[], Optional[dict]],
+                 clock: Callable[[], float] = time.monotonic, tunnel_grace_s: float = 30.0):
+        self._layout = layout
+        self._options_loader = options_loader
+        self._generate_pki = generate_pki
+        self._stage = stage
+        self._read_tunnel = read_tunnel
+        self._api_health = api_health
+        self._clock = clock
+        self._grace = tunnel_grace_s
+        self._lock = threading.RLock()
+        self._provisioned_at: Optional[float] = None
+        self._last_state: Optional[State] = None
+        self._snapshot: Optional[dict] = None
+
+    def provision(self, guard_node_id: str, fabric_id: str) -> dict:
+        with self._lock:
+            try:
+                node, fabric = normalise_id(guard_node_id), normalise_id(fabric_id)
+            except ValueError as err:
+                raise InvalidRequest(str(err)) from None
+            if provisioning.load(self._layout) is not None:
+                raise AlreadyProvisioned("This app is already provisioned. Re-provisioning "
+                                         "arrives in a later version.")
+            host = self._options_loader().advertise_host
+            problem = advertise_host_problem(host)
+            if problem:
+                raise NotReady(problem)
+            try:
+                self._generate_pki(self._layout, host)
+                self._stage(self._layout)
+            except staging.StagingError as err:
+                log.error("provisioning failed: %s", err)
+                raise ProvisionFailed(str(err)) from None
+            # Written last: the roles start as soon as this record exists.
+            provisioning.save(self._layout, Provisioning(node, fabric, host))
+            self._provisioned_at = self._clock()
+            log.info("provisioned guard=%s fabric=%s host=%s", node, fabric, host)
+        return self.refresh()
+
+    def refresh(self) -> dict:
+        with self._lock:
+            opts = self._options_loader()
+            record = provisioning.load(self._layout)
+            staged = staging.is_staged(self._layout)
+            if record is not None and self._provisioned_at is None:
+                self._provisioned_at = self._clock()  # provisioned before this boot
+            tunnel: list[str] = []
+            if (record is not None and staged and self._provisioned_at is not None
+                    and self._clock() - self._provisioned_at >= self._grace):
+                tunnel = tunnel_problems(self._read_tunnel(), record.fabric_id)
+            health = self._api_health()
+            connected = bool(health and health.get("guard_connected"))
+            if record is not None and connected and not self._layout.enrolled_file.exists():
+                provisioning.mark_enrolled(self._layout)
+                log.info("guard connected; state is ENROLLED")
+            state, problems = derive_state(
+                provisioning=record, advertise_host=opts.advertise_host, staged=staged,
+                enrolled=self._layout.enrolled_file.exists(), tunnel_problems=tunnel)
+            if state is State.FAULT and self._last_state is not State.FAULT:
+                for p in problems:
+                    log.error("FAULT: %s", p)
+            elif state is not self._last_state:
+                log.info("state %s", state.value)
+            self._last_state = state
+            self._snapshot = {
+                "state": state.value,
+                "problems": problems,
+                "guard_node_id": record.guard_node_id if record else None,
+                "fabric_id": record.fabric_id if record else None,
+                "advertise_host": record.advertise_host if record else opts.advertise_host,
+                "guard_connected": connected,
+                "version": __version__,
+            }
+            return dict(self._snapshot)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            if self._snapshot is None:
+                return self.refresh()
+            return dict(self._snapshot)

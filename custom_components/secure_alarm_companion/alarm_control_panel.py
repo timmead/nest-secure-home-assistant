@@ -52,15 +52,59 @@ class GuardAlarmPanel(GuardEntity, AlarmControlPanelEntity):
         await self._arm(ARM_AWAY, code)
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
-        if not code:
-            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_required")
-        await _run(self.coordinator.client.disarm(code))
+        if code:
+            await _run(self.coordinator.client.disarm(code))
+            return
+        await self._without_code(self.coordinator.client.disarm, required=True)
 
     async def async_alarm_trigger(self, code: str | None = None) -> None:
         await _run(self.coordinator.client.panic())
 
     async def _arm(self, mode: str, code: str | None) -> None:
-        await _run(self.coordinator.client.arm(mode, code or None))
+        if code:
+            await _run(self.coordinator.client.arm(mode, code))
+            return
+        # Send the service PIN so history says "Home Assistant", not the first user (ruling 3).
+        await self._without_code(lambda pin: self.coordinator.client.arm(mode, pin), required=False)
+
+    async def _without_code(self, send, *, required: bool) -> None:
+        """Send with the service user's PIN; replace the user once if upstream rejects it."""
+        service = self._entry.runtime_data.service_user
+        try:
+            pin = await service.async_ensure() if service else None
+        except SacError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cannot_connect") from err
+        if pin is None:
+            if required:
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_required")
+            await _run(send(None))
+            return
+        try:
+            await send(pin)
+            return
+        except SacCommandError as err:
+            if err.outcome != "INVALID_PIN":
+                raise _translate(err) from err
+        except SacError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cannot_connect") from err
+        # Someone edited or removed the user outside Home Assistant (spec §6.3).
+        try:
+            pin = await service.async_replace(rejected=pin)
+        except SacError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cannot_connect") from err
+        if pin is None:  # turned off meanwhile
+            if required:
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="code_required")
+            await _run(send(None))
+            return
+        await _run(send(pin))
+
+
+def _translate(err: SacCommandError) -> HomeAssistantError:
+    if err.outcome in PIN_OUTCOMES:
+        return ServiceValidationError(translation_domain=DOMAIN, translation_key=PIN_OUTCOMES[err.outcome])
+    return HomeAssistantError(translation_domain=DOMAIN, translation_key="command_failed",
+                              translation_placeholders={"message": str(err)})
 
 
 async def _run(awaitable) -> dict:
@@ -68,10 +112,6 @@ async def _run(awaitable) -> dict:
     try:
         return await awaitable
     except SacCommandError as err:
-        if err.outcome in PIN_OUTCOMES:
-            raise ServiceValidationError(translation_domain=DOMAIN,
-                                         translation_key=PIN_OUTCOMES[err.outcome]) from err
-        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="command_failed",
-                                 translation_placeholders={"message": str(err)}) from err
+        raise _translate(err) from err
     except SacError as err:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cannot_connect") from err

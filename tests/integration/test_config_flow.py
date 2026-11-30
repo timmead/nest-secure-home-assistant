@@ -73,6 +73,8 @@ async def test_reauth(hass, sim):
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"token": sim.token})
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "reauth_successful"
     assert entry.data["token"] == sim.token
+    # Let the reload finish: a teardown that cancels setup midway leaves its timers behind.
+    await hass.async_block_till_done()
 
 
 def test_strings_and_translation_match():

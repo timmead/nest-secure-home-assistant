@@ -139,6 +139,9 @@ def settings() -> dict:
         "master_key_control_hex": "ee" * 32,
         "timezone_name": "UTC",
         "utc_offset_minutes": 0,
+        # Upstream's pairing writes each Detect here. Without the list, the first settings save
+        # (any user change) writes "detects": [] and the Detect drops out of /status.
+        "detects": [{"node_id": DETECT_NODE_ID}],
         "version": 1,
     }
 

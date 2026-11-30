@@ -33,6 +33,27 @@
       "invalid_auth": "The API token was rejected."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Actions without a code",
+        "description": "Automations and dashboard buttons can arm and disarm without a code. Home Assistant then uses its own Guard user, \"Home Assistant\", whose random 8-digit passcode is stored in Home Assistant and never shown. That passcode also works on the Guard's keypad. Anyone who can call services in Home Assistant can disarm.",
+        "data": {
+          "codeless_disarm": "Allow arming and disarming without a code",
+          "rotate_service_passcode": "Change the Home Assistant user's passcode now"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the app."
+    }
+  },
+  "issues": {
+    "service_user_recreated": {
+      "title": "The Home Assistant Guard user was recreated",
+      "description": "The Guard user named \"Home Assistant\" was missing or its passcode was changed outside Home Assistant, so a new one was created. If you did not remove it yourself, check who has access to the Guard's users."
+    }
+  },
   "exceptions": {
     "invalid_pin": {
       "message": "Incorrect passcode."

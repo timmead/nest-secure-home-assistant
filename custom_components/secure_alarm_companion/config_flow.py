@@ -6,13 +6,15 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .api import SacAuthError, SacClient, SacError
-from .const import CONF_CONTROLLER_PORT, CONF_TOKEN, DEFAULT_PORT, DOMAIN, TITLE
+from .const import (CONF_CODELESS, CONF_CONTROLLER_PORT, CONF_ROTATE, CONF_TOKEN, DEFAULT_PORT,
+                    DOMAIN, TITLE)
 
 USER_SCHEMA = vol.Schema({
     vol.Required(CONF_HOST): str,
@@ -29,6 +31,11 @@ class SacConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._discovered: dict[str, Any] | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> SacOptionsFlow:
+        return SacOptionsFlow()
 
     async def _validate(self, host: str, port: int, token: str) -> dict[str, str]:
         client = SacClient(async_get_clientsession(self.hass), host, port, token)
@@ -86,3 +93,29 @@ class SacConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_TOKEN: user_input[CONF_TOKEN]})
         return self.async_show_form(step_id="reauth_confirm", data_schema=TOKEN_SCHEMA, errors=errors)
+
+
+class SacOptionsFlow(OptionsFlowWithReload):
+    """Actions without a code: turn the service user off, or change its passcode."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            runtime = getattr(self.config_entry, "runtime_data", None)  # unset while not loaded
+            service = runtime.service_user if runtime else None
+            try:
+                if service is None:
+                    raise SacError("not loaded")  # the Guard user can't be changed right now
+                if not user_input[CONF_CODELESS]:
+                    await service.async_remove()
+                elif user_input.get(CONF_ROTATE):
+                    await service.async_rotate()
+            except SacError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_create_entry(data={CONF_CODELESS: user_input[CONF_CODELESS]})
+        schema = vol.Schema({
+            vol.Required(CONF_CODELESS, default=self.config_entry.options.get(CONF_CODELESS, True)): bool,
+            vol.Optional(CONF_ROTATE, default=False): bool,
+        })
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

@@ -29,8 +29,8 @@ def test_panel_state(status, expected):
     assert panel_state(status) == expected
 
 
-async def setup(hass, s):
-    entry = make_entry(s)
+async def setup(hass, s, options=None):
+    entry = make_entry(s, options=options)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -43,7 +43,7 @@ async def call(hass, service, **data):
 
 
 async def test_arm_and_disarm(hass, sim):
-    await setup(hass, sim)
+    await setup(hass, sim, options={"codeless_disarm": False})
     assert hass.states.get(ENTITY).state == AlarmControlPanelState.DISARMED
     attrs = hass.states.get(ENTITY).attributes
     assert attrs["code_format"] == "number" and attrs["code_arm_required"] is False
@@ -53,7 +53,7 @@ async def test_arm_and_disarm(hass, sim):
         await call(hass, "alarm_disarm", code="0000")
     assert err.value.translation_key == "invalid_pin"
     with pytest.raises(ServiceValidationError) as err:
-        await call(hass, "alarm_disarm")  # no service user until Task 8
+        await call(hass, "alarm_disarm")  # actions without a code are turned off
     assert err.value.translation_key == "code_required"
     await call(hass, "alarm_disarm", code=OWNER_PIN)
     await wait_for(hass, lambda: hass.states.get(ENTITY).state == AlarmControlPanelState.DISARMED)

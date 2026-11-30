@@ -11,7 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import SacClient, SacError
 from .const import CONF_CONTROLLER_PORT, CONF_SERVICE_USER, CONF_TOKEN, DOMAIN, LOGGER
 from .coordinator import AppStateCoordinator, SacCoordinator
-from .service_user import ServiceUser
+from .service_user import ServiceUser, async_delete_on_removal, drop_entry_lock
 
 PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -62,3 +62,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SacConfigEntry) -> None:
+    """Delete the Home Assistant Guard user: its passcode works on the keypad. Best effort."""
+    client = SacClient(async_get_clientsession(hass), entry.data[CONF_HOST], entry.data[CONF_PORT],
+                       entry.data[CONF_TOKEN], controller_port=entry.data.get(CONF_CONTROLLER_PORT))
+    try:
+        await async_delete_on_removal(hass, entry, client)
+    except SacError as err:
+        LOGGER.warning("could not delete the Home Assistant Guard user; remove it in the app: %s", err)
+    finally:
+        drop_entry_lock(hass, entry.entry_id)

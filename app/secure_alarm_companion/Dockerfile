@@ -52,6 +52,11 @@ RUN cd openweave-src \
     && git apply /build/sac-patches/mock-device-tunnel-server.patch \
     && ./bootstrap
 
+# 3c. Per-role listen port (WYSE_LISTEN_PORT) so the three roles can share one
+# container; see docs/decisions/0001-three-roles-one-container.md. Touches
+# openweave-src/ and owner-service/, so it is applied from /build.
+RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch
+
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
     && /build/openweave-src/configure \

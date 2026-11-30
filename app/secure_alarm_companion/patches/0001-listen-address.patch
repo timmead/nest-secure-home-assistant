@@ -1,0 +1,130 @@
+# Let each owner-service role choose its local Weave listen port, so the
+# directory, pairing and gateway roles can share one network namespace (one
+# Home Assistant app container). See docs/decisions/0001-three-roles-one-container.md.
+#
+# OpenWeave listens on the compile-time WEAVE_PORT (11095). This adds a runtime
+# WeaveMessageLayer::ListenPort (default WEAVE_PORT, set before Init()) used by
+# the listening TCP/UDP endpoints only; destination ports are unchanged. The
+# owner service sets it from WYSE_LISTEN_PORT (unset = 11095).
+#
+# Apply in /build (paths are openweave-src/... and owner-service/...), after
+# upstream's openweave-core.patch.
+#
+# Copyright (c) 2026 Secure Alarm Companion contributors
+# Licensed under the Apache License, Version 2.0. Derived from OpenWeave
+# (src/lib/core/WeaveMessageLayer.{h,cpp}; Copyright (c) 2019-2020 Google LLC,
+# Copyright (c) 2013-2017 Nest Labs, Inc.) and from nest-secure-resurrection
+# (server/owner-service/wyse_owner_service_v2.cpp). See NOTICE.
+#
+diff --git a/openweave-src/src/lib/core/WeaveMessageLayer.cpp b/openweave-src/src/lib/core/WeaveMessageLayer.cpp
+index d139d75..4b2973e 100644
+--- a/openweave-src/src/lib/core/WeaveMessageLayer.cpp
++++ b/openweave-src/src/lib/core/WeaveMessageLayer.cpp
+@@ -102,6 +102,7 @@ enum
+ WeaveMessageLayer::WeaveMessageLayer()
+ {
+     State = kState_NotInitialized;
++    ListenPort = WEAVE_PORT;
+ }
+ 
+ /**
+@@ -2032,7 +2033,7 @@ WEAVE_ERROR WeaveMessageLayer::RefreshEndpoints()
+         // to the local node's Weave port.
+         //
+         err = RefreshEndpoint(mIPv4TCPListen, listenIPv4TCP,
+-                "Weave IPv4 TCP listen", kIPAddressType_IPv4, listenIPv4Addr, WEAVE_PORT);
++                "Weave IPv4 TCP listen", kIPAddressType_IPv4, listenIPv4Addr, ListenPort);
+         SuccessOrExit(err);
+ 
+ #endif // INET_CONFIG_ENABLE_IPV4
+@@ -2043,7 +2044,7 @@ WEAVE_ERROR WeaveMessageLayer::RefreshEndpoints()
+         // to the local node's Weave port.
+         //
+         err = RefreshEndpoint(mIPv6TCPListen, listenIPv6TCP,
+-                "Weave IPv6 TCP listen", kIPAddressType_IPv6, listenIPv6Addr, WEAVE_PORT);
++                "Weave IPv6 TCP listen", kIPAddressType_IPv6, listenIPv6Addr, ListenPort);
+         SuccessOrExit(err);
+ 
+ #if WEAVE_CONFIG_ENABLE_UNSECURED_TCP_LISTEN
+@@ -2081,7 +2082,7 @@ WEAVE_ERROR WeaveMessageLayer::RefreshEndpoints()
+         //
+         const bool listenIPv4UDP = (listenIPv4 && listenUDP);
+         err = RefreshEndpoint(mIPv4UDP, listenIPv4UDP,
+-                "Weave IPv4 UDP", kIPAddressType_IPv4, listenIPv4Addr, WEAVE_PORT, INET_NULL_INTERFACEID);
++                "Weave IPv4 UDP", kIPAddressType_IPv4, listenIPv4Addr, ListenPort, INET_NULL_INTERFACEID);
+         SuccessOrExit(err);
+ 
+ #if WEAVE_CONFIG_ENABLE_EPHEMERAL_UDP_PORT
+@@ -2110,7 +2111,7 @@ WEAVE_ERROR WeaveMessageLayer::RefreshEndpoints()
+         //
+         const bool listenIPv6UDP = (listenIPv6 && listenUDP);
+         err = RefreshEndpoint(mIPv6UDP, listenIPv6UDP,
+-                "Weave IPv6 UDP", kIPAddressType_IPv6, listenIPv6Addr, WEAVE_PORT, listenIPv6Intf);
++                "Weave IPv6 UDP", kIPAddressType_IPv6, listenIPv6Addr, ListenPort, listenIPv6Intf);
+         SuccessOrExit(err);
+ 
+ #if WEAVE_CONFIG_ENABLE_EPHEMERAL_UDP_PORT
+@@ -2140,7 +2141,7 @@ WEAVE_ERROR WeaveMessageLayer::RefreshEndpoints()
+         IPAddress ipv6LinkLocalAllNodes = IPAddress::MakeIPv6WellKnownMulticast(kIPv6MulticastScope_Link, kIPV6MulticastGroup_AllNodes);
+         const bool listenWeaveIPv6UDPMulticastEP = (listenIPv6UDP && IsBoundToLocalIPv6Address());
+         err = RefreshEndpoint(mIPv6UDPMulticastRcv, listenWeaveIPv6UDPMulticastEP,
+-                "Weave IPv6 UDP multicast", kIPAddressType_IPv6, ipv6LinkLocalAllNodes, WEAVE_PORT, listenIPv6Intf);
++                "Weave IPv6 UDP multicast", kIPAddressType_IPv6, ipv6LinkLocalAllNodes, ListenPort, listenIPv6Intf);
+         SuccessOrExit(err);
+ 
+ #if INET_CONFIG_ENABLE_IPV4
+@@ -2153,7 +2154,7 @@ WEAVE_ERROR WeaveMessageLayer::RefreshEndpoints()
+         IPAddress ipv4Broadcast = IPAddress::MakeIPv4Broadcast();
+         const bool listenWeaveIPv4UDPBroadcastEP = (listenIPv4UDP && IsBoundToLocalIPv4Address());
+         err = RefreshEndpoint(mIPv4UDPBroadcastRcv, listenWeaveIPv4UDPBroadcastEP,
+-                "Weave IPv4 UDP broadcast", kIPAddressType_IPv4, ipv4Broadcast, WEAVE_PORT, INET_NULL_INTERFACEID);
++                "Weave IPv4 UDP broadcast", kIPAddressType_IPv4, ipv4Broadcast, ListenPort, INET_NULL_INTERFACEID);
+         SuccessOrExit(err);
+ 
+ #endif // INET_CONFIG_ENABLE_IPV4
+diff --git a/openweave-src/src/lib/core/WeaveMessageLayer.h b/openweave-src/src/lib/core/WeaveMessageLayer.h
+index 0a31350..77d893f 100644
+--- a/openweave-src/src/lib/core/WeaveMessageLayer.h
++++ b/openweave-src/src/lib/core/WeaveMessageLayer.h
+@@ -598,6 +598,8 @@ public:
+     WeaveExchangeManager *ExchangeMgr;                  /**< [READ ONLY] The associated WeaveExchangeManager object. */
+     WeaveSecurityManager *SecurityMgr;                  /**< [READ ONLY] The associated WeaveSecurityManager object. */
+     uint32_t IncomingConIdleTimeout;                    /**< Default idle timeout (in milliseconds) for incoming connections. */
++    uint16_t ListenPort;                                /**< Local port for the Weave TCP/UDP listeners; defaults to #WEAVE_PORT.
++                                                             Set before Init(). */
+     uint8_t State;                                      /**< [READ ONLY] The state of the WeaveMessageLayer object. */
+     bool IsListening;                                   /**< [READ ONLY] True if listening for incoming connections/messages,
+                                                              false otherwise. */
+diff --git a/owner-service/wyse_owner_service_v2.cpp b/owner-service/wyse_owner_service_v2.cpp
+index 4929283..1f1c476 100644
+--- a/owner-service/wyse_owner_service_v2.cpp
++++ b/owner-service/wyse_owner_service_v2.cpp
+@@ -4313,6 +4313,20 @@ int main(int argc, char **argv)
+         return 2;
+     }
+ 
++    // Local listen port for this role (all roles share one network namespace
++    // in a single container). Must be set before InitWeaveStack().
++    if (const char *envListenPort = getenv("WYSE_LISTEN_PORT"))
++    {
++        char *endp = NULL;
++        unsigned long listenPort = strtoul(envListenPort, &endp, 10);
++        if (endp == envListenPort || *endp != '\0' || listenPort == 0 || listenPort > 65535)
++        {
++            fprintf(stderr, "Invalid WYSE_LISTEN_PORT: %s\n", envListenPort);
++            return 2;
++        }
++        MessageLayer.ListenPort = static_cast<uint16_t>(listenPort);
++    }
++
+     InitSystemLayer();
+     InitNetwork();
+     InitWeaveStack(true, true);
+@@ -4385,6 +4399,7 @@ int main(int argc, char **argv)
+         SystemLayer.StartTimer(250U, CheckCommandQueueTimer, NULL);
+     }
+ 
++    printf("Owner v2 %s listening on port %u\n", gConfig.role.c_str(), static_cast<unsigned>(MessageLayer.ListenPort));
+     printf("Owner v2 %s ready (node=0x%016" PRIx64 " fabric=0x%016" PRIx64 " ip4=%u ip6=%u acceptServiceEps=%u)\n",
+            gConfig.role.c_str(), FabricState.LocalNodeId, FabricState.FabricId,
+            MessageLayer.IPv4ListenEnabled(), MessageLayer.IPv6ListenEnabled(),

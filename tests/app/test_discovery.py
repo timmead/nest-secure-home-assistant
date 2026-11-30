@@ -1,9 +1,11 @@
+import http.client
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from sac_controller import discovery
 from sac_controller.discovery import DiscoveryError, announce, announce_forever, build_config
 
 
@@ -85,3 +87,48 @@ def test_announce_forever_waits_for_api_and_retries(supervisor):
     assert uuid == "u-123"
     assert len(sup.requests) == 3
     assert sleeps == [2.0, 2.0, 5.0, 10.0]
+
+
+def test_announce_forever_survives_config_errors(supervisor):
+    sup = supervisor()
+    calls = {"n": 0}
+
+    def config():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise FileNotFoundError("/data/options.json")
+        return {"host": "h"}
+
+    sleeps = []
+    uuid = announce_forever(config, supervisor_url=sup.url, supervisor_token="ST",
+                            api_ready=lambda: True, sleep=sleeps.append)
+    assert uuid == "u-123"
+    assert sleeps == [5.0]
+    assert len(sup.requests) == 1
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_announce_wraps_transport_and_shape_errors(monkeypatch):
+    monkeypatch.setattr(discovery.urllib.request, "urlopen", lambda *a, **k: _Resp(b"[]"))
+    with pytest.raises(DiscoveryError):
+        announce({}, supervisor_url="http://x", supervisor_token="ST")
+
+    def broken(*a, **k):
+        raise http.client.BadStatusLine("junk")
+
+    monkeypatch.setattr(discovery.urllib.request, "urlopen", broken)
+    with pytest.raises(DiscoveryError):
+        announce({}, supervisor_url="http://x", supervisor_token="ST")

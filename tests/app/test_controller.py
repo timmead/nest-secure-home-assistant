@@ -1,5 +1,9 @@
+import http.client
+import threading
+
 import pytest
 
+from sac_controller import main as sac_main
 from sac_controller import provisioning
 from sac_controller.controller import AlreadyProvisioned, Controller, InvalidRequest, NotReady, ProvisionFailed
 from sac_controller.lifecycle import expected_tunnel_addresses
@@ -130,3 +134,95 @@ def test_host_change_after_provisioning_faults(layout, tmp_path):
     snap = c.refresh()
     assert snap["state"] == "FAULT" and "re-enrol" in snap["problems"][0]
     assert snap["advertise_host"] == "192.168.1.20"  # the address the Guard was given
+
+
+def test_provision_unexpected_error_is_a_500(layout, tmp_path):
+    def missing(lay):
+        raise FileNotFoundError("/data/missing")
+
+    c = Controller(layout, options_loader=lambda: Options("192.168.1.20", "info"),
+                   generate_pki=lambda lay, host: fake_identity(lay), stage=missing,
+                   read_tunnel=lambda: "", api_health=lambda: None)
+    with pytest.raises(ProvisionFailed, match="/data/missing"):
+        c.provision("18b430000000a001", FABRIC)
+    assert provisioning.load(layout) is None
+
+
+def test_tunnel_read_error_is_a_fault_not_a_crash(layout, tmp_path):
+    def boom():
+        raise OSError("ip not found")
+
+    c, clock, *_ = make(layout, tmp_path, tunnel=boom)
+    c.provision("18b430000000a001", FABRIC)
+    clock.t += 31
+    snap = c.refresh()
+    assert snap["state"] == "FAULT"
+    assert snap["problems"] == ["service-tun0 check failed: ip not found"]
+
+
+def test_non_object_health_counts_as_not_connected(layout, tmp_path):
+    c = Controller(layout, options_loader=lambda: Options("192.168.1.20", "info"),
+                   generate_pki=lambda lay, host: fake_identity(lay),
+                   stage=lambda lay: None, read_tunnel=lambda: "",
+                   api_health=lambda: [1, 2])
+    snap = c.refresh()
+    assert snap["guard_connected"] is False and snap["state"] == "UNPROVISIONED"
+
+
+def test_refresh_once_logs_and_continues(layout, caplog):
+    def bad_options():
+        raise OSError("options unreadable")
+
+    c = Controller(layout, options_loader=bad_options, generate_pki=lambda lay, h: None,
+                   stage=lambda lay: None, read_tunnel=lambda: "", api_health=lambda: None)
+    sac_main.refresh_once(c)  # must not raise
+    assert "refresh failed" in caplog.text
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_main_api_health_ignores_non_object_and_transport_errors(monkeypatch):
+    monkeypatch.setattr(sac_main.urllib.request, "urlopen", lambda *a, **k: _Resp(b"[1]"))
+    assert sac_main.api_health() is None
+    monkeypatch.setattr(sac_main.urllib.request, "urlopen", lambda *a, **k: _Resp(b'{"guard_connected": true}'))
+    assert sac_main.api_health() == {"guard_connected": True}
+
+    def broken(*a, **k):
+        raise http.client.BadStatusLine("junk")
+
+    monkeypatch.setattr(sac_main.urllib.request, "urlopen", broken)
+    assert sac_main.api_health() is None
+
+
+def test_health_probe_runs_outside_the_lock(layout):
+    seen = {"n": 0, "other_thread_finished": None}
+    holder = {}
+
+    def health():
+        seen["n"] += 1
+        if seen["n"] == 2:  # second refresh: ask another thread for the snapshot
+            t = threading.Thread(target=holder["c"].snapshot, daemon=True)
+            t.start()
+            t.join(2)
+            seen["other_thread_finished"] = not t.is_alive()
+        return {"guard_connected": False}
+
+    c = Controller(layout, options_loader=lambda: Options("192.168.1.20", "info"),
+                   generate_pki=lambda lay, host: fake_identity(lay), stage=lambda lay: None,
+                   read_tunnel=lambda: "", api_health=health)
+    holder["c"] = c
+    c.refresh()
+    c.refresh()
+    assert seen["other_thread_finished"] is True

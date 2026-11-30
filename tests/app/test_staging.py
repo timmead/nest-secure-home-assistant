@@ -48,6 +48,13 @@ def test_generate_pki_invokes_upstream_script(layout, tmp_path):
                     "--directory-host", "192.168.1.20", "--directory-port", "11095"]
 
 
+def test_subprocess_runner_times_out():
+    from sac_controller.staging import subprocess_runner
+
+    with pytest.raises(StagingError, match="timed out after 0.5s"):
+        subprocess_runner([sys.executable, "-c", "import time; time.sleep(30)"], None, timeout=0.5)
+
+
 def test_stage_requires_identity(layout, tmp_path):
     with pytest.raises(StagingError):
         stage(layout, enrollment_dir=tmp_path, run=Recorder(layout))

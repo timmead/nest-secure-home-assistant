@@ -1,6 +1,8 @@
+import http.client
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -18,10 +20,10 @@ TOKEN = "t" * 64
 def serve(layout, tmp_path):
     servers = []
 
-    def start(ingress: bool, host="192.168.1.20"):
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
-                       stage=lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay)),
+                       stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
                        read_tunnel=lambda: "", api_health=lambda: None)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
                           ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset())
@@ -100,3 +102,41 @@ def test_provision_refused_outside_ingress(serve):
 
 def test_unknown_path(serve):
     assert call(serve(ingress=True) + "/nope")[0] == 404
+
+
+def raw_request(base, path, headers, method="GET"):
+    """Send exact header bytes, which urllib would not let us do with non-ASCII values."""
+    parts = urllib.parse.urlsplit(base)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=10)
+    try:
+        conn.putrequest(method, path)
+        for name, value in headers:
+            conn.putheader(name, value)
+        conn.endheaders()
+        resp = conn.getresponse()
+        return resp.status, resp.read().decode()
+    finally:
+        conn.close()
+
+
+def test_non_ascii_bearer_is_unauthorised(serve):
+    status, _ = raw_request(serve(ingress=False), "/controller/v1/state",
+                            [("Authorization", b"Bearer \xc3\xa9" + b"x" * 10)])
+    assert status == 401
+
+
+@pytest.mark.parametrize("value", ["abc", "-1"])
+def test_malformed_content_length_is_400(serve, value):
+    status, body = raw_request(serve(ingress=True), "/controller/v1/provision",
+                               [("Content-Type", "application/json"), ("Content-Length", value)],
+                               method="POST")
+    assert status == 400 and "error" in json.loads(body)
+
+
+def test_provision_unexpected_error_is_a_500(serve):
+    def missing(lay):
+        raise FileNotFoundError("/data/missing")
+
+    status, _, body = call(serve(ingress=True, stage_fn=missing) + "/controller/v1/provision", "POST",
+                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
+    assert status == 500 and "/data/missing" in json.loads(body)["error"]

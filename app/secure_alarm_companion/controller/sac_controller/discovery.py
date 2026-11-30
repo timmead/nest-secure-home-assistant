@@ -1,6 +1,7 @@
 """Supervisor discovery: tell Home Assistant where the API is (spec §5.4, §6.1)."""
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import time
@@ -28,13 +29,16 @@ def announce(config: dict, *, supervisor_url: str, supervisor_token: str, timeou
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read())
-    except (urllib.error.URLError, OSError, ValueError) as err:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as err:
         if isinstance(err, urllib.error.HTTPError):
             err.close()  # release the socket; the status is in the message
         raise DiscoveryError(f"discovery request failed: {err}") from None
-    if payload.get("result") != "ok" or "uuid" not in (payload.get("data") or {}):
+    if not isinstance(payload, dict):
+        raise DiscoveryError("unexpected discovery response: not a JSON object")
+    data = payload.get("data")
+    if payload.get("result") != "ok" or not isinstance(data, dict) or "uuid" not in data:
         raise DiscoveryError(f"unexpected discovery response: {payload.get('result')!r}")
-    return payload["data"]["uuid"]
+    return data["uuid"]
 
 
 def announce_forever(config_factory: Callable[[], dict], *, supervisor_url: str,
@@ -47,9 +51,12 @@ def announce_forever(config_factory: Callable[[], dict], *, supervisor_url: str,
         try:
             uuid = announce(config_factory(), supervisor_url=supervisor_url,
                             supervisor_token=supervisor_token)
-            log.info("announced to Home Assistant (discovery %s)", uuid)
-            return uuid
         except DiscoveryError as err:
             log.warning("%s; retrying in %.0fs", err, backoff)
-            sleep(backoff)
-            backoff = min(backoff * 2, max_backoff)
+        except Exception as err:  # e.g. the options file is briefly unreadable; never log config or token
+            log.warning("discovery failed (%s); retrying in %.0fs", type(err).__name__, backoff)
+        else:
+            log.info("announced to Home Assistant (discovery %s)", uuid)
+            return uuid
+        sleep(backoff)
+        backoff = min(backoff * 2, max_backoff)

@@ -32,10 +32,14 @@ class StagingError(RuntimeError):
     pass
 
 
-def subprocess_runner(argv: Sequence[str], env: Optional[Mapping[str, str]]) -> None:
+def subprocess_runner(argv: Sequence[str], env: Optional[Mapping[str, str]], *,
+                      timeout: float = 120) -> None:
     full_env = {**os.environ, **env} if env else None
-    proc = subprocess.run(list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, env=full_env, check=False)
+    try:
+        proc = subprocess.run(list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, env=full_env, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise StagingError(f"{Path(argv[0]).name} timed out after {timeout:g}s") from None
     if proc.returncode != 0:
         raise StagingError(f"{Path(argv[1] if len(argv) > 1 else argv[0]).name} failed "
                            f"({proc.returncode}): {proc.stdout.strip()[-2000:]}")

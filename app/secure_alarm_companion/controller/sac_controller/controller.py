@@ -69,9 +69,9 @@ class Controller:
             try:
                 self._generate_pki(self._layout, host)
                 self._stage(self._layout)
-            except staging.StagingError as err:
-                log.error("provisioning failed: %s", err)
-                raise ProvisionFailed(str(err)) from None
+            except Exception as err:
+                log.error("provisioning failed: %s: %s", type(err).__name__, err)
+                raise ProvisionFailed(str(err) or type(err).__name__) from None
             # Written last: the roles start as soon as this record exists.
             provisioning.save(self._layout, Provisioning(node, fabric, host))
             self._provisioned_at = self._clock()
@@ -79,17 +79,17 @@ class Controller:
         return self.refresh()
 
     def refresh(self) -> dict:
+        opts = self._options_loader()
+        health = self._probe_health()  # blocking I/O: no lock held
         with self._lock:
-            opts = self._options_loader()
             record = provisioning.load(self._layout)
             staged = staging.is_staged(self._layout)
             if record is not None and self._provisioned_at is None:
                 self._provisioned_at = self._clock()  # provisioned before this boot
-            tunnel: list[str] = []
-            if (record is not None and staged and self._provisioned_at is not None
-                    and self._clock() - self._provisioned_at >= self._grace):
-                tunnel = tunnel_problems(self._read_tunnel(), record.fabric_id)
-            health = self._api_health()
+            check_tunnel = (record is not None and staged and self._provisioned_at is not None
+                            and self._clock() - self._provisioned_at >= self._grace)
+        tunnel: list[str] = self._probe_tunnel(record.fabric_id) if check_tunnel else []  # no lock held
+        with self._lock:
             connected = bool(health and health.get("guard_connected"))
             if record is not None and connected and not self._layout.enrolled_file.exists():
                 provisioning.mark_enrolled(self._layout)
@@ -113,6 +113,17 @@ class Controller:
                 "version": __version__,
             }
             return dict(self._snapshot)
+
+    def _probe_health(self) -> Optional[dict]:
+        health = self._api_health()
+        return health if isinstance(health, dict) else None
+
+    def _probe_tunnel(self, fabric_id: str) -> list[str]:
+        try:
+            output = self._read_tunnel()
+        except Exception as err:
+            return [f"service-tun0 check failed: {err}"]
+        return tunnel_problems(output, fabric_id)
 
     def snapshot(self) -> dict:
         with self._lock:

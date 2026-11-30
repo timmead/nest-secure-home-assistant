@@ -39,7 +39,14 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
 
         def _bearer_ok(self) -> bool:
             auth = self.headers.get("Authorization") or ""
-            return auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip(), token_reader())
+            if not auth.startswith("Bearer "):
+                return False
+            try:
+                # Bytes, not str: compare_digest rejects non-ASCII str, and headers can carry it.
+                return hmac.compare_digest(auth[7:].strip().encode("utf-8"),
+                                           token_reader().encode("utf-8"))
+            except Exception:
+                return False
 
         def _send(self, status: int, body: bytes, ctype: str) -> None:
             self.send_response(status)
@@ -72,7 +79,13 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 return self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected application/json"})
-            length = int(self.headers.get("Content-Length") or "0")
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                length = -1
+            if length < 0:
+                self.close_connection = True
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
             if length > MAX_BODY:
                 self.close_connection = True
                 return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Body too large"})

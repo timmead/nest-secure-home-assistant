@@ -12,4 +12,14 @@ Not affiliated with Google LLC. See `NOTICE` for attribution and trademarks.
     scripts/fetch-upstream.sh
     .venv/bin/python -m pytest
 
+## Install (development)
+
+1. In Home Assistant, open Settings → Apps → Repositories and add `https://github.com/timmead/nest-secure-home-assistant`.
+2. Install Secure Alarm Companion.
+3. Set *Advertised host* to the stable LAN IP or hostname of the Home Assistant host.
+4. Start the app.
+5. Open its page. It shows `UNPROVISIONED`.
+
+Images exist only after the first publish on `main`. The first publish creates the GHCR packages as private, so make them public before installing.
+
 Design: `docs/superpowers/specs/`. Plans: `docs/superpowers/plans/`.

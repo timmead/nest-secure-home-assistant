@@ -1,0 +1,81 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from sac_controller.api_launcher import build_server
+from sac_controller.init_data import init_data, read_token
+from tests.app.conftest import UPSTREAM_SERVER
+
+
+@pytest.fixture
+def running(layout):
+    if not (UPSTREAM_SERVER / "owner-service/wyse_guard_api.py").is_file():
+        pytest.skip("upstream not fetched")
+    init_data(layout)
+    enrollment_dir = UPSTREAM_SERVER / "enrollment"
+    server, ctx = build_server(layout, host="127.0.0.1", port=0,
+                               upstream_dir=UPSTREAM_SERVER / "owner-service",
+                               enrollment_dir=enrollment_dir)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", ctx, read_token(layout.token_file)
+    ctx.stop()
+    server.shutdown()
+    server.server_close()
+    t.join(timeout=5)
+
+
+def call(url, method="GET", token=None, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read() or b"null")
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read() or b"null")
+
+
+def test_context_uses_layout_paths(running, layout):
+    _, ctx, token = running
+    assert ctx.state_file == layout.state_file
+    assert ctx.settings_file == layout.settings_file
+    assert ctx.accounts_db == layout.accounts_db
+    assert ctx.command_file == layout.command_file
+    assert ctx.command_result_file == layout.command_result_file
+    assert ctx.detect_enroll_script.name == "detect_enroll.py"
+    assert ctx.gateway_container is None
+    assert ctx.ghome.enabled is False
+    assert ctx.token == token
+
+
+def test_health_is_open(running):
+    base, _, _ = running
+    status, body = call(base + "/api/v1/health")
+    assert status == 200 and body["ok"] is True
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/ghome/oauth/authorize"),
+    ("POST", "/ghome/oauth/token"),
+    ("POST", "/api/v1/ghome/sync"),
+    ("GET", "/api/v1/ghome"),
+])
+def test_ghome_routes_are_gone(running, method, path):
+    base, _, token = running
+    status, body = call(base + path, method=method, token=token,
+                        body={} if method == "POST" else None)
+    assert status == 404
+    assert body == {"error": "Not found"}
+
+
+def test_auth_still_enforced(running):
+    base, _, token = running
+    assert call(base + "/api/v1/status")[0] == 401
+    assert call(base + "/api/v1/status", token=token)[0] != 401

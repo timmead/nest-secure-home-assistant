@@ -42,6 +42,7 @@ class Sim:
     token: str = field(repr=False)
     control_url: str
     proc: subprocess.Popen
+    log: object = field(default=None, repr=False)
 
     @property
     def url(self) -> str:
@@ -65,6 +66,8 @@ class Sim:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(5)
+        if self.log is not None and not self.log.closed:
+            self.log.close()
 
 
 def _start(tmp_path: Path, *, empty: bool) -> Sim:
@@ -76,18 +79,23 @@ def _start(tmp_path: Path, *, empty: bool) -> Sim:
     if empty:
         cmd.append("--empty")
     proc = subprocess.Popen(cmd, cwd=REPO, stdout=log, stderr=subprocess.STDOUT)
-    deadline = time.monotonic() + 20
-    while True:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/health", timeout=1):
-                break
-        except (OSError, urllib.error.URLError):
-            if proc.poll() is not None or time.monotonic() > deadline:
-                proc.kill()
-                raise RuntimeError("simulator did not start:\n" + (tmp_path / "sim.log").read_text())
-            time.sleep(0.1)
-    token = (workdir / "accounts" / "api-token").read_text().strip()
-    return Sim("127.0.0.1", port, token, f"http://127.0.0.1:{cport}", proc)
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v1/health", timeout=1):
+                    break
+            except (OSError, urllib.error.URLError):
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("simulator did not start:\n" + (tmp_path / "sim.log").read_text())
+                time.sleep(0.1)
+        token = (workdir / "accounts" / "api-token").read_text().strip()
+    except BaseException:
+        proc.kill()
+        proc.wait(5)
+        log.close()
+        raise
+    return Sim("127.0.0.1", port, token, f"http://127.0.0.1:{cport}", proc, log)
 
 
 @pytest.fixture

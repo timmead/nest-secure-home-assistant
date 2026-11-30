@@ -65,11 +65,21 @@ async def test_no_guard_yet(empty_sim):
         assert await client.get_users() == []
 
 
+def _assert_no_secret(err: BaseException, *secrets: str) -> None:
+    texts = [str(err), repr(err)]
+    if err.__cause__ is not None:
+        texts += [str(err.__cause__), repr(err.__cause__)]
+    for secret in secrets:
+        assert all(secret not in text for text in texts)
+
+
 async def test_bad_token_and_unreachable(sim, socket_enabled):
+    wrong = "leak-check-" + "0123456789abcdef0123"
     async with aiohttp.ClientSession() as session:
-        with pytest.raises(SacAuthError):
-            await SacClient(session, sim.host, sim.port, "wrong").get_users()
+        with pytest.raises(SacAuthError) as auth_err:
+            await SacClient(session, sim.host, sim.port, wrong).get_users()
+        _assert_no_secret(auth_err.value, wrong, sim.token)
         sim.stop()
         with pytest.raises(SacConnectionError) as err:
             await SacClient(session, sim.host, sim.port, sim.token).get_status()
-        assert sim.token not in str(err.value)
+        _assert_no_secret(err.value, sim.token)

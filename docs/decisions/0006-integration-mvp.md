@@ -18,7 +18,7 @@ Plan 3 builds the Home Assistant integration against the simulator (upstream's r
 
 ## Also decided
 
-- The client treats 503 as "no Guard yet".
+- Upstream answers 503 whenever it cannot read Guard status (no state file yet, or the subscription is unconfirmed). The client treats any 503 as "no Guard status available": entities stay registered but show unavailable, and the app state sensor still reports. Ordinary offline (a stale subscription) answers 200 with `online: false`.
 - Entities are added when the Guard and each Detect first appear.
 - Guard connectivity stays available while the other entities go unavailable.
 - The app state sensor polls the controller every 30 s.

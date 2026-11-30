@@ -22,7 +22,7 @@
 - Check that the service user's passcode push reaches the Guard (spike S6).
 - Record whether a code-less disarm shows as "Home Assistant" in the Guard's own history.
 - Upstream drops Detects that are not listed in the settings file from `/status` whenever any user is saved. The simulator seed now lists its Detect. On real hardware, check whether an enrolled Guard's settings file lists its Detects before the integration creates the service user; otherwise creating it could hide the Detects.
-- In the simulator, offline is modelled as a stale subscription; `counter_sub_confirmed: false` makes upstream answer 503 instead. Confirm how a real Guard's offline status looks.
+- Upstream answers 503 whenever it cannot read Guard status (no state file yet, or the subscription is unconfirmed, as with `counter_sub_confirmed: false`); the integration treats any 503 as "no Guard status available" (entities unavailable, app state sensor still reports). In the simulator, ordinary offline is a stale subscription and answers 200 with `online: false`. Confirm how a real Guard's offline status looks.
 - Upstream reuses a deleted user's id for the next created user, so the integration matches its service user by id and by name and role, and re-reads `GET /users` before replacing, rotating or removing it. Check this on real hardware.
 - The service user is deleted when the integration is removed (best effort; if the app is unreachable a warning asks the user to remove it in the app). Turning code-less disarm off removes it, even with an in-flight action.
 

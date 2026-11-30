@@ -54,6 +54,26 @@ def _wait(sim, mode, state, timeout=6.0):
     raise RuntimeError(f"simulator never reached {mode}/{state}")
 
 
+def _wait_alarm(sim, level, timeout=6.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = _call(sim, "GET", "/api/v1/status")
+        if status.get("combined_alarm_state") == level:
+            return status
+        time.sleep(0.05)
+    raise RuntimeError(f"simulator never reached {level}")
+
+
+def _wait_online(sim, online, timeout=6.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = _call(sim, "GET", "/api/v1/status")
+        if status.get("online") is online:
+            return status
+        time.sleep(0.05)
+    raise RuntimeError(f"simulator never reached online={online}")
+
+
 def record_all(out_dir: Path) -> list[str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     captured: dict[str, object] = {}
@@ -83,6 +103,18 @@ def record_all(out_dir: Path) -> list[str]:
             _call(sim, "POST", "/api/v1/command/arm", {"mode": "HOME_AND_GUARDING"})
             captured["status_armed_home.json"] = _wait(sim, "HOME_AND_GUARDING", "ARMED")
             captured["history.json"] = _call(sim, "GET", "/api/v1/history?limit=50")
+            sim.gateway.set_guard(alarm=2)
+            captured["status_prealarming.json"] = _wait_alarm(sim, "PREALARMING")
+            sim.gateway.set_guard(alarm=3)
+            captured["status_alarming.json"] = _wait_alarm(sim, "ALARMING")
+            sim.gateway.set_guard(alarm=1, online=False)
+            captured["status_offline.json"] = _wait_online(sim, False)
+            sim.gateway.set_guard(online=True)
+            _wait_online(sim, True)
+            created = _call(sim, "POST", "/api/v1/users",
+                            {"name": "Alex", "pin": "246810", "role": "Family"})
+            captured["create_user.json"] = created
+            captured["users_two.json"] = _call(sim, "GET", "/api/v1/users")
         finally:
             sim.stop()
     for name, payload in captured.items():

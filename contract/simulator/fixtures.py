@@ -14,6 +14,12 @@ OWNER_PIN = "5566"
 
 # Arm mode and arm state as they appear in GUARD_NOTIFY_HEX.
 _ARM_DISARMED = "200101200301"
+# Value markers inside GUARD_NOTIFY_HEX / DETECT_NOTIFY_HEX (each must occur exactly once).
+_ALARM_FIELD = "350a20010120041e1818"          # SecurityAlarming: field 1 = 1 (NOT_ALARMING)
+_AC_PRESENT = "350a2005012006011818"           # ACPowerSource: field 5 = 1 (present)
+_DETECT_OPEN = "27020400000000000000350a2001021818"    # OpenClose: field 1 = 2 (OPEN)
+_DETECT_TAMPER_CLEAR = "27020300000000000000350a2001011818"  # Tamper: field 1 = 1 (CLEAR)
+OLD_UTC = "2020-01-01T00:00:00Z"               # a motion time far outside the 60 s window
 
 GUARD_NOTIFY_HEX = (
     "1525010110360a"
@@ -58,19 +64,28 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = None) -> dict:
-    """Guard WDM state file content with the given arm mode and state."""
+def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = None, *,
+                   alarm: int = 1, online: bool = True, ac_present: bool = True) -> dict:
+    """Guard WDM state file content with the given arm, alarm, power and online state."""
     now = utc_now()
-    assert GUARD_NOTIFY_HEX.count(_ARM_DISARMED) == 1
-    notify = GUARD_NOTIFY_HEX.replace(_ARM_DISARMED, f"2001{mode:02x}2003{state:02x}")
+    for marker in (_ARM_DISARMED, _ALARM_FIELD, _AC_PRESENT):
+        assert GUARD_NOTIFY_HEX.count(marker) == 1, marker
+    ac_hex = _AC_PRESENT if ac_present else "350a2005002006011818"  # field 5: 1 present, 0 absent
+    notify = (GUARD_NOTIFY_HEX
+              .replace(_ARM_DISARMED, f"2001{mode:02x}2003{state:02x}")
+              .replace(_ALARM_FIELD, f"350a2001{alarm:02x}20041e1818")
+              .replace(_AC_PRESENT, ac_hex))
     return {
         "guard_node_id": GUARD_NODE_ID,
         "service_endpoint_id": "18b4300200000003",
         "subscription_id": "0000000000001001",
         "key_id": "0x2e2f",
         "timeout_sec": 120,
-        "subscribed_at_utc": now,
-        "last_notify_utc": now,
+        # upstream: online = controller_recognized and fresh and counter_sub_confirmed. An
+        # unconfirmed counter subscription makes /status answer 503, so "offline" is modelled
+        # as a stale subscription (no notify for > 300 s) with the counter still confirmed.
+        "subscribed_at_utc": now if online else OLD_UTC,
+        "last_notify_utc": now if online else OLD_UTC,
         "counter_sub_confirmed": True,
         "initial_notifys": [{"seq": 1, "ts_utc": now, "hex": notify}],
         "recent_deltas": list(recent_deltas or []),
@@ -86,8 +101,14 @@ def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = N
     }
 
 
-def detects_snapshot() -> dict:
+def detects_snapshot(*, open: bool = True, motion: bool = True, tamper: bool = False) -> dict:
     now = utc_now()
+    for marker in (_DETECT_OPEN, _DETECT_TAMPER_CLEAR):
+        assert DETECT_NOTIFY_HEX.count(marker) == 1, marker
+    notify = (DETECT_NOTIFY_HEX
+              .replace(_DETECT_OPEN, _DETECT_OPEN[:-6] + ("02" if open else "01") + "1818")
+              .replace(_DETECT_TAMPER_CLEAR,
+                       _DETECT_TAMPER_CLEAR[:-6] + ("02" if tamper else "01") + "1818"))
     return {
         "detects": {
             DETECT_NODE_ID: {
@@ -98,7 +119,8 @@ def detects_snapshot() -> dict:
                 "last_notify_utc": now,
                 "counter_sub_confirmed": True,
                 "settings_ack_code": "0x0000",
-                "initial_notifys": [{"seq": 1, "ts_utc": now, "hex": DETECT_NOTIFY_HEX}],
+                "initial_notifys": [{"seq": 1, "ts_utc": now if motion else OLD_UTC,
+                                     "hex": notify}],
                 "recent_deltas": [],
             }
         }

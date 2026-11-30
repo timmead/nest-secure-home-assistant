@@ -21,16 +21,22 @@ def load_upstream_api():
     spec = importlib.util.spec_from_file_location("wyse_guard_api", UPSTREAM_API)
     module = importlib.util.module_from_spec(spec)
     sys.modules["wyse_guard_api"] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop("wyse_guard_api", None)
+        raise
     return module
 
 
 class Simulator:
-    def __init__(self, workdir: Path, port: int = 0, exit_delay_s: float = 0.5):
+    def __init__(self, workdir: Path, port: int = 0, exit_delay_s: float = 0.5,
+                 empty: bool = False):
         self._state_dir = workdir / "state"
         self._accounts_dir = workdir / "accounts"
         self._port = port
         self._exit_delay_s = exit_delay_s
+        self._empty = empty
         self._ctx = None
         self._server = None
         self._gateway = None
@@ -43,7 +49,7 @@ class Simulator:
         self._state_dir.mkdir(parents=True, exist_ok=True)
         self._accounts_dir.mkdir(parents=True, exist_ok=True)
         self._gateway = SimGateway(self._state_dir, self._accounts_dir, self._exit_delay_s)
-        self._gateway.seed()
+        self._gateway.seed(empty=self._empty)
         self._ctx = api.GuardApiContext(
             state_file=self._gateway.state_file,
             settings_file=self._gateway.settings_file,
@@ -66,8 +72,17 @@ class Simulator:
         )
         self._thread.start()
 
+    @property
+    def gateway(self) -> SimGateway:
+        return self._gateway
+
     def stop(self) -> None:
-        self._ctx.stop()
-        self._server.shutdown()
-        self._server.server_close()
-        self._gateway.stop()
+        if self._ctx is not None:
+            self._ctx.stop()
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        if self._gateway is not None:
+            self._gateway.stop()

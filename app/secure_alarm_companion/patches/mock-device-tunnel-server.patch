@@ -1,0 +1,19 @@
+# Compile MockTunnelServer.cpp into mock_device so that the objects named by
+# upstream's wyse_owner_service_v2.mk (mock_device-MockTunnelServer.o) exist.
+# Upstream's openweave-core.patch copies the file in but never lists it.
+#
+# Copyright (c) 2026 Secure Alarm Companion contributors
+# Licensed under the Apache License, Version 2.0; derived from OpenWeave
+# (src/test-apps/Makefile.am). See NOTICE.
+#
+diff --git a/src/test-apps/Makefile.am b/src/test-apps/Makefile.am
+--- a/src/test-apps/Makefile.am
++++ b/src/test-apps/Makefile.am
+@@ -1497,6 +1497,7 @@
+                                            MockNPServer.cpp                                         \
+                                            MockOpActions.cpp                                        \
+                                            GuardEnrollment.cpp                                      \
++                                           MockTunnelServer.cpp                                     \
+                                            MockPairingServer.cpp                                    \
+                                            MockSPServer.cpp                                         \
+                                            MockTimeSyncServer.cpp                                   \

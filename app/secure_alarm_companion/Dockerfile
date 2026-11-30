@@ -1,0 +1,81 @@
+# Secure Alarm Companion: build of the upstream OpenWeave owner service.
+# Build context: the repository root (for upstream.lock).
+# The build steps follow upstream's server/Dockerfile (Apache-2.0); see NOTICE.
+
+FROM ubuntu:22.04 AS builder
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git build-essential autoconf automake libtool pkg-config \
+    libsqlite3-dev libssl-dev python3 python3-dev python-is-python3 \
+    perl libtext-template-perl curl wget ca-certificates patch \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY upstream.lock /build/upstream.lock
+
+# 1. Upstream project at the pinned commit.
+RUN . /build/upstream.lock \
+    && git init -q upstream && cd upstream \
+    && git remote add origin "$UPSTREAM_REPO" \
+    && git fetch -q --depth 1 origin "$UPSTREAM_COMMIT" \
+    && git checkout -q --detach FETCH_HEAD
+
+# 2. OpenWeave at the pinned commit, with its dependencies.
+RUN . /build/upstream.lock \
+    && git clone --recursive https://github.com/openweave/openweave-core.git openweave-src \
+    && cd openweave-src \
+    && git checkout "$OPENWEAVE_COMMIT" \
+    && git submodule update --init --recursive \
+    && for dep in nlassert nlfaultinjection nlio nlunit-test; do \
+         mkdir -p "third_party/${dep}"; \
+         git clone --depth 1 "https://github.com/nestlabs/${dep}.git" "third_party/${dep}/repo"; \
+       done
+
+# 3. Apply upstream's patches and add its sources.
+RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEnrollment.cpp \
+       upstream/server/patches/MockTunnelServer.cpp openweave-src/src/test-apps/ \
+    && mkdir owner-service \
+    && cp upstream/server/owner-service/wyse_owner_service_v2.cpp \
+          upstream/server/owner-service/wyse_owner_service_v2.mk owner-service/ \
+    && cd openweave-src \
+    && git apply /build/upstream/server/patches/openweave-core.patch \
+    && ./bootstrap
+
+# 3b. Our own build fix (see docs/decisions/0002-amd64-build.md): compile
+# MockTunnelServer.cpp into mock_device, then regenerate the build system.
+COPY app/secure_alarm_companion/patches/ /build/sac-patches/
+RUN cd openweave-src \
+    && git apply /build/sac-patches/mock-device-tunnel-server.patch \
+    && ./bootstrap
+
+# 4. Configure and build.
+RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
+    && /build/openweave-src/configure \
+        --with-target-network=sockets --with-crypto=openssl --with-bluez=no \
+        --disable-java --disable-docs --disable-warnings-as-errors \
+        'CFLAGS=-g -O2 -Wno-error' 'CXXFLAGS=-g -O2 -Wno-error' LIBS=-lsqlite3 \
+    && make -j"$(nproc)" -C third_party \
+    && make .local-version \
+    && make -j"$(nproc)" -C src/lib/support \
+    && make -C src/include \
+    && make -j"$(nproc)" -C src/lib \
+    && make -j"$(nproc)" -C src/tools/weave \
+    && make -j"$(nproc)" -C src/device-manager/python \
+    && make -j"$(nproc)" -C src/test-apps \
+         libWeaveTestCommon.a libMockBlePlatformDelegate.a libMockBleApplicationDelegate.a \
+         mock_device-MockTunnelServer.o mock_device-MockPairingServer.o mock_device-GuardEnrollment.o \
+    && make -C src/test-apps -f Makefile -f /build/owner-service/wyse_owner_service_v2.mk \
+         CHECK_DIR=/build/owner-service owner-service-v2
+
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libstdc++6 libsqlite3-0 iproute2 python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /build/owner-service/owner-service-v2 /usr/local/bin/owner-service-v2
+COPY --from=builder /build/openweave-build/src/tools/weave/weave /usr/local/bin/weave
+COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/openweave-python/openweave
+COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/openweave-python/openweave/_WeaveDeviceMgr.so
+COPY --from=builder /build/upstream/server/owner-service/*.py /opt/sac/upstream/owner-service/
+COPY --from=builder /build/upstream/server/enrollment/*.py /opt/sac/upstream/enrollment/

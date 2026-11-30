@@ -33,6 +33,7 @@
   <span class="note">From upstream's BLE provisioning output. Both are hexadecimal.</span>
   <input name="guard_node_id" placeholder="Guard node ID, e.g. 18b4300000000001" required>
   <input name="fabric_id" placeholder="Fabric ID" required>
+  <p id="hostconfirm" class="note"></p>
   <button type="submit">Provision</button>
   <span id="result" class="note"></span>
 </form>
@@ -43,7 +44,14 @@ function render(s) {
   $("state").textContent = s.state; $("state").className = "state " + s.state;
   $("problems").replaceChildren(...s.problems.map((p) => { const li = document.createElement("li"); li.textContent = p; return li; }));
   $("node").textContent = s.guard_node_id || "–"; $("fabric").textContent = s.fabric_id || "–";
-  $("host").textContent = s.advertise_host || "–"; $("connected").textContent = s.guard_connected ? "yes" : "no";
+  $("host").textContent = s.advertise_host || "–";
+  const src = { detected: "detected automatically", option: "set in the app options" }[s.advertise_host_source];
+  $("hostconfirm").textContent = s.advertise_host
+    ? `The Guard will be told to connect to ${s.advertise_host} (${src}). Make sure this address never changes: reserve it in your router.`
+    : "This host's address is unknown, so the Guard cannot be set up yet.";
+  $("provision").querySelector("button").disabled = !s.advertise_host;
+  window.currentHost = s.advertise_host;
+  $("connected").textContent = s.guard_connected ? "yes" : "no";
   $("version").textContent = s.version; $("provision").hidden = s.state !== "UNPROVISIONED";
 }
 async function load() {
@@ -56,7 +64,8 @@ $("provision").addEventListener("submit", async (e) => {
   $("result").textContent = "Provisioning…";
   const r = await fetch("controller/v1/provision", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ guard_node_id: f.get("guard_node_id"), fabric_id: f.get("fabric_id") }),
+    body: JSON.stringify({ guard_node_id: f.get("guard_node_id"), fabric_id: f.get("fabric_id"),
+                           advertise_host: window.currentHost }),
   });
   const body = await r.json();
   $("result").textContent = r.ok ? "" : body.error;

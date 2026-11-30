@@ -56,11 +56,12 @@ def derive_state(*, provisioning: Provisioning | None, advertise_host: str, stag
     if provisioning is None:
         problem = advertise_host_problem(advertise_host)
         return State.UNPROVISIONED, [problem] if problem else []
-    if provisioning.advertise_host != advertise_host:
+    if advertise_host and provisioning.advertise_host != advertise_host:
         return State.FAULT, [
-            f"advertise_host changed from {provisioning.advertise_host!r} to {advertise_host!r}. "
-            "The Guard still connects to the old address; set it back, or re-enrol the Guard "
-            "(re-enrolment arrives in a later version)."
+            f"This host's address is now {advertise_host!r}, but the Guard was set up to connect "
+            f"to {provisioning.advertise_host!r}, so it cannot reach this app. Give the host its "
+            "old address back (a DHCP reservation in your router keeps it fixed), or re-enrol "
+            "the Guard (re-enrolment arrives in a later version)."
         ]
     if not staged:
         return State.FAULT, ["The service identity is provisioned but not staged."]

@@ -1,9 +1,10 @@
 configuration:
   advertise_host:
-    name: Advertised host
+    name: Advertised host (override)
     description: >-
-      The fixed LAN IPv4 address of this Home Assistant host. The Guard is told to
-      connect here. Changing it later means re-enrolling the Guard.
+      Leave empty: the app detects this host's LAN address. Set it only if the
+      detected address is wrong, for example on a host with several networks.
+      Changing it after setup means re-enrolling the Guard.
   log_level:
     name: Log level
     description: How much the app logs.

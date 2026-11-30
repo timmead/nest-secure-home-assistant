@@ -8,7 +8,9 @@ This project is not affiliated with, endorsed by or sponsored by Google or Nest.
 
 ## Before you start
 
-Give the Home Assistant host a fixed LAN IP address and enter it as *Advertised host* in the app configuration. The Guard is told to connect to that address.
+Give the Home Assistant host a fixed LAN IP address, for example with a DHCP reservation in your router. The app detects this address and shows it on its page before setup; the Guard is told to connect to it. If the address later changes, the app page shows a fault.
+
+Only if the detected address is wrong (for example on a host with several networks), set *Advertised host (override)* in the app configuration. It is hidden until you turn on *Show unused optional configuration options*.
 
 ## Recovery after a crash
 

@@ -16,7 +16,7 @@ Not affiliated with Google LLC. See `NOTICE` for attribution and trademarks.
 
 1. In Home Assistant, open Settings → Apps → Repositories and add `https://github.com/timmead/nest-secure-home-assistant`.
 2. Install Secure Alarm Companion.
-3. Set *Advertised host* to the stable LAN IP or hostname of the Home Assistant host.
+3. Give the host a fixed LAN IP (a DHCP reservation). The app detects it; set *Advertised host (override)* only if the app page shows the wrong address.
 4. On the app's Info tab, turn on *Start on boot* and *Watchdog*. Watchdog is off by default, and without it a crashed app is not restarted.
 5. Start the app.
 6. Open its page. It shows `UNPROVISIONED`.

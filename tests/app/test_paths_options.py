@@ -51,7 +51,7 @@ def test_load_options(tmp_path):
 def test_advertise_host_problem():
     assert advertise_host_problem("192.168.1.20") is None
     assert advertise_host_problem("homeassistant.local") is None
-    assert "not set" in advertise_host_problem("")
+    assert "not set" in advertise_host_problem("") and "could not be detected" in advertise_host_problem("")
     assert advertise_host_problem("fd00::1") is not None
     assert advertise_host_problem("1.2.3") is not None
     assert advertise_host_problem("bad host") is not None

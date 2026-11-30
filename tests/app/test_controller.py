@@ -5,7 +5,7 @@ import pytest
 
 from sac_controller import main as sac_main
 from sac_controller import provisioning
-from sac_controller.controller import AlreadyProvisioned, Controller, InvalidRequest, NotReady, ProvisionFailed
+from sac_controller.controller import AlreadyProvisioned, Controller, HostMismatch, InvalidRequest, NotReady, ProvisionFailed
 from sac_controller.lifecycle import expected_tunnel_addresses
 from sac_controller.options import Options
 from sac_controller.staging import StagingError, stage
@@ -27,7 +27,8 @@ class Clock:
         return self.t
 
 
-def make(layout, tmp_path, *, host="192.168.1.20", tunnel=good_tunnel, health=lambda: {"guard_connected": False}):
+def make(layout, tmp_path, *, host="192.168.1.20", detected=None, tunnel=good_tunnel,
+         health=lambda: {"guard_connected": False}):
     clock = Clock()
     opts = {"value": Options(host, "info")}
     pki_calls = []
@@ -43,6 +44,7 @@ def make(layout, tmp_path, *, host="192.168.1.20", tunnel=good_tunnel, health=la
         stage=lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay)),
         read_tunnel=lambda: tunnel(),
         api_health=lambda: health(),
+        detect_host=lambda: detected,
         clock=clock,
         tunnel_grace_s=30.0,
     )
@@ -55,7 +57,7 @@ def test_unprovisioned_snapshot(layout, tmp_path):
     assert snap["state"] == "UNPROVISIONED"
     assert snap["guard_node_id"] is None and snap["fabric_id"] is None
     assert "advertise_host" in snap["problems"][0]
-    assert snap["version"] == "0.1.0"
+    assert snap["version"] == "0.1.1"
 
 
 def test_provision_then_tunnel_grace(layout, tmp_path):
@@ -247,3 +249,39 @@ def test_provision_with_a_corrupt_record_is_a_500(layout, tmp_path):
     _corrupt(layout)
     with pytest.raises(ProvisionFailed, match="unreadable"):
         c.provision("18b430000000a001", FABRIC)
+
+
+def test_detected_host_is_used_when_no_override(layout, tmp_path):
+    c, _, _, pki_calls = make(layout, tmp_path, host="", detected="192.168.1.50")
+    snap = c.refresh()
+    assert snap["state"] == "UNPROVISIONED" and snap["problems"] == []
+    assert snap["advertise_host"] == "192.168.1.50" and snap["advertise_host_source"] == "detected"
+    c.provision("18b430000000a001", FABRIC, advertise_host="192.168.1.50")
+    assert pki_calls == ["192.168.1.50"]
+    assert c.refresh()["advertise_host_source"] == "recorded"
+
+
+def test_confirmed_host_must_match(layout, tmp_path):
+    c, *_ = make(layout, tmp_path, host="", detected="192.168.1.50")
+    with pytest.raises(HostMismatch):
+        c.provision("18b430000000a001", FABRIC, advertise_host="192.168.1.51")
+    assert provisioning.load(layout) is None
+
+
+def test_nothing_detected_blocks_provisioning(layout, tmp_path):
+    c, *_ = make(layout, tmp_path, host="", detected=None)
+    assert "could not be detected" in c.refresh()["problems"][0]
+    with pytest.raises(NotReady):
+        c.provision("18b430000000a001", FABRIC)
+
+
+def test_detected_drift_faults(layout, tmp_path):
+    state = {"ip": "192.168.1.50"}
+    c, *_ = make(layout, tmp_path, host="")
+    c._resolver._detect = lambda: state["ip"]  # same object the controller consults
+    c.provision("18b430000000a001", FABRIC)
+    state["ip"] = "192.168.1.77"
+    c._resolver._checked_at = None  # expire the 60 s cache
+    snap = c.refresh()
+    assert snap["state"] == "FAULT" and "192.168.1.77" in snap["problems"][0]
+    assert snap["advertise_host"] == "192.168.1.50"

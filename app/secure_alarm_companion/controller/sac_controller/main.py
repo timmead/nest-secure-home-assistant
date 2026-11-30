@@ -15,7 +15,7 @@ import urllib.request
 from functools import partial
 from pathlib import Path
 
-from . import discovery, staging
+from . import discovery, host_address, staging
 from .controller import Controller
 from .init_data import read_token
 from .options import DEFAULT_OPTIONS_FILE, load_options
@@ -60,6 +60,13 @@ def main() -> int:
     logging.basicConfig(stream=sys.stdout, level=getattr(logging, level, logging.INFO),
                         format="[sac] %(levelname)s %(name)s: %(message)s")
     layout = Layout.from_env()
+    supervisor_token = os.environ.get("SUPERVISOR_TOKEN")
+
+    def detect_host() -> str | None:
+        if not supervisor_token:
+            return None  # outside the Supervisor (container.sh): only the override applies
+        return host_address.pick_ipv4(host_address.fetch_network_info(supervisor_token) or {})
+
     controller = Controller(
         layout,
         options_loader=partial(load_options, options_file),
@@ -68,12 +75,12 @@ def main() -> int:
         stage=partial(staging.stage, enrollment_dir=ENROLLMENT_DIR, run=staging.subprocess_runner),
         read_tunnel=read_tunnel,
         api_health=api_health,
+        detect_host=detect_host,
     )
     token = partial(read_token, layout.token_file)
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token)
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
-    supervisor_token = os.environ.get("SUPERVISOR_TOKEN")
     if supervisor_token:
         threading.Thread(
             target=discovery.announce_forever, name="discovery", daemon=True,

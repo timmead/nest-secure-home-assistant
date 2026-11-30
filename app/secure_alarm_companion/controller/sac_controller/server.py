@@ -105,7 +105,10 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 node, fabric = body.get("guard_node_id"), body.get("fabric_id")
                 if not isinstance(node, str) or not isinstance(fabric, str):
                     raise InvalidRequest("guard_node_id and fabric_id are required strings")
-                return self._json(HTTPStatus.OK, controller.provision(node, fabric))
+                host = body.get("advertise_host")
+                if host is not None and not isinstance(host, str):
+                    raise InvalidRequest("advertise_host must be a string")
+                return self._json(HTTPStatus.OK, controller.provision(node, fabric, advertise_host=host))
             except ProvisionError as err:
                 return self._json(err.status, {"error": str(err)})
 

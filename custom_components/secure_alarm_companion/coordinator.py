@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -72,3 +73,23 @@ class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
     @staticmethod
     def _log_stream_failure(repeat: bool, msg: str, *args: object) -> None:
         LOGGER.log(logging.DEBUG if repeat else logging.WARNING, msg, *args)
+
+
+APP_STATE_REFRESH = timedelta(seconds=30)
+
+
+class AppStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """The controller's lifecycle state (/controller/v1/state), polled."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: SacClient) -> None:
+        super().__init__(hass, LOGGER, config_entry=entry, name=f"{DOMAIN} app state",
+                         update_interval=APP_STATE_REFRESH)
+        self.client = client
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        try:
+            return await self.client.get_controller_state()
+        except SacAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except SacError as err:
+            raise UpdateFailed(str(err)) from err

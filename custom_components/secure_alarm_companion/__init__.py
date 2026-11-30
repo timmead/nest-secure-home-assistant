@@ -10,16 +10,16 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import SacClient
 from .const import CONF_CONTROLLER_PORT, CONF_TOKEN
-from .coordinator import SacCoordinator
+from .coordinator import AppStateCoordinator, SacCoordinator
 
-PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL]
+PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
 @dataclass
 class SacRuntime:
     client: SacClient
     coordinator: SacCoordinator
-    app_state: object | None = None      # AppStateCoordinator (Task 7)
+    app_state: AppStateCoordinator | None = None
     service_user: object | None = None   # ServiceUser (Task 8)
 
 
@@ -31,7 +31,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool:
                        entry.data[CONF_TOKEN], controller_port=entry.data.get(CONF_CONTROLLER_PORT))
     coordinator = SacCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = SacRuntime(client=client, coordinator=coordinator)
+    app_state = None
+    if entry.data.get(CONF_CONTROLLER_PORT):
+        app_state = AppStateCoordinator(hass, entry, client)
+        await app_state.async_refresh()  # failure is not fatal: the sensor shows unavailable
+    entry.runtime_data = SacRuntime(client=client, coordinator=coordinator, app_state=app_state)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.async_start_stream()
     return True

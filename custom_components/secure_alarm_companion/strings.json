@@ -52,5 +52,44 @@
     "cannot_connect": {
       "message": "Cannot reach the Secure Alarm Companion app."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "tamper": {
+        "name": "Tamper"
+      },
+      "mains_power": {
+        "name": "Mains power"
+      },
+      "problem": {
+        "name": "Problem"
+      },
+      "backup_battery_low": {
+        "name": "Backup battery low"
+      }
+    },
+    "sensor": {
+      "backup_battery": {
+        "name": "Backup battery"
+      },
+      "battery_health": {
+        "name": "Battery health",
+        "state": {
+          "ok": "OK",
+          "degraded": "Degraded",
+          "low": "Low",
+          "critical": "Critical"
+        }
+      },
+      "app_state": {
+        "name": "App state",
+        "state": {
+          "unprovisioned": "Waiting for the Guard",
+          "provisioned": "Provisioned",
+          "enrolled": "Enrolled",
+          "fault": "Fault"
+        }
+      }
+    }
   }
 }

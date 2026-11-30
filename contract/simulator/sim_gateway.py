@@ -37,6 +37,12 @@ def atomic_write_json(path: Path, payload: dict) -> None:
     os.replace(tmp, path)
 
 
+def _require_bools(**values) -> None:
+    for name, value in values.items():
+        if value is not None and not isinstance(value, bool):
+            raise ValueError(f"{name} must be a bool, got {value!r}")
+
+
 class SimGateway:
     def __init__(self, state_dir: Path, accounts_dir: Path, exit_delay_s: float = 0.5):
         self.state_file = state_dir / "guard-wdm-state.json"
@@ -73,6 +79,9 @@ class SimGateway:
 
     def set_guard(self, *, alarm: int | None = None, online: bool | None = None,
                   ac_present: bool | None = None) -> None:
+        if alarm is not None and (type(alarm) is not int or alarm not in (1, 2, 3)):
+            raise ValueError(f"alarm must be 1, 2 or 3, got {alarm!r}")
+        _require_bools(online=online, ac_present=ac_present)
         with self._lock:
             for key, value in (("alarm", alarm), ("online", online), ("ac_present", ac_present)):
                 if value is not None:
@@ -81,6 +90,7 @@ class SimGateway:
 
     def set_detect(self, *, open: bool | None = None, motion: bool | None = None,
                    tamper: bool | None = None) -> None:
+        _require_bools(open=open, motion=motion, tamper=tamper)
         with self._lock:
             for key, value in (("open", open), ("motion", motion), ("tamper", tamper)):
                 if value is not None:

@@ -165,6 +165,19 @@ def test_detect_open_motion_tamper(sim):
     assert d["motion_detected"] is True and d["tamper_state"] == "CLEAR"
 
 
+def test_set_guard_and_detect_reject_bad_values_and_keep_state(sim):
+    import pytest
+    for kwargs in ({"alarm": 300}, {"alarm": True}, {"alarm": "2"}, {"online": "false"}):
+        with pytest.raises(ValueError):
+            sim.gateway.set_guard(**kwargs)
+    for kwargs in ({"open": 1}, {"tamper": "no"}):
+        with pytest.raises(ValueError):
+            sim.gateway.set_detect(**kwargs)
+    assert sim.gateway._guard == {"alarm": 1, "online": True, "ac_present": True}
+    sim.gateway.set_guard(alarm=3)
+    _until(lambda: _get(sim, "/api/v1/status")[1]["combined_alarm_state"] == "ALARMING")
+
+
 def test_malformed_command_does_not_kill_the_gateway(sim):
     sim.gateway.command_file.write_text('{"profile_id": "0x235a0303"}')  # no id, no args
     time.sleep(0.3)
@@ -240,6 +253,32 @@ def test_cli_with_control_port(tmp_path):
                 return False
 
         _until(ok)
+
+        def post(path, body):
+            req = urllib.request.Request(f"http://127.0.0.1:{cport}{path}",
+                                         data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as err:
+                return err.code, json.loads(err.read())
+
+        def status():
+            req = urllib.request.Request(base + "/api/v1/status",
+                                         headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read())
+
+        assert post("/sim/guard", {"alarm": 3}) == (200, {"ok": True})
+        _until(lambda: status()["combined_alarm_state"] == "ALARMING")
+        assert post("/sim/detect", {"open": False}) == (200, {"ok": True})
+        _until(lambda: status()["detects"][0]["open_close_state"] == "CLOSED")
+        code, body = post("/sim/guard", {"bogus": 1})
+        assert code == 400 and body["ok"] is False
+        code, body = post("/sim/guard", {"alarm": 300})
+        assert code == 400 and body["ok"] is False
+        assert post("/sim/nope", {})[0] == 400
     finally:
         proc.terminate()
         assert proc.wait(10) == 0  # SIGTERM is a clean exit

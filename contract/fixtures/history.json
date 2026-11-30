@@ -1,3 +1,69 @@
 {
-  "events": []
+  "events": [
+    {
+      "actor": "Owner",
+      "device_id": "18b4300000000001",
+      "device_name": "Nest Guard",
+      "id": 5,
+      "kind": "ARMED_HOME",
+      "profile_id": "0x235a0303",
+      "severity": "info",
+      "subtitle": "Owner via Passcode",
+      "title": "Armed: Home and Guarding",
+      "ts_ms": "<volatile>",
+      "ts_utc": "<volatile>"
+    },
+    {
+      "actor": "Owner",
+      "device_id": "18b4300000000001",
+      "device_name": "Nest Guard",
+      "id": 4,
+      "kind": "ARMED_HOME",
+      "profile_id": "0x235a0303",
+      "severity": "info",
+      "subtitle": "Owner via Passcode",
+      "title": "Arming started: Home and Guarding",
+      "ts_ms": "<volatile>",
+      "ts_utc": "<volatile>"
+    },
+    {
+      "actor": "Owner",
+      "device_id": "18b4300000000001",
+      "device_name": "Nest Guard",
+      "id": 3,
+      "kind": "DISARMED",
+      "profile_id": "0x235a0303",
+      "severity": "info",
+      "subtitle": "Disarmed by Owner via Passcode",
+      "title": "Security set to Off",
+      "ts_ms": "<volatile>",
+      "ts_utc": "<volatile>"
+    },
+    {
+      "actor": "Owner",
+      "device_id": "18b4300000000001",
+      "device_name": "Nest Guard",
+      "id": 2,
+      "kind": "ARMED_AWAY",
+      "profile_id": "0x235a0303",
+      "severity": "info",
+      "subtitle": "Owner via Passcode",
+      "title": "Armed: Away and Guarding",
+      "ts_ms": "<volatile>",
+      "ts_utc": "<volatile>"
+    },
+    {
+      "actor": "Owner",
+      "device_id": "18b4300000000001",
+      "device_name": "Nest Guard",
+      "id": 1,
+      "kind": "ARMED_AWAY",
+      "profile_id": "0x235a0303",
+      "severity": "info",
+      "subtitle": "Owner via Passcode",
+      "title": "Arming started: Away and Guarding",
+      "ts_ms": "<volatile>",
+      "ts_utc": "<volatile>"
+    }
+  ]
 }

@@ -30,6 +30,7 @@ class SimGateway:
         self._mode = 1
         self._state = 1
         self._armed_at: float | None = None
+        self._deltas: list[dict] = []
         self._last_write = 0.0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="sim-gateway", daemon=True)
@@ -47,7 +48,8 @@ class SimGateway:
         self._thread.join(timeout=5)
 
     def _write_state(self) -> None:
-        atomic_write_json(self.state_file, fixtures.guard_snapshot(self._mode, self._state))
+        atomic_write_json(
+            self.state_file, fixtures.guard_snapshot(self._mode, self._state, self._deltas))
         self._last_write = time.monotonic()
 
     def _loop(self) -> None:
@@ -57,6 +59,7 @@ class SimGateway:
             if self._armed_at is not None and time.monotonic() >= self._armed_at:
                 self._armed_at = None
                 self._state = 3
+                self._record_event(self._mode, self._state)
                 self._write_state()
             if time.monotonic() - self._last_write > KEEPALIVE_S:
                 self._write_state()
@@ -92,4 +95,15 @@ class SimGateway:
         else:
             self._state = 2
             self._armed_at = time.monotonic() + self.exit_delay_s
+        self._record_event(self._mode, self._state)
         self._write_state()
+
+    def _record_event(self, mode: int, state: int) -> None:
+        """Append an arm-transition event to the WDM deltas, as the real Guard does."""
+        ts_ms = int(time.time() * 1000)
+        self._deltas.append({
+            "seq": len(self._deltas) + 2,  # seq 1 is the initial notify
+            "ts_utc": fixtures.utc_now(),
+            "hex": fixtures.security_event_notify(
+                mode, state, ts_ms, actor_uid=int(fixtures.GUARD_NODE_ID, 16)),
+        })

@@ -31,3 +31,9 @@ def test_committed_fixtures_match_a_fresh_recording(tmp_path):
         fresh = json.loads((tmp_path / name).read_text())
         committed = json.loads((FIXTURES / name).read_text())
         assert fresh == committed, f"{name} drifted; rerun python -m contract.record and review the diff"
+
+
+def test_history_fixture_records_arm_and_disarm():
+    events = json.loads((FIXTURES / "history.json").read_text())["events"]
+    assert len(events) >= 1
+    assert {"ARMED_AWAY", "DISARMED"} <= {e["kind"] for e in events}

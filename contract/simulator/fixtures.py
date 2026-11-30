@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+ARM_EVENT_PROFILE = 0x235A0303
+
 GUARD_NODE_ID = "18b4300000000001"
 DETECT_NODE_ID = "18b4300000000002"
 OWNER_PIN = "5566"
@@ -56,7 +58,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def guard_snapshot(mode: int = 1, state: int = 1) -> dict:
+def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = None) -> dict:
     """Guard WDM state file content with the given arm mode and state."""
     now = utc_now()
     assert GUARD_NOTIFY_HEX.count(_ARM_DISARMED) == 1
@@ -71,7 +73,7 @@ def guard_snapshot(mode: int = 1, state: int = 1) -> dict:
         "last_notify_utc": now,
         "counter_sub_confirmed": True,
         "initial_notifys": [{"seq": 1, "ts_utc": now, "hex": notify}],
-        "recent_deltas": [],
+        "recent_deltas": list(recent_deltas or []),
         "settings_push": {
             "pushed_at_utc": now,
             "ack_profile": "0x00000000",
@@ -117,3 +119,45 @@ def settings() -> dict:
         "utc_offset_minutes": 0,
         "version": 1,
     }
+
+
+# Weave TLV encoding for one WDM event, the inverse of upstream's
+# guard_alarm.decode_tlv_bytes for the subset used here: anonymous structs,
+# one-byte context tags, unsigned ints and byte strings.
+def _uint(tag: int, value: int, width: int) -> bytes:
+    elem = {1: 0x04, 2: 0x05, 4: 0x06, 8: 0x07}[width]
+    return bytes([0x20 | elem, tag]) + value.to_bytes(width, "little")
+
+
+def _bytes(tag: int, value: bytes) -> bytes:
+    return bytes([0x30, tag, len(value)]) + value
+
+
+def _struct(tag: int | None, *children: bytes) -> bytes:
+    head = b"\x15" if tag is None else bytes([0x35, tag])
+    return head + b"".join(children) + b"\x18"
+
+
+def _array(tag: int, *items: bytes) -> bytes:
+    return bytes([0x36, tag]) + b"".join(items) + b"\x18"
+
+
+def security_event_notify(mode: int, state: int, ts_ms: int, actor_uid: int | None = None) -> str:
+    """WDM NotificationRequest hex carrying one 0x235a0303 arm-transition event.
+
+    Layout mirrors what upstream's parse_wdm_notification reads: tag 23 holds the
+    event list; each event has profile (15), event_type (17), timestamp_ms (12)
+    and data (50). Data tag 1 is the arm mode, tag 5 the arm state, and tag 3 the
+    actor (method code 1 plus a 2-byte header and little-endian user id).
+    """
+    actor = b""
+    if actor_uid is not None:
+        actor = _struct(3, _uint(1, 3, 1), _bytes(2, b"\x00\x00" + actor_uid.to_bytes(8, "little")))
+    event = _struct(
+        None,
+        _uint(15, ARM_EVENT_PROFILE, 4),
+        _uint(17, 1, 1),
+        _uint(12, ts_ms, 8),
+        _struct(50, _uint(1, mode, 1), _uint(5, state, 1), actor),
+    )
+    return _struct(None, _array(23, event)).hex()

@@ -19,6 +19,8 @@ def test_lock_has_full_commit_hashes():
     assert lock["UPSTREAM_REPO"].startswith("https://github.com/")
     assert re.fullmatch(r"[0-9a-f]{40}", lock["UPSTREAM_COMMIT"])
     assert re.fullmatch(r"[0-9a-f]{40}", lock["OPENWEAVE_COMMIT"])
+    for key in ("NLASSERT_COMMIT", "NLFAULTINJECTION_COMMIT", "NLIO_COMMIT", "NLUNIT_TEST_COMMIT"):
+        assert re.fullmatch(r"[0-9a-f]{40}", lock[key]), key
 
 
 def test_fetched_upstream_matches_lock():

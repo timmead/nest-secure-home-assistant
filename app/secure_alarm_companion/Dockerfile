@@ -26,9 +26,13 @@ RUN . /build/upstream.lock \
     && cd openweave-src \
     && git checkout "$OPENWEAVE_COMMIT" \
     && git submodule update --init --recursive \
-    && for dep in nlassert nlfaultinjection nlio nlunit-test; do \
-         mkdir -p "third_party/${dep}"; \
-         git clone --depth 1 "https://github.com/nestlabs/${dep}.git" "third_party/${dep}/repo"; \
+    && for pair in nlassert:$NLASSERT_COMMIT nlfaultinjection:$NLFAULTINJECTION_COMMIT \
+                   nlio:$NLIO_COMMIT nlunit-test:$NLUNIT_TEST_COMMIT; do \
+         dep="${pair%%:*}"; sha="${pair##*:}"; \
+         mkdir -p "third_party/${dep}/repo" && git -C "third_party/${dep}/repo" init -q \
+         && git -C "third_party/${dep}/repo" remote add origin "https://github.com/nestlabs/${dep}.git" \
+         && git -C "third_party/${dep}/repo" fetch -q --depth 1 origin "$sha" \
+         && git -C "third_party/${dep}/repo" checkout -q --detach FETCH_HEAD; \
        done
 
 # 3. Apply upstream's patches and add its sources.

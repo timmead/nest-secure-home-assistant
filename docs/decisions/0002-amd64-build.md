@@ -46,3 +46,11 @@ upstream source file was edited, except one Makefile.am patch (item 5).
 The amd64 build completes in about 2.5 minutes on 12 cores; the image is 233 MB
 and passes `app/tests/smoke.sh`. The compiler emits warnings (for example
 format truncation in `CertUtils.cpp`) that upstream's `-Wno-error` hides.
+
+## Pinned nestlabs dependencies
+
+The four nestlabs third-party repos (nlassert, nlfaultinjection, nlio,
+nlunit-test) were cloned at moving HEAD. They are now pinned in `upstream.lock`
+(NLASSERT_COMMIT, NLFAULTINJECTION_COMMIT, NLIO_COMMIT, NLUNIT_TEST_COMMIT) to
+the commits the first successful build used, and the Dockerfile fetches each at
+its SHA.

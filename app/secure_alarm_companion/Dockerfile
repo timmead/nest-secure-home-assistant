@@ -59,7 +59,7 @@ RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
     && /build/openweave-src/configure \
-        --with-target-network=sockets --with-crypto=openssl --with-bluez=no \
+        --with-target-network=sockets --with-crypto=openssl --with-openssl=/usr --with-bluez=no \
         --disable-java --disable-docs --disable-warnings-as-errors \
         'CFLAGS=-g -O2 -Wno-error' 'CXXFLAGS=-g -O2 -Wno-error' LIBS=-lsqlite3 \
     && make -j"$(nproc)" -C third_party \
@@ -78,7 +78,7 @@ RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
 FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 libsqlite3-0 iproute2 python3 python3-six \
+    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/owner-service/owner-service-v2 /usr/local/bin/owner-service-v2

@@ -1,0 +1,25 @@
+{
+  "guard_label": "Nest Guard",
+  "guard_options": {
+    "arming_requires_auth": false,
+    "away_glass_break_enabled": true,
+    "away_motion_enabled": true,
+    "bypass_feature_enabled": true,
+    "exit_allowance_sec": 60,
+    "guard_label": "Nest Guard",
+    "guard_room": "",
+    "home_glass_break_enabled": false,
+    "home_motion_enabled": false,
+    "microphone_enabled": true,
+    "motion_detection_enabled": true,
+    "pet_rejection_enabled": false,
+    "prealarm_away_sec": 30,
+    "prealarm_home_sec": 30,
+    "where_id": null
+  },
+  "guard_room": "",
+  "remote_control_supported": true,
+  "timezone_name": "UTC",
+  "utc_offset_minutes": 0,
+  "version": 1
+}

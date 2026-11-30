@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Smoke-test a built image: files present, binaries linkable, API importable.
+set -euo pipefail
+IMAGE="${1:?usage: smoke.sh <image>}"
+docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
+  test -x /usr/local/bin/owner-service-v2
+  test -x /usr/local/bin/weave
+  test -f /opt/openweave-python/openweave/_WeaveDeviceMgr.so
+  test -f /opt/sac/upstream/owner-service/wyse_guard_api.py
+  test -f /opt/sac/upstream/enrollment/guard_alarm.py
+  for f in /usr/local/bin/owner-service-v2 /usr/local/bin/weave \
+           /opt/openweave-python/openweave/_WeaveDeviceMgr.so; do
+    if ldd "$f" | grep -q "not found"; then echo "unresolved libs in $f"; ldd "$f"; exit 1; fi
+  done
+  python3 --version | grep -q "Python 3.10"
+  cd /opt/sac/upstream/owner-service && python3 -c "import wyse_guard_api"
+  echo SMOKE-OK
+'

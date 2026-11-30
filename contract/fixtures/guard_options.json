@@ -1,0 +1,94 @@
+{
+  "guard_options": {
+    "arming_requires_auth": false,
+    "away_glass_break_enabled": true,
+    "away_motion_enabled": true,
+    "bypass_feature_enabled": true,
+    "exit_allowance_sec": 60,
+    "guard_label": "Nest Guard",
+    "guard_room": "",
+    "home_glass_break_enabled": false,
+    "home_motion_enabled": false,
+    "microphone_enabled": true,
+    "motion_detection_enabled": true,
+    "pet_rejection_enabled": false,
+    "prealarm_away_sec": 30,
+    "prealarm_home_sec": 30,
+    "where_id": null
+  },
+  "predefined_wheres": [
+    {
+      "id": 0,
+      "name": "Entryway"
+    },
+    {
+      "id": 1,
+      "name": "Basement"
+    },
+    {
+      "id": 2,
+      "name": "Hallway"
+    },
+    {
+      "id": 3,
+      "name": "Den"
+    },
+    {
+      "id": 4,
+      "name": "Attic"
+    },
+    {
+      "id": 5,
+      "name": "Master Bedroom"
+    },
+    {
+      "id": 6,
+      "name": "Downstairs"
+    },
+    {
+      "id": 7,
+      "name": "Garage"
+    },
+    {
+      "id": 8,
+      "name": "Kids Room"
+    },
+    {
+      "id": 9,
+      "name": "Bathroom"
+    },
+    {
+      "id": 10,
+      "name": "Kitchen"
+    },
+    {
+      "id": 11,
+      "name": "Family Room"
+    },
+    {
+      "id": 12,
+      "name": "Living Room"
+    },
+    {
+      "id": 13,
+      "name": "Bedroom"
+    },
+    {
+      "id": 14,
+      "name": "Office"
+    },
+    {
+      "id": 15,
+      "name": "Upstairs"
+    },
+    {
+      "id": 16,
+      "name": "Dining Room"
+    },
+    {
+      "id": 22,
+      "name": "Shed"
+    }
+  ],
+  "version": 1
+}

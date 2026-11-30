@@ -1,0 +1,8 @@
+# Pinned third-party sources. Change only on a deliberate upstream bump.
+UPSTREAM_REPO=https://github.com/osahum/nest-secure-resurrection.git
+UPSTREAM_COMMIT=5da33b4a7cf26105ab09ab79401a5bfcfd89e8a5
+OPENWEAVE_COMMIT=e3c8ca3d416a2e1687d6f5b7cec0b7d0bf1e590e
+NLASSERT_COMMIT=c5892c5ae43830f939ed660ff8ac5f1b91d336d3
+NLFAULTINJECTION_COMMIT=e0de0ab4f52c1d1cc7f3948557a1abd0fceeb5ef
+NLIO_COMMIT=0e725502c2b17bb0a0c22ddd4bcaee9090c8fb5c
+NLUNIT_TEST_COMMIT=0c8c9073af9c07aa089861295b7d7ced56ad174d

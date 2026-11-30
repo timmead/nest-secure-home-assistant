@@ -10,18 +10,21 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .api import SacAuthError, SacClient, SacError
 from .const import (CONF_CODELESS, CONF_CONTROLLER_PORT, CONF_ROTATE, CONF_TOKEN, DEFAULT_PORT,
                     DOMAIN, TITLE)
 
+# A password field, so a form shown again after an error does not display the token.
+TOKEN_FIELD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 USER_SCHEMA = vol.Schema({
     vol.Required(CONF_HOST): str,
     vol.Required(CONF_PORT, default=DEFAULT_PORT): vol.All(vol.Coerce(int), vol.Range(1, 65535)),
-    vol.Required(CONF_TOKEN): str,
+    vol.Required(CONF_TOKEN): TOKEN_FIELD,
 })
-TOKEN_SCHEMA = vol.Schema({vol.Required(CONF_TOKEN): str})
+TOKEN_SCHEMA = vol.Schema({vol.Required(CONF_TOKEN): TOKEN_FIELD})
 
 
 class SacConfigFlow(ConfigFlow, domain=DOMAIN):

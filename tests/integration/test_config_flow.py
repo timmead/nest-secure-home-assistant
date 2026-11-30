@@ -83,3 +83,23 @@ def test_strings_and_translation_match():
     base = Path(__file__).resolve().parents[2] / "custom_components/secure_alarm_companion"
     assert json.loads((base / "strings.json").read_text()) == json.loads(
         (base / "translations/en.json").read_text())
+
+
+async def test_token_fields_are_password_fields(hass, sim):
+    # A form shown again after an error must not display the token in clear text.
+    from homeassistant.helpers.selector import TextSelector, TextSelectorType
+
+    def token_selector(result):
+        return next(v for k, v in result["data_schema"].schema.items() if k == "token")
+
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"host": sim.host, "port": sim.port, "token": "wrong"})
+    assert result["errors"] == {"base": "invalid_auth"}
+    selector = token_selector(result)
+    assert isinstance(selector, TextSelector) and selector.config["type"] == TextSelectorType.PASSWORD
+    entry = make_entry(sim)
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    selector = token_selector(result)
+    assert isinstance(selector, TextSelector) and selector.config["type"] == TextSelectorType.PASSWORD

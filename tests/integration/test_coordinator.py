@@ -1,7 +1,6 @@
 import asyncio
 from unittest.mock import Mock, patch
 
-import pytest
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.secure_alarm_companion.api import SacAuthError, SacConnectionError
@@ -44,7 +43,6 @@ async def test_stream_loss_marks_failure(hass, sim):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-@pytest.mark.xfail(reason="config flow arrives in Task 5", strict=True)
 async def test_bad_token_starts_reauth(hass, sim):
     entry = make_entry(sim)
     entry.add_to_hass(hass)

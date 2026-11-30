@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Secure Alarm Companion",
+        "description": "Only needed when the service runs outside this Home Assistant. With the Secure Alarm Companion app installed, it is found automatically.",
+        "data": {"host": "Host", "port": "Port", "token": "API token"}
+      },
+      "hassio_confirm": {
+        "title": "Secure Alarm Companion",
+        "description": "Set up Secure Alarm Companion using the app installed on this Home Assistant?"
+      },
+      "reauth_confirm": {
+        "title": "API token rejected",
+        "description": "The app rejected the stored API token. Enter the token from the app's data folder (accounts/api-token), or restart the app so it announces itself again.",
+        "data": {"token": "API token"}
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the app.",
+      "invalid_auth": "The API token was rejected."
+    },
+    "abort": {
+      "already_configured": "Secure Alarm Companion is already set up.",
+      "reauth_successful": "The token was updated.",
+      "cannot_connect": "Cannot reach the app.",
+      "invalid_auth": "The API token was rejected."
+    }
+  }
+}

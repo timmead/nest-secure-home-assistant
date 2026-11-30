@@ -66,11 +66,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool
 
 async def async_remove_entry(hass: HomeAssistant, entry: SacConfigEntry) -> None:
     """Delete the Home Assistant Guard user: its passcode works on the keypad. Best effort."""
-    client = SacClient(async_get_clientsession(hass), entry.data[CONF_HOST], entry.data[CONF_PORT],
-                       entry.data[CONF_TOKEN], controller_port=entry.data.get(CONF_CONTROLLER_PORT))
+    def make_client() -> SacClient:
+        return SacClient(async_get_clientsession(hass), entry.data[CONF_HOST], entry.data[CONF_PORT],
+                         entry.data[CONF_TOKEN], controller_port=entry.data.get(CONF_CONTROLLER_PORT))
+
     try:
-        await async_delete_on_removal(hass, entry, client)
+        await async_delete_on_removal(hass, entry, make_client)
     except SacError as err:
         LOGGER.warning("could not delete the Home Assistant Guard user; remove it in the app: %s", err)
+    except (KeyError, TypeError, ValueError):  # a damaged entry: no message, it could hold data
+        LOGGER.warning("could not delete the Home Assistant Guard user; remove it in the app")
     finally:
         drop_entry_lock(hass, entry.entry_id)

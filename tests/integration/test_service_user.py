@@ -9,6 +9,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.secure_alarm_companion.api import SacClient, SacConnectionError
+from custom_components.secure_alarm_companion.service_user import entry_lock
 
 from .conftest import make_entry, wait_for
 
@@ -157,7 +158,7 @@ async def test_option_off_wins_over_a_queued_codeless_action(hass, sim):
     await wait_for(hass, lambda: entry.data.get("service_user"))
     await call(hass, "alarm_arm_home", code="5566")
     await wait_for(hass, lambda: hass.states.get(ENTITY).state == AlarmControlPanelState.ARMED_HOME)
-    lock = hass.data["secure_alarm_companion"][entry.entry_id]
+    lock = entry_lock(hass, entry.entry_id)
     await lock.acquire()
     # Queue the removal first, then a code-less disarm behind it (asyncio.Lock is FIFO).
     flow = await hass.config_entries.options.async_init(entry.entry_id)
@@ -196,7 +197,7 @@ async def test_replace_creates_nothing_when_the_old_user_cannot_be_deleted(hass,
 async def test_removed_with_the_integration(hass, sim):
     entry = await setup(hass, sim)
     await wait_for(hass, lambda: entry.data.get("service_user"))
-    lock = hass.data["secure_alarm_companion"][entry.entry_id]
+    lock = entry_lock(hass, entry.entry_id)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.data["secure_alarm_companion"][entry.entry_id] is lock  # survives reloads
@@ -212,7 +213,7 @@ async def test_ensure_queued_behind_remove_does_not_recreate(hass, sim):
     entry = await setup(hass, sim)
     await wait_for(hass, lambda: entry.data.get("service_user"))
     service = entry.runtime_data.service_user
-    lock = hass.data["secure_alarm_companion"][entry.entry_id]
+    lock = entry_lock(hass, entry.entry_id)
     await lock.acquire()
     remove = asyncio.create_task(service.async_remove())
     await asyncio.sleep(0)
@@ -225,3 +226,93 @@ async def test_ensure_queued_behind_remove_does_not_recreate(hass, sim):
     assert entry.options.get("codeless_disarm", True) is True
     assert "Home Assistant" not in {u["name"] for u in await users(sim)}
     assert "service_user" not in entry.data
+
+
+async def test_removal_cleans_up_a_user_created_while_it_waited(hass, sim):
+    # A call already inside create_user when the entry is removed: removal finds nothing
+    # stored, so the call itself must delete the user it made once it sees the entry gone.
+    entry = await setup(hass, sim)
+    stored = await wait_for(hass, lambda: entry.data.get("service_user"))
+    service = entry.runtime_data.service_user
+    async with aiohttp.ClientSession() as session:
+        await SacClient(session, sim.host, sim.port, sim.token).delete_user(stored["id"])
+    hass.config_entries.async_update_entry(
+        entry, data={k: v for k, v in entry.data.items() if k != "service_user"})
+    gate, inside = asyncio.Event(), asyncio.Event()
+    real_create = SacClient.create_user
+
+    async def gated_create(self, *args, **kwargs):
+        inside.set()
+        await gate.wait()
+        return await real_create(self, *args, **kwargs)
+
+    with patch.object(SacClient, "create_user", gated_create):
+        ensure = asyncio.create_task(service.async_ensure())
+        await asyncio.wait_for(inside.wait(), 5)
+        remove = asyncio.create_task(hass.config_entries.async_remove(entry.entry_id))
+        await wait_for(hass, lambda: hass.config_entries.async_get_entry(entry.entry_id) is None)
+        gate.set()
+        assert await ensure is None
+        await remove
+    await hass.async_block_till_done()
+    assert "Home Assistant" not in {u["name"] for u in await users(sim)}
+
+
+async def test_calls_queued_behind_entry_removal_create_nothing(hass, sim):
+    entry = await setup(hass, sim)
+    await wait_for(hass, lambda: entry.data.get("service_user"))
+    service = entry.runtime_data.service_user
+    lock = entry_lock(hass, entry.entry_id)
+    await lock.acquire()
+    remove = asyncio.create_task(hass.config_entries.async_remove(entry.entry_id))
+    await wait_for(hass, lambda: hass.config_entries.async_get_entry(entry.entry_id) is None)
+    ensure = asyncio.create_task(service.async_ensure())
+    replace = asyncio.create_task(service.async_replace())
+    await asyncio.sleep(0.05)
+    lock.release()
+    await remove
+    assert await ensure is None and await replace is None
+    await hass.async_block_till_done()
+    assert "Home Assistant" not in {u["name"] for u in await users(sim)}
+
+
+async def test_removal_never_raises_on_a_broken_entry(hass, sim, caplog):
+    entry = await setup(hass, sim)
+    await wait_for(hass, lambda: entry.data.get("service_user"))
+    hass.config_entries.async_update_entry(
+        entry, data={k: v for k, v in entry.data.items() if k != "host"})
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "Error calling entry remove callback" not in caplog.text
+    assert "remove it in the app" in caplog.text
+    assert sim.token not in caplog.text and entry.data["service_user"]["pin"] not in caplog.text
+
+
+async def test_not_created_when_the_guard_has_no_owner(hass, sim):
+    # Upstream treats dict_key 1 as the owner and hands the smallest free dict_key to the
+    # next user, so with the owner gone a new Home Assistant user would become the owner.
+    entry = await setup(hass, sim)
+    stored = await wait_for(hass, lambda: entry.data.get("service_user"))
+    async with aiohttp.ClientSession() as session:
+        client = SacClient(session, sim.host, sim.port, sim.token)
+        await client.create_user("Guest", "24681357", "Guest")
+        owner = next(u for u in await client.get_users() if u["dict_key"] == 1)
+        await client.delete_user(owner["id"])
+        await client.delete_user(stored["id"])
+    with pytest.raises(ServiceValidationError) as err:
+        await call(hass, "alarm_disarm")
+    assert err.value.translation_key == "code_required"
+    await hass.async_block_till_done()
+    assert not [u for u in await users(sim) if u["dict_key"] == 1 and u["name"] == "Home Assistant"]
+    assert "Home Assistant" not in {u["name"] for u in await users(sim)}
+
+
+async def test_option_can_be_turned_off_before_enrolment(hass, empty_sim):
+    entry = await setup(hass, empty_sim)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"codeless_disarm": False, "rotate_service_passcode": False})
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options["codeless_disarm"] is False
+    assert await users(empty_sim) == []

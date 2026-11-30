@@ -5,6 +5,7 @@ The passcode is never logged, never put in exception text and never shown.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import secrets
 
 from homeassistant.config_entries import ConfigEntry
@@ -24,14 +25,33 @@ def new_pin() -> str:
     return "".join(secrets.choice("0123456789") for _ in range(8))
 
 
-def entry_lock(hass: HomeAssistant, entry_id: str) -> asyncio.Lock:
+class EntryLock(asyncio.Lock):
+    """The per-entry lock, carrying the marker that the entry has been removed.
+
+    The marker lives on the lock, not beside it in hass.data: removal drops the lock from
+    hass.data straight after releasing it, before any call queued on it wakes up, and those
+    calls must still see that the entry is gone.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.removed = False
+
+
+def entry_lock(hass: HomeAssistant, entry_id: str) -> EntryLock:
     """One lock per config entry that outlives reloads, so calls still running on the
     instance from before a reload are serialised against the new one."""
-    return hass.data.setdefault(DOMAIN, {}).setdefault(entry_id, asyncio.Lock())
+    return hass.data.setdefault(DOMAIN, {}).setdefault(entry_id, EntryLock())
 
 
 def drop_entry_lock(hass: HomeAssistant, entry_id: str) -> None:
     hass.data.get(DOMAIN, {}).pop(entry_id, None)
+
+
+def has_owner(users: list[dict]) -> bool:
+    """Upstream treats dict_key 1 as the owner and gives a new user the smallest free
+    dict_key, so without a dict_key 1 user the user we create would become the owner."""
+    return any(u.get("dict_key") == 1 for u in users)
 
 
 def is_ours(stored: dict | None, users: list[dict]) -> bool:
@@ -51,10 +71,16 @@ class ServiceUser:
         # Set by async_remove under the lock: entry.options only changes after the options
         # step returns, so callers queued behind the removal must not create the user again.
         self._disabled = False
+        self._warned_no_owner = False
 
     @property
     def enabled(self) -> bool:
-        return not self._disabled and bool(self._entry.options.get(CONF_CODELESS, True))
+        return (not self._disabled and not self._lock.removed and not self._gone()
+                and bool(self._entry.options.get(CONF_CODELESS, True)))
+
+    def _gone(self) -> bool:
+        """The entry has been removed (HA drops it before calling async_remove_entry)."""
+        return self._hass.config_entries.async_get_entry(self._entry.entry_id) is None
 
     def _stored(self) -> dict | None:
         return self._entry.data.get(CONF_SERVICE_USER)
@@ -78,12 +104,10 @@ class ServiceUser:
             if not self.enabled:  # turned off while this call waited
                 return None
             users = await self._client.get_users()
-            if not users:
-                return None  # the first user created would become the Guard's owner (dict_key 1)
             stored = self._stored()
             if self._ours(users):
                 return stored["pin"]
-            return await self._create(recreated=stored is not None)
+            return await self._create(users, recreated=stored is not None)
 
     async def async_replace(self, rejected: str | None = None) -> str | None:
         """The stored PIN was rejected: drop the user and create a new one.
@@ -101,15 +125,39 @@ class ServiceUser:
             stored = self._stored()
             if stored and rejected is not None and stored["pin"] != rejected:
                 return stored["pin"]
-            if stored and self._ours(await self._client.get_users()):
+            users = await self._client.get_users()
+            ours = self._ours(users)
+            others = [u for u in users if not (ours and u.get("id") == stored["id"])]
+            if not self._owner_present(others):
+                return None  # change nothing when no replacement can be made
+            if ours:
                 await self._client.delete_user(stored["id"])
-            return await self._create(recreated=True)
+            return await self._create(others, recreated=True)
 
-    async def _create(self, *, recreated: bool) -> str | None:
-        if not self.enabled:  # callers hold the lock; checked again right before writing
+    def _owner_present(self, users: list[dict]) -> bool:
+        if has_owner(users):
+            self._warned_no_owner = False
+            return True
+        if users and not self._warned_no_owner:  # an empty Guard is simply not enrolled yet
+            LOGGER.warning("the Guard has no owner user; arming and disarming without a code "
+                           "is unavailable until it has one")
+            self._warned_no_owner = True
+        return False
+
+    async def _create(self, users: list[dict], *, recreated: bool) -> str | None:
+        # Callers hold the lock. Checked again right before writing: removal may have run.
+        if not self.enabled or not self._owner_present(users):
             return None
         pin = new_pin()
         user = await self._client.create_user(NAME, pin, ROLE)
+        if not self.enabled:
+            # Removed or turned off while the user was being created: nothing would keep its
+            # passcode, so delete it rather than leave a working keypad code behind.
+            try:
+                await self._client.delete_user(user["id"])
+            except SacError:
+                LOGGER.warning("could not delete the Home Assistant Guard user; remove it in the app")
+            return None
         self._store({"id": user["id"], "pin": pin})
         if recreated:
             ir.async_create_issue(self._hass, DOMAIN, ISSUE, is_fixable=False,
@@ -134,11 +182,19 @@ class ServiceUser:
             self._disabled = True
 
 
-async def async_delete_on_removal(hass: HomeAssistant, entry: ConfigEntry, client: SacClient) -> None:
-    """The entry is being removed: delete our Guard user if it is still ours."""
-    stored = entry.data.get(CONF_SERVICE_USER)
-    if not stored:
-        return
-    async with entry_lock(hass, entry.entry_id):
+async def async_delete_on_removal(hass: HomeAssistant, entry: ConfigEntry,
+                                  make_client: Callable[[], SacClient]) -> None:
+    """The entry is being removed: delete our Guard user if it is still ours.
+
+    Always under the lock, so a call that is creating or replacing the user finishes first
+    and its user is the one read here; the marker set first stops calls queued behind this.
+    """
+    lock = entry_lock(hass, entry.entry_id)
+    async with lock:
+        lock.removed = True
+        stored = entry.data.get(CONF_SERVICE_USER)
+        if not stored:
+            return
+        client = make_client()
         if is_ours(stored, await client.get_users()):
             await client.delete_user(stored["id"])

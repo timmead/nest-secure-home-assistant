@@ -147,14 +147,16 @@ Guard CA, a device cert for node `18b430000000a001`, a token from
   - directory: `--role directory --node-id 18b4300200000001`;
     `WYSE_LISTEN_PORT=11098`, `WYSE_ADVERTISE_HOST=<HA host LAN IP>`,
     `WYSE_GATEWAY_HOST=<HA host LAN IP>`, `WYSE_GATEWAY_PORT=11096`,
-    `WYSE_PAIRING_HOST=<HA host LAN IP>`, `WYSE_PAIRING_PORT=11097`
-    (+ `WYSE_ALLOWED_GUARD_NODE_ID` / `WYSE_ALLOWED_PEER_IDS` as upstream).
+    `WYSE_PAIRING_HOST=<HA host LAN IP>`, `WYSE_PAIRING_PORT=11097`.
   - pairing: `--role pairing --node-id 18b4300200000010`; `WYSE_LISTEN_PORT=11097`,
     `GUARD_ENROLLMENT_DB=<data>/accounts/accounts.sqlite`.
   - gateway: `--role gateway --node-id 18b4300200000011`; **`WYSE_LISTEN_PORT` unset (11095)**,
     `WYSE_CERT_DIR=<data>/gateway/certs`, `GUARD_ENROLLMENT_DB=<data>/accounts/accounts.sqlite`,
     `WYSE_WDM_STATE_PATH=<data>/state/guard-wdm-state.json`,
     `WYSE_GUARD_SETTINGS_PATH=<data>/accounts/guard-settings.json`.
+  - all three roles: `WYSE_ALLOWED_GUARD_NODE_ID=<guard node id>` (and optionally
+    `WYSE_ALLOWED_PEER_IDS`), as upstream does. If it is not set, the gateway accepts only
+    the default `0x18b4300000000001` and ignores a real Guard.
   - `WYSE_GATEWAY_PORT`/`WYSE_PAIRING_PORT` are the *advertised host* ports;
     `WYSE_LISTEN_PORT` is the *in-container* port. They differ for the gateway.
   - The service config's directory endpoint is `<HA host LAN IP>:11095`
@@ -164,6 +166,9 @@ Guard CA, a device cert for node `18b430000000a001`, a token from
 - Container capabilities and devices: `NET_ADMIN` and `/dev/net/tun`, nothing else.
   The spike ran with Docker's default capability set plus those two, no `--sysctl`,
   and no `SYS_ADMIN`.
+  Upstream ran directory and pairing with `--read-only --cap-drop ALL`. In one container
+  they now share a NET_ADMIN-capable container. Plan 2 may drop capabilities per
+  process (for example with `setpriv`/`capsh`) if that is wanted.
 - Port mapping (host → container, TCP **and** UDP, no host-IP binding):
   `11095 → 11098` (directory), `11096 → 11095` (gateway), `11097 → 11097` (pairing).
   In the app config, `ports:` is `11098/tcp: 11095`, `11098/udp: 11095`,

@@ -23,4 +23,13 @@ Not affiliated with Google LLC. See `NOTICE` for attribution and trademarks.
 
 Images exist only after the first publish on `main`. The first publish creates the GHCR packages as private, so make them public before installing.
 
+## Install the integration (development)
+
+1. In Home Assistant, open HACS → ⋮ → Custom repositories, add `https://github.com/timmead/nest-secure-home-assistant` with type *Integration*, and install *Secure Alarm Companion*. Without HACS, copy `custom_components/secure_alarm_companion` into your Home Assistant `config/custom_components/`.
+2. Restart Home Assistant.
+3. Settings → Devices & services shows a discovered *Secure Alarm Companion*; select *Add*. The app state sensor appears at once; the Guard and Detects appear when the Guard is enrolled.
+4. Optional: in the integration's *Configure* dialog, turn off arming and disarming without a code.
+
+Integration tests: `uv venv -p 3.14 .venv-ha && VIRTUAL_ENV=.venv-ha uv pip install -r requirements-integration.txt`, then `.venv-ha/bin/python -m pytest -c tests/integration/pytest.ini tests/integration`.
+
 Design: `docs/superpowers/specs/`. Plans: `docs/superpowers/plans/`.

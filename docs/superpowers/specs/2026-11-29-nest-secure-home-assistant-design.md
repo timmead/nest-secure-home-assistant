@@ -120,8 +120,8 @@ Licensing: this repo is MIT; upstream and OpenWeave are Apache-2.0. Our patches 
 ### 5.1 Container
 
 - **Base and build:** multi-stage Dockerfile. The build stage clones openweave-core and upstream at pinned commits, applies upstream's patches then ours, and compiles against the system OpenSSL 3 (ADR 0004). The runtime stage is Ubuntu 22.04 based so the Python 3.10 binding loads, with s6-overlay 3.2.3.2 added. Prebuilt `amd64` and `aarch64` images are published to GHCR by CI using native runners (`image: ghcr.io/timmead/{arch}-secure-alarm-companion`); users never compile. The packages must be made public after the first publish.
-- **`config.yaml` essentials (as built, ADR 0003):** `init: false`, `ports` written container-port to host-port as in ADR 0001 (`11098: 11095` directory, `11095: 11096` gateway, `11097: 11097` pairing, each TCP and UDP), `privileged: [NET_ADMIN]`, `devices: [/dev/net/tun]`, `ingress: true`, `discovery: [secure_alarm_companion]`, no `hassio_api`, `watchdog` on the API health endpoint (`http://[HOST]:[PORT:8420]/api/v1/health`), `backup: cold`. The default AppArmor profile applies until plan 9 adds a custom `apparmor.txt`. Port 8420 is not published to the LAN. Expected security rating: 7 (not yet checked).
-- **Options:** `advertise_host` (`str?`, the stable LAN IP or hostname of the HA host): optional in the schema so the app can start, but provisioning refuses until it is set. Also log level. Everything else is set through the wizard.
+- **`config.yaml` essentials (as built, ADR 0003):** `init: false`, `ports` written container-port to host-port as in ADR 0001 (`11098: 11095` directory, `11095: 11096` gateway, `11097: 11097` pairing, each TCP and UDP), `privileged: [NET_ADMIN]`, `devices: [/dev/net/tun]`, `ingress: true`, `discovery: [secure_alarm_companion]`, `hassio_api: true` (default role, for `/network/info`; ADR 0005), `watchdog` on the API health endpoint (`http://[HOST]:[PORT:8420]/api/v1/health`), `backup: cold`. The default AppArmor profile applies until plan 9 adds a custom `apparmor.txt`. Port 8420 is not published to the LAN. Expected security rating: 7 (not yet checked).
+- **Options:** `advertise_host` (`str?`) is an override. By default the controller detects the host's LAN IPv4 address from the Supervisor (`/network/info`), shows it on the app page for confirmation, and reports a FAULT if it later changes (ADR 0005). Also log level.
 - **Persistence:** all state under `/data` (PKI, accounts database, settings, history, provisioning state). Backups therefore contain passcodes and private keys; the docs say so.
 
 ### 5.2 Processes (s6-rc)
@@ -208,6 +208,7 @@ Domain `secure_alarm_companion`, `iot_class: local_push`, `integration_type: hub
 ### 6.1 Setup and data flow
 
 - **Config flow:** `hassio` discovery (host, port, token from the app), manual `user` step for servers run outside Home Assistant, `reauth`, `reconfigure`.
+- One entry, `unique_id` = the domain. Rediscovery updates host, port and token (a reinstalled app has a new token). Reconfigure is deferred to plan 6.
 - **Data:** one coordinator without polling. It holds an SSE connection, replaces its snapshot on each `state` event, refetches on reconnect, and expires motion locally with timers. Guard `online: false` or a lost stream marks entities unavailable.
 - **Diagnostics** with tokens, serials, tag IDs and passcode lengths redacted.
 
@@ -248,7 +249,7 @@ The API requires a passcode to disarm, and code-less disarm is a requirement so 
 - **A code is supplied** (keypad card, service call): passed through; the action is attributed to that passcode's owner.
 - **No code is supplied:** the integration uses its own service user.
 
-**Service user.** During setup the integration calls `POST /api/v1/users` to create a user named "Home Assistant" with role "Service", an always-active schedule and a random 8-digit passcode from a cryptographic source. The passcode and the returned user ID are stored in the config entry and never shown. History then reads "Disarmed by Home Assistant".
+**Service user.** During setup the integration calls `POST /api/v1/users` to create a user named "Home Assistant" with role "Service", an always-active schedule and a random 8-digit passcode from a cryptographic source. The passcode and the returned user ID are stored in the config entry and never shown. History then reads "Disarmed by Home Assistant". It is created only once the Guard has at least one user, because the first user becomes the owner. Arm without a code also uses it, so history is attributed to Home Assistant (ADR 0006).
 
 - If the user is missing or its passcode is rejected, the integration recreates it and raises a repair notice.
 - A "rotate service passcode" action is offered in the options flow.
@@ -337,7 +338,7 @@ Websocket commands on the HA connection, forwarding to the add-on:
 
 - **App:** upstream's pytest suite runs in CI against the patched tree. Controller unit tests cover the BLE library against recorded exchanges and a fake transport. A container smoke test starts all services with TUN and checks health. Upstream's simulated-Guard enrollment test is run against the single-container layout if it can be adapted.
 - **Contract:** `contract/openapi.yaml` plus a fake server replaying recorded status, events and command results. Recorded from real hardware in Phase 0.
-- **Integration:** `pytest-homeassistant-custom-component` against the fake: config flows, state mapping, motion expiry, reconnect, code handling, people mapping, proxy permissions. Hassfest and Marketplace validation in CI.
+- **Integration:** `pytest-homeassistant-custom-component` against the simulator (upstream's real API in a subprocess, with a control port): config flows, state mapping, motion expiry, reconnect, code handling, people mapping, proxy permissions. Hassfest and Marketplace validation in CI.
 - **iOS:** Swift Testing for clients and parsers, APDU vectors from the Android reader, UI tests on the demo backend.
 - **Hardware checklist** run before each release: provision from factory reset, enroll, pair a Detect, enroll a tag, arm and disarm from keypad, tag, HA and iOS, trigger and silence an alarm, restore from backup.
 

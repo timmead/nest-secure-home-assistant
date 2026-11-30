@@ -1,0 +1,44 @@
+"""App options written by the Supervisor to /data/options.json."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_OPTIONS_FILE = Path("/data/options.json")
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOSTNAME = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*$")
+
+
+@dataclass(frozen=True)
+class Options:
+    advertise_host: str
+    log_level: str
+
+
+def load_options(path: Path = DEFAULT_OPTIONS_FILE) -> Options:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raw = {}
+    return Options(
+        advertise_host=str(raw.get("advertise_host") or "").strip(),
+        log_level=str(raw.get("log_level") or "info"),
+    )
+
+
+def advertise_host_problem(host: str) -> str | None:
+    """Return why host cannot be given to the Guard, or None if it can."""
+    if not host:
+        return ("advertise_host is not set. Set it to this Home Assistant host's fixed "
+                "LAN IPv4 address in the app's Configuration tab, then restart the app.")
+    try:
+        ipaddress.IPv4Address(host)
+        return None
+    except ValueError:
+        pass
+    if ":" not in host and not host.replace(".", "").isdigit() and _HOSTNAME.fullmatch(host):
+        return None
+    return f"advertise_host {host!r} is not an IPv4 address or a hostname."

@@ -1,0 +1,88 @@
+"""Every path the app uses, in upstream's own layout under the /data volume.
+
+The image symlinks /var/lib/nest-guard-controller (upstream's hard-coded root)
+to /data/nest-guard-controller, so upstream defaults and this Layout agree.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_ROOT = Path("/data/nest-guard-controller")
+ROLES = ("directory", "pairing", "gateway")
+
+
+@dataclass(frozen=True)
+class Layout:
+    root: Path
+
+    @classmethod
+    def from_env(cls) -> "Layout":
+        return cls(Path(os.environ.get("SAC_DATA_ROOT", str(DEFAULT_ROOT))))
+
+    @property
+    def identity_dir(self) -> Path:
+        return self.root / "service-identity-v2"
+
+    @property
+    def owner_root(self) -> Path:
+        return self.root / "owner-service-v2"
+
+    @property
+    def accounts_dir(self) -> Path:
+        return self.owner_root / "accounts"
+
+    @property
+    def state_dir(self) -> Path:
+        return self.owner_root / "state"
+
+    @property
+    def accounts_db(self) -> Path:
+        return self.accounts_dir / "accounts.sqlite"
+
+    @property
+    def settings_file(self) -> Path:
+        return self.accounts_dir / "guard-settings.json"
+
+    @property
+    def token_file(self) -> Path:
+        return self.accounts_dir / "api-token"
+
+    @property
+    def state_file(self) -> Path:
+        return self.state_dir / "guard-wdm-state.json"
+
+    @property
+    def history_db(self) -> Path:
+        return self.state_dir / "guard-history.sqlite"
+
+    @property
+    def command_file(self) -> Path:
+        # The gateway derives this from dirname(WYSE_WDM_STATE_PATH).
+        return self.state_dir / "guard-command.json"
+
+    @property
+    def command_result_file(self) -> Path:
+        return self.state_dir / "guard-command-result.json"
+
+    @property
+    def certs_dir(self) -> Path:
+        return self.owner_root / "gateway" / "certs"
+
+    @property
+    def sac_dir(self) -> Path:
+        return self.root / "sac"
+
+    @property
+    def provisioning_file(self) -> Path:
+        return self.sac_dir / "provisioning.json"
+
+    @property
+    def enrolled_file(self) -> Path:
+        return self.sac_dir / "enrolled.json"
+
+    def role_dir(self, role: str) -> Path:
+        if role not in ROLES:
+            raise ValueError(f"unknown role {role!r}")
+        return self.owner_root / role

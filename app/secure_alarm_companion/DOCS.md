@@ -10,6 +10,10 @@ This project is not affiliated with, endorsed by or sponsored by Google or Nest.
 
 Give the Home Assistant host a fixed LAN IP address and enter it as *Advertised host* in the app configuration. The Guard is told to connect to that address.
 
+## Recovery after a crash
+
+Turn on *Start on boot* and *Watchdog* on the app's Info tab. Watchdog is off by default, and without it the Supervisor does not restart the app after a crash or a reboot of the host.
+
 ## Ports
 
 The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward these ports to the internet.

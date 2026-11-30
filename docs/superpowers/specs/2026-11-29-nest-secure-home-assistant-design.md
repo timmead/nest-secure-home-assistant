@@ -133,7 +133,7 @@ Licensing: this repo is MIT; upstream and OpenWeave are Apache-2.0. Our patches 
 | `directory`, `pairing`, `gateway` | longrun | Upstream binary, one per role. Each waits until provisioning state exists |
 | `guard-api` | longrun | Upstream API on the internal interface only |
 
-Everything runs as the `sac` user (uid and gid 990). Only `init-sac` and the few lines of each role launcher before `exec setpriv` run as root. The capability bounding set is empty for every process except the gateway, which keeps `NET_ADMIN` only.
+Everything runs as the `sac` user (uid and gid 990). Only `init-sac` and the role launcher (`exec_role`) run as root. `exec_role` waits as root while the app is `UNPROVISIONED`, polling files only, then execs `setpriv`. The capability bounding set is empty for every process except the gateway, which keeps `NET_ADMIN` only.
 
 | Service | User | Capabilities |
 |---|---|---|
@@ -141,7 +141,7 @@ Everything runs as the `sac` user (uid and gid 990). Only `init-sac` and the few
 | `controller`, `guard-api`, `directory`, `pairing` | `sac` | none |
 | `gateway` | `sac` | `NET_ADMIN` |
 
-A crash of any longrun stops the container so the Supervisor watchdog restarts it.
+A crash of any longrun stops the container. The Supervisor restarts it only if the user has turned on *Watchdog* (and *Start on boot*) on the app's Info tab: the Supervisor's per-app user option `watchdog` defaults to `false` (`supervisor/apps/validate.py`, `SCHEMA_APP_USER`, `vol.Optional(ATTR_WATCHDOG, default=False)`, line 632 of `main` on 2026-11-29). DOCS.md and the README say so.
 
 ### 5.3 Three roles in one container
 

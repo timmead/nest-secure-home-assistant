@@ -19,7 +19,7 @@ Branch `app-packaging`. Decisions: `docs/decisions/0003-app-packaging.md`, `docs
 - **The Supervisor's handling of the port map** (different container and host numbers, TCP and UDP) and **the discovery round trip.** The code is tested against a fake Supervisor only.
 - **The default AppArmor profile** with this app.
 - **A real Guard** (spike S1), under OpenSSL 3.
-- **Python 3.10 at runtime** for the controller. Only the 3.10 grammar was checked.
+- **Unit tests on Python 3.10.** The controller ran on the image's Python 3.10 in `container.sh` (`smoke.sh` asserts the version), but local pytest runs on a newer interpreter.
 - The s6 log warns that user bundles in `s6-rc.d` are deprecated (use `user-bundles.d`). It is harmless and unaddressed.
 
 ## Inputs for plan 3 (integration MVP)
@@ -39,7 +39,7 @@ Branch `app-packaging`. Decisions: `docs/decisions/0003-app-packaging.md`, `docs
 ## Manual acceptance checklist for the Green
 
 1. Merge the PR, wait for Publish, and make both GHCR packages public.
-2. Add the repository, install the app, set *Advertised host*, and start it.
+2. Add the repository, install the app, set *Advertised host*, turn on *Start on boot* and *Watchdog* on the Info tab (the Supervisor's default for Watchdog is off, so without it a crash is not recovered), and start it.
 3. Open the app page and expect `UNPROVISIONED`, with no problems listed.
 4. In Settings → Devices & services, expect a discovered "Secure Alarm Companion" once plan 3's integration is installed. Before that, the Supervisor log shows the discovery message.
 5. The app log shows `waiting for the Guard to be provisioned` for each role, and no restarts.

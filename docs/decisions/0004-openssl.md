@@ -26,7 +26,7 @@ OPENSSL_LDFLAGS='-L/build/openweave-build/third_party/openssl/x86_64-pc-linux-gn
 OPENSSL_LIBS='-lcrypto'
 third_party/openssl/x86_64-pc-linux-gnu/{libcrypto.a (16.7 MB),libssl.a (3.9 MB)}   exist (built in-tree)
 third_party/openssl/openssl.version: 1.1.0e
-runtime image: ldd of owner-service-v2, weave and _WeaveDeviceMgr.so -> no dynamic libssl/libcrypto
+readelf NEEDED of owner-service-v2, weave and _WeaveDeviceMgr.so -> no libssl/libcrypto
 binaries (size / DT_NEEDED libssl|libcrypto / defined EVP_,EC_KEY_,BN_ symbols in nm):
   owner-service-v2   15.8 MB / none / 629
   weave              11.3 MB / none / 629
@@ -62,7 +62,7 @@ binaries (size / DT_NEEDED / defined EVP_,EC_KEY_,BN_ symbols / OpenSSL 1.1.0 ma
 ```
 
 So no vendored OpenSSL object remains in the shipped binaries: the libraries
-were not built, no OpenSSL implementation symbols are defined in the binaries,
+were not built, no symbols with the measured `EVP_`, `EC_KEY_` and `BN_` prefixes are defined in the binaries,
 and each one resolves libcrypto at run time from the system `libssl3`. (Only
 libcrypto is linked; libssl is not needed.)
 

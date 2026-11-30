@@ -111,8 +111,8 @@ actions are pinned by SHA. Only `six` was proven missing; other pure-Python
 dependencies of the enrollment scripts could still surface.
 
 **Container test.** `app/tests/container.sh` on the Mac Mini (amd64), image
-`sac-dev:local`. The controller also reran the whole test on a clean rsync of
-the tree: `SMOKE-OK` and `CONTAINER-OK`. Output:
+`sac-dev:local`. Rerun on the Mac Mini (amd64) from a clean rsync of 060a3b6:
+`SMOKE-OK` and `CONTAINER-OK`. Output:
 
 ```
 ok: UNPROVISIONED
@@ -125,6 +125,10 @@ ok: crash stops the app
 CONTAINER-OK
 ```
 
+The controller ran on the image's Python 3.10 throughout `container.sh`, and
+`smoke.sh` asserts that interpreter version. Local `pytest` runs on a newer
+interpreter, so unit tests alone do not cover 3.10.
+
 What each stage checks:
 1. The state reaches `UNPROVISIONED`.
 2. Access rules: from outside the ingress peer, the page answers 403, the state
@@ -135,12 +139,13 @@ What each stage checks:
    log "ready".
 4. Privileges: see the table below.
 5. Host ports 11095, 11096 and 11097 accept TCP. After the controller's 30 s
-   tunnel grace period the state is `PROVISIONED` with zero problems, which
-   means the five checked ULAs are present and not tentative.
+   tunnel grace period the state is `PROVISIONED` with zero problems. The ULA
+   check is inferred from that: the script does not list the addresses.
 6. After `docker restart`, the roles log ready again and the state is
    `PROVISIONED`.
-7. Killing the gateway stops the container, so the Supervisor watchdog
-   restarts the app.
+7. Killing the gateway stops the container. This shows only that the container
+   stops; that the Supervisor restarts it was not tested. It does so only when
+   the user has turned on *Watchdog* on the app's Info tab, because the Supervisor's per-app user option `watchdog` defaults to `false` (`supervisor/apps/validate.py`, `SCHEMA_APP_USER`, `vol.Optional(ATTR_WATCHDOG, default=False)`, line 632 of `main` on 2026-11-29).
 
 `container.sh` needed two fixes while it was written, both in its `proc_field`
 helper and neither weakening an assertion. It matched its own
@@ -160,8 +165,9 @@ so it now skips its own pid. The needle `directory` also matched
 | controller | 990 | 0 | not asserted |
 | gateway | 990 | `0x1000` (NET_ADMIN) | `0x1000` |
 
-Only `init-sac` and the few lines of each role launcher before `exec setpriv`
-run as root. No `setpriv`/ambient-capability fallback was needed.
+Only `init-sac` and the role launcher (`exec_role`) run as root. `exec_role`
+waits as root while the app is `UNPROVISIONED`, polling files only, then execs
+`setpriv`. No `setpriv`/ambient-capability fallback was needed.
 
 **Hardening added in review of the controller (Task 6).** The plan's code did
 not have these, and tests were added that failed without them:
@@ -196,6 +202,10 @@ through the stages listed. It uses the s6 tree in
 ## Consequences
 
 - The app has no upstream source patch beyond the two plan 1 patches.
+- `SUPERVISOR_TOKEN` is readable through `/proc/<controller pid>/environ` by
+  every uid-990 process, because all services share one uid. The impact is
+  bounded: the app has no `hassio_api`, so only the Supervisor's bypass
+  endpoints such as `/discovery` are reachable with it.
 - The controller uses `SUPERVISOR_TOKEN` for discovery. With no token it logs
   a warning and skips discovery, as in the container test. That the token does
   not reach the role processes was not tested.
@@ -213,5 +223,4 @@ through the stages listed. It uses the s6 tree in
 - The Supervisor honouring different container and host ports for TCP and UDP,
   and the discovery round trip against a real Supervisor.
 - The default AppArmor profile with this app.
-- A real Guard (spike S1) under OpenSSL 3, and the Python 3.10 runtime of the
-  controller (checked only for 3.10 grammar; tests ran on newer interpreters).
+- A real Guard (spike S1) under OpenSSL 3.

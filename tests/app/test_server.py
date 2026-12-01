@@ -20,11 +20,12 @@ TOKEN = "t" * 64
 def serve(layout, tmp_path):
     servers = []
 
-    def start(ingress: bool, host="192.168.1.20", stage_fn=None):
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
                        stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
-                       read_tunnel=lambda: "", api_health=lambda: None)
+                       read_tunnel=lambda: "", api_health=lambda: None,
+                       detect_host=lambda: detected)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
                           ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset())
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -157,3 +158,14 @@ def test_handler_has_a_socket_timeout():
         assert srv.RequestHandlerClass.timeout == 30
     finally:
         srv.server_close()
+
+
+def test_provision_with_mismatched_host_is_409(serve):
+    url = serve(ingress=True, host="", detected="192.168.1.50") + "/controller/v1/provision"
+    body = {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"}
+    status, _, text = call(url, "POST", {**body, "advertise_host": "192.168.1.51"})
+    assert status == 409 and "192.168.1.50" in json.loads(text)["error"]
+    status, _, text = call(url, "POST", {**body, "advertise_host": 7})
+    assert status == 400 and "advertise_host must be a string" in json.loads(text)["error"]
+    status, _, text = call(url, "POST", {**body, "advertise_host": "192.168.1.50"})
+    assert status == 200 and json.loads(text)["advertise_host"] == "192.168.1.50"

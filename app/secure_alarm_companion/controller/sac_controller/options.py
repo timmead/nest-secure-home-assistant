@@ -39,8 +39,9 @@ def load_options(path: Path = DEFAULT_OPTIONS_FILE) -> Options:
 def advertise_host_problem(host: str) -> str | None:
     """Return why host cannot be given to the Guard, or None if it can."""
     if not host:
-        return ("advertise_host is not set. Set it to this Home Assistant host's fixed "
-                "LAN IPv4 address in the app's Configuration tab, then restart the app.")
+        return ("advertise_host is not set and this host's LAN address could not be detected. "
+                "Set Advertised host in the app's Configuration tab (turn on \"Show unused "
+                "optional configuration options\"), then restart the app.")
     try:
         ipaddress.IPv4Address(host)
         return None

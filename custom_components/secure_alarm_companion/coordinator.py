@@ -1,0 +1,95 @@
+"""Push coordinator: the Guard snapshot from the app's event stream."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import SacAuthError, SacClient, SacConnectionError, SacError
+from .const import CONSISTENCY_REFRESH, DOMAIN, LOGGER
+
+STATUS_EVENTS = ("state", "arm_change")  # both carry the full normalised status
+MAX_BACKOFF_S = 30.0
+
+
+class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
+    """Holds the latest status. None means the app has no Guard yet (spec §5.6)."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: SacClient) -> None:
+        super().__init__(hass, LOGGER, config_entry=entry, name=DOMAIN,
+                         update_interval=CONSISTENCY_REFRESH)
+        self.client = client
+
+    async def _async_update_data(self) -> dict[str, Any] | None:
+        try:
+            return await self.client.get_status()
+        except SacAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except SacError as err:
+            raise UpdateFailed(str(err)) from err
+
+    @callback
+    def async_start_stream(self) -> None:
+        self.config_entry.async_create_background_task(
+            self.hass, self._run_stream(), f"{DOMAIN} event stream")
+
+    async def _run_stream(self) -> None:
+        backoff = 1.0
+        failing = False
+        while True:
+            try:
+                async for name, payload in self.client.events():
+                    backoff = 1.0
+                    if failing:
+                        failing = False
+                        LOGGER.info("event stream recovered")
+                    if name in STATUS_EVENTS and isinstance(payload, dict):
+                        self.async_set_updated_data(payload)
+                raise SacConnectionError("event stream closed by the app")
+            except SacAuthError:
+                self.config_entry.async_start_reauth(self.hass)
+                return
+            except SacError as err:
+                self._log_stream_failure(failing, "event stream: %s; reconnecting in %.0f s", err, backoff)
+                failing = True
+                self.async_set_update_error(UpdateFailed(str(err)))
+            except Exception as err:  # noqa: BLE001 - the loop must survive anything but cancellation
+                if failing:
+                    LOGGER.debug("event stream failed unexpectedly again: %s", type(err).__name__)
+                else:
+                    LOGGER.warning("event stream failed unexpectedly; reconnecting", exc_info=True)
+                failing = True
+                self.async_set_update_error(UpdateFailed(type(err).__name__))
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, MAX_BACKOFF_S)
+            await self.async_refresh()  # catch up; the stream's first frame follows anyway
+
+    @staticmethod
+    def _log_stream_failure(repeat: bool, msg: str, *args: object) -> None:
+        LOGGER.log(logging.DEBUG if repeat else logging.WARNING, msg, *args)
+
+
+APP_STATE_REFRESH = timedelta(seconds=30)
+
+
+class AppStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """The controller's lifecycle state (/controller/v1/state), polled."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: SacClient) -> None:
+        super().__init__(hass, LOGGER, config_entry=entry, name=f"{DOMAIN} app state",
+                         update_interval=APP_STATE_REFRESH)
+        self.client = client
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        try:
+            return await self.client.get_controller_state()
+        except SacAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except SacError as err:
+            raise UpdateFailed(str(err)) from err

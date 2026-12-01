@@ -1,0 +1,3 @@
+# Integration tests: Home Assistant's harness on Python 3.14 (plan 3).
+pytest-homeassistant-custom-component==0.13.375
+jsonschema==4.26.0

@@ -1,0 +1,210 @@
+openapi: 3.1.0
+info:
+  title: Secure Alarm Companion app API
+  version: "0.1.1"
+  description: >-
+    The subset of upstream's wyse_guard_api (pinned in upstream.lock) and of the
+    controller that the Home Assistant integration relies on. Fields not listed
+    may exist. Fixtures in contract/fixtures/ are validated against these schemas.
+security:
+  - bearer: []
+paths:
+  /api/v1/health:
+    get:
+      security: []
+      responses:
+        "200": {description: Always, content: {application/json: {schema: {$ref: "#/components/schemas/Health"}}}}
+  /api/v1/status:
+    get:
+      responses:
+        "200": {description: Guard status, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}
+        "503": {description: No Guard yet (state file missing), content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/v1/events:
+    get:
+      description: >-
+        text/event-stream. Frames "event: state|arm_change" carry a Status;
+        "event: alarm" carries {level, source, prealarm_duration_sec, arm_mode};
+        ": keepalive" comments every 15 s. No frame is sent until a Guard exists.
+      responses:
+        "200": {description: Event stream}
+  /api/v1/users:
+    get:
+      responses:
+        "200": {description: Users, content: {application/json: {schema: {$ref: "#/components/schemas/UsersResponse"}}}}
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, pin]
+              properties:
+                name: {type: string, maxLength: 32}
+                pin: {type: string, pattern: "^[0-9]{4,8}$"}
+                role: {type: string, maxLength: 16}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/UserResponse"}}}}
+        "400": {description: Invalid, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/v1/users/{user_id}:
+    parameters:
+      - {name: user_id, in: path, required: true, schema: {type: string}}
+    put:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pin: {type: string, pattern: "^[0-9]{4,8}$"}
+                name: {type: string}
+                enabled: {type: boolean}
+      responses:
+        "200": {description: Updated, content: {application/json: {schema: {$ref: "#/components/schemas/UserResponse"}}}}
+        "404": {description: Not found}
+    delete:
+      responses:
+        "200": {description: Deleted}
+        "400": {description: Cannot delete the last user}
+        "404": {description: Not found}
+  /api/v1/command/arm:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: {enum: [HOME_AND_GUARDING, AWAY_AND_GUARDING]}
+                pin: {type: string}
+      responses:
+        "200": {description: Accepted, content: {application/json: {schema: {$ref: "#/components/schemas/CommandResult"}}}}
+        "403": {description: Passcode refused, content: {application/json: {schema: {$ref: "#/components/schemas/CommandError"}}}}
+        "502": {description: Guard did not accept}
+  /api/v1/command/disarm:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [pin], properties: {pin: {type: string}}}
+      responses:
+        "200": {description: Accepted, content: {application/json: {schema: {$ref: "#/components/schemas/CommandResult"}}}}
+        "400": {description: No passcode}
+        "403": {description: Passcode refused, content: {application/json: {schema: {$ref: "#/components/schemas/CommandError"}}}}
+        "502": {description: Guard did not accept}
+  /api/v1/command/panic:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [action], properties: {action: {enum: [TRIGGER, END]}, pin: {type: string}}}
+      responses:
+        "200": {description: Accepted, content: {application/json: {schema: {$ref: "#/components/schemas/CommandResult"}}}}
+  /controller/v1/state:
+    get:
+      description: Served by the controller on controller_port (discovery), to ingress or the bearer token.
+      responses:
+        "200": {description: Lifecycle, content: {application/json: {schema: {$ref: "#/components/schemas/ControllerState"}}}}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties: {error: {type: string}}
+    Health:
+      type: object
+      required: [ok, guard_connected]
+      properties: {ok: {type: boolean}, guard_connected: {type: boolean}, product: {type: string}}
+    Power:
+      type: object
+      required: [ac_present, battery_pct, battery_health]
+      properties:
+        ac_present: {type: boolean}
+        battery_pct: {type: [integer, "null"]}
+        battery_health: {enum: [OK, LOW, VERY_LOW, UNKNOWN]}
+    Device:
+      type: object
+      required: [node_id]
+      properties:
+        node_id: {type: string, pattern: "^[0-9a-f]{16}$"}
+        guard_label: {type: string}
+        model_label: {type: string}
+        serial_number: {type: [string, "null"]}
+        sw_version: {type: [string, "null"]}
+    GuardOptions:
+      type: object
+      required: [arming_requires_auth]
+      properties: {arming_requires_auth: {type: boolean}}
+    Detect:
+      type: object
+      required: [node_id, online, open_close_state, placement, tamper_state, battery_status, battery_health]
+      properties:
+        node_id: {type: string, pattern: "^[0-9a-f]{16}$"}
+        online: {type: boolean}
+        open_close_state: {enum: [OPEN, CLOSED, UNKNOWN]}
+        placement: {enum: [DOOR, WINDOW, WALL, OBJECT]}
+        last_motion_utc: {type: [string, "null"]}
+        tamper_state: {enum: [CLEAR, TAMPERED, UNKNOWN]}
+        battery_status: {type: string}
+        battery_health: {enum: [OK, DEGRADED, LOW, CRITICAL, UNKNOWN]}
+        battery_temperature_c: {type: [number, "null"]}
+        fixture_label: {type: [string, "null"]}
+        where_label: {type: [string, "null"]}
+        serial_number: {type: [string, "null"]}
+        sw_version: {type: [string, "null"]}
+    Status:
+      type: object
+      required: [online, arm_mode, arm_state, combined_alarm_state, tamper_state, blocking_issues, power, device, guard_options, detects]
+      properties:
+        online: {type: boolean}
+        arm_mode: {enum: [DISARMED, HOME_AND_GUARDING, AWAY_AND_GUARDING]}
+        arm_state: {enum: [DISARMED, ARMING, ARMED]}
+        combined_alarm_state: {enum: [NOT_ALARMING, PREALARMING, ALARMING]}
+        tamper_state: {enum: [CLEAR, TAMPERED, UNKNOWN]}
+        blocking_issues: {type: array}
+        power: {$ref: "#/components/schemas/Power"}
+        device: {$ref: "#/components/schemas/Device"}
+        guard_options: {$ref: "#/components/schemas/GuardOptions"}
+        detects: {type: array, items: {$ref: "#/components/schemas/Detect"}}
+    User:
+      type: object
+      required: [id, name, role, enabled]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        role: {type: string}
+        enabled: {type: boolean}
+        user_id: {type: string}
+    UsersResponse:
+      type: object
+      required: [users]
+      properties: {users: {type: array, items: {$ref: "#/components/schemas/User"}}}
+    UserResponse:
+      type: object
+      required: [user]
+      properties: {user: {$ref: "#/components/schemas/User"}}
+    CommandResult:
+      type: object
+      required: [ok, outcome]
+      properties:
+        ok: {const: true}
+        outcome: {enum: [SUCCESS, ALREADY_APPLIED]}
+        actor: {type: [string, "null"]}
+    CommandError:
+      type: object
+      required: [ok, outcome, error]
+      properties:
+        ok: {const: false}
+        outcome: {enum: [INVALID_PIN, PASSCODE_DISABLED, OUTSIDE_SCHEDULE, PIN_REQUIRED, FAILED, BLOCKED_BY_ISSUES]}
+        error: {type: string}
+    ControllerState:
+      type: object
+      required: [state, problems, version]
+      properties:
+        state: {enum: [UNPROVISIONED, PROVISIONED, ENROLLED, FAULT]}
+        problems: {type: array, items: {type: string}}
+        advertise_host: {type: [string, "null"]}
+        advertise_host_source: {enum: [recorded, option, detected, none]}
+        version: {type: string}

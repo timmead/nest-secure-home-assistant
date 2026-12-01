@@ -7,6 +7,7 @@ import time
 from typing import Callable, Optional
 
 from . import __version__, provisioning, staging
+from .host_address import HostChoice, HostResolver
 from .lifecycle import State, derive_state, tunnel_problems
 from .options import Options, advertise_host_problem
 from .paths import Layout
@@ -31,6 +32,10 @@ class NotReady(ProvisionError):
     status = 412
 
 
+class HostMismatch(ProvisionError):
+    status = 409
+
+
 class ProvisionFailed(ProvisionError):
     status = 500
 
@@ -45,11 +50,13 @@ class Controller:
     def __init__(self, layout: Layout, *, options_loader: Callable[[], Options],
                  generate_pki: Callable[[Layout, str], None], stage: Callable[[Layout], None],
                  read_tunnel: Callable[[], str], api_health: Callable[[], Optional[dict]],
+                 detect_host: Callable[[], Optional[str]] = lambda: None,
                  clock: Callable[[], float] = time.monotonic, tunnel_grace_s: float = 30.0):
         self._layout = layout
         self._options_loader = options_loader
         self._generate_pki = generate_pki
         self._stage = stage
+        self._resolver = HostResolver(options_loader, detect_host, clock=clock)
         self._read_tunnel = read_tunnel
         self._api_health = api_health
         self._clock = clock
@@ -59,7 +66,8 @@ class Controller:
         self._last_state: Optional[State] = None
         self._snapshot: Optional[dict] = None
 
-    def provision(self, guard_node_id: str, fabric_id: str) -> dict:
+    def provision(self, guard_node_id: str, fabric_id: str,
+                  advertise_host: Optional[str] = None) -> dict:
         with self._lock:
             try:
                 node, fabric = normalise_id(guard_node_id), normalise_id(fabric_id)
@@ -72,10 +80,15 @@ class Controller:
             if existing is not None:
                 raise AlreadyProvisioned("This app is already provisioned. Re-provisioning "
                                          "arrives in a later version.")
-            host = self._options_loader().advertise_host
+            choice = self._resolver()
+            host = choice.host
             problem = advertise_host_problem(host)
             if problem:
                 raise NotReady(problem)
+            if advertise_host is not None and advertise_host != host:
+                raise HostMismatch(
+                    f"This host's address is now {host!r}, not {advertise_host!r}. "
+                    "Reload the page, check the address and try again.")
             try:
                 self._generate_pki(self._layout, host)
                 self._stage(self._layout)
@@ -89,7 +102,7 @@ class Controller:
         return self.refresh()
 
     def refresh(self) -> dict:
-        opts = self._options_loader()
+        choice: HostChoice = self._resolver()  # may do I/O: no lock held
         health = self._probe_health()  # blocking I/O: no lock held
         with self._lock:
             corrupt: Optional[str] = None
@@ -112,7 +125,7 @@ class Controller:
                 state, problems = State.FAULT, [corrupt]
             else:
                 state, problems = derive_state(
-                    provisioning=record, advertise_host=opts.advertise_host, staged=staged,
+                    provisioning=record, advertise_host=choice.host, staged=staged,
                     enrolled=self._layout.enrolled_file.exists(), tunnel_problems=tunnel)
             if state is State.FAULT and self._last_state is not State.FAULT:
                 for p in problems:
@@ -125,7 +138,8 @@ class Controller:
                 "problems": problems,
                 "guard_node_id": record.guard_node_id if record else None,
                 "fabric_id": record.fabric_id if record else None,
-                "advertise_host": record.advertise_host if record else opts.advertise_host,
+                "advertise_host": record.advertise_host if record else choice.host,
+                "advertise_host_source": "recorded" if record else choice.source,
                 "guard_connected": connected,
                 "version": __version__,
             }

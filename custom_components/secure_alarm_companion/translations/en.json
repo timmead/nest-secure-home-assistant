@@ -1,0 +1,116 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Secure Alarm Companion",
+        "description": "Only needed when the service runs outside this Home Assistant. With the Secure Alarm Companion app installed, it is found automatically.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "API token"
+        }
+      },
+      "hassio_confirm": {
+        "title": "Secure Alarm Companion",
+        "description": "Set up Secure Alarm Companion using the app installed on this Home Assistant?"
+      },
+      "reauth_confirm": {
+        "title": "API token rejected",
+        "description": "The app rejected the stored API token. Enter the token from the app's data folder (accounts/api-token), or restart the app so it announces itself again.",
+        "data": {
+          "token": "API token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the app.",
+      "invalid_auth": "The API token was rejected."
+    },
+    "abort": {
+      "already_configured": "Secure Alarm Companion is already set up.",
+      "reauth_successful": "The token was updated.",
+      "cannot_connect": "Cannot reach the app.",
+      "invalid_auth": "The API token was rejected."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Actions without a code",
+        "description": "Automations and dashboard buttons can arm and disarm without a code. Home Assistant then uses its own Guard user, \"Home Assistant\", whose random 8-digit passcode is stored in Home Assistant and never shown. That passcode also works on the Guard's keypad. Anyone who can call services in Home Assistant can disarm.",
+        "data": {
+          "codeless_disarm": "Allow arming and disarming without a code",
+          "rotate_service_passcode": "Change the Home Assistant user's passcode now"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the app."
+    }
+  },
+  "issues": {
+    "service_user_recreated": {
+      "title": "The Home Assistant Guard user was recreated",
+      "description": "The Guard user named \"Home Assistant\" was missing or its passcode was changed outside Home Assistant, so a new one was created. If you did not remove it yourself, check who has access to the Guard's users."
+    }
+  },
+  "exceptions": {
+    "invalid_pin": {
+      "message": "Incorrect passcode."
+    },
+    "passcode_disabled": {
+      "message": "This passcode is paused."
+    },
+    "outside_schedule": {
+      "message": "This passcode is outside its scheduled hours."
+    },
+    "code_required": {
+      "message": "A passcode is required to disarm."
+    },
+    "command_failed": {
+      "message": "The Guard did not accept the command: {message}"
+    },
+    "cannot_connect": {
+      "message": "Cannot reach the Secure Alarm Companion app."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "tamper": {
+        "name": "Tamper"
+      },
+      "mains_power": {
+        "name": "Mains power"
+      },
+      "problem": {
+        "name": "Problem"
+      },
+      "backup_battery_low": {
+        "name": "Backup battery low"
+      }
+    },
+    "sensor": {
+      "backup_battery": {
+        "name": "Backup battery"
+      },
+      "battery_health": {
+        "name": "Battery health",
+        "state": {
+          "ok": "OK",
+          "degraded": "Degraded",
+          "low": "Low",
+          "critical": "Critical"
+        }
+      },
+      "app_state": {
+        "name": "App state",
+        "state": {
+          "unprovisioned": "Waiting for the Guard",
+          "provisioned": "Provisioned",
+          "enrolled": "Enrolled",
+          "fault": "Fault"
+        }
+      }
+    }
+  }
+}

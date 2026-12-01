@@ -52,7 +52,13 @@ def test_derive_unprovisioned_reports_missing_host():
     state, problems = derive_state(provisioning=None, advertise_host="", staged=False,
                                    enrolled=False, tunnel_problems=[])
     assert state is State.UNPROVISIONED
-    assert len(problems) == 1 and "advertise_host" in problems[0]
+    assert len(problems) == 1 and "could not be detected" in problems[0]
+
+
+def test_derive_unknown_current_host_is_not_drift():
+    # Detection briefly failing after provisioning must not FAULT a working system.
+    kw = dict(provisioning=PROV, advertise_host="", staged=True, tunnel_problems=[])
+    assert derive_state(enrolled=True, **kw) == (State.ENROLLED, [])
 
 
 def test_derive_provisioned_and_enrolled():
@@ -65,7 +71,7 @@ def test_derive_faults():
     base = dict(provisioning=PROV, advertise_host="192.168.1.20", staged=True,
                 enrolled=False, tunnel_problems=[])
     state, problems = derive_state(**{**base, "advertise_host": "192.168.1.99"})
-    assert state is State.FAULT and "re-enrol" in problems[0]
+    assert state is State.FAULT and "re-enrol" in problems[0] and "192.168.1.99" in problems[0]
     state, problems = derive_state(**{**base, "staged": False})
     assert state is State.FAULT and "staged" in problems[0]
     state, problems = derive_state(**{**base, "tunnel_problems": ["service-tun0 is missing x"]})

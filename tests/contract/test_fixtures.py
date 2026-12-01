@@ -10,6 +10,8 @@ EXPECTED = {
     "status_armed_away.json", "status_armed_home.json", "detects.json",
     "users.json", "nfc_tags.json", "settings.json", "guard_options.json",
     "history.json", "arm_result.json", "disarm_invalid_pin.json",
+    "status_prealarming.json", "status_alarming.json", "status_offline.json",
+    "users_two.json", "create_user.json",
 }
 
 

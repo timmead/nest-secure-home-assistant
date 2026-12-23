@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3
+
+- Fixed: the passcodes stage ended with "No answer from the Guard". Storing a
+  passcode keeps the Guard busy for several seconds, and its answer arrived
+  after the gateway had stopped waiting. The gateway now waits up to 30
+  seconds for each answer. Press Finish setup again to send the passcode.
+- While Finish setup waits for the Guard to connect, the page now says so.
+
 ## 0.3.2
 
 - Fixed: live data from the Guard stopped after Finish setup. The settings

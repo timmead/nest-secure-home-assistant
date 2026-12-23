@@ -30,7 +30,7 @@ STAGES: tuple[tuple[str, Optional[str]], ...] = (
 )
 ACK_OK = ("0x00000000", "0x0000")
 LIVE_WAIT_S = 300
-ACK_WAIT_S = 30
+ACK_WAIT_S = 75  # the gateway waits up to 30 s per part; a full push has two parts
 LOST_GRACE_S = 20
 RECOVER_WAIT_S = 600
 POLL_S = 2
@@ -203,10 +203,13 @@ class SettingsPush:
             skip_rest(0)
             stages[0]["detail"] = "No settings saved yet"
             return finish()
+        stages[0]["detail"] = "Waiting for the Guard to connect (up to 5 minutes)"
+        progress()
         if not self._wait_live(LIVE_WAIT_S):
             stages[0].update(state="not_live", detail="The Guard is not connected")
             skip_rest(1)
             return finish()
+        stages[0]["detail"] = ""
 
         last_version = 0
         for i, (name, traits) in enumerate(STAGES):

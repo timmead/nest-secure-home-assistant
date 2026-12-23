@@ -119,6 +119,9 @@ def test_0004_applies_after_0001(owner_patched):
 
 def test_0004_content(owner_patched):
     assert "sac_push_traits" in owner_patched
+    # Storing a passcode keeps the real Guard busy for more than 5 s; its answer
+    # arrived after upstream's 5 s timeout had closed the exchange.
+    assert "pushEc->ResponseTimeout = 30000U;" in owner_patched
     assert "-timeout" in owner_patched
     # The new settings_push keys, as escaped in the fprintf format strings.
     for key in ("phase", "complete", "traits"):

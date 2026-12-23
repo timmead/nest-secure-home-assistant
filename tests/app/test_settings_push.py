@@ -180,6 +180,18 @@ def test_not_live_at_start_writes_nothing(layout):
     assert load_result(layout)["stages"][0]["state"] == "not_live"
 
 
+def test_waiting_for_the_guard_is_shown(layout):
+    seen = []
+    g = FakeGuard(layout, live=lambda t: False)
+    g.push(progress=seen.append)
+    assert any(s[0]["detail"] == "Waiting for the Guard to connect (up to 5 minutes)" for s in seen)
+
+
+def test_ack_wait_covers_two_slow_parts():
+    # The gateway waits up to 30 s per part, and the full stage has two parts.
+    assert sp.ACK_WAIT_S >= 2 * 30 + 5
+
+
 def test_no_settings_skips_everything(layout):
     g = FakeGuard(layout)
     r = g.push(settings={})

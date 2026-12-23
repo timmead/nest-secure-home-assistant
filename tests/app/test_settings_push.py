@@ -21,8 +21,9 @@ def iso(epoch):
 class FakeGuard:
     """A scripted Guard whose state is a function of fake time and the file on disk."""
 
-    def __init__(self, layout, respond=None, live=lambda t: True):
+    def __init__(self, layout, respond=None, live=lambda t: True, subscribed_at=lambda t: "s1"):
         self.layout, self.t = layout, float(T0)
+        self.subscribed_at = subscribed_at  # seconds since start -> the subscription's start stamp
         self.respond = respond or (lambda tr, v, age: ("complete", OK))
         self.live = live  # seconds since start -> bool
         self.seen = []  # (traits, version, mode, keys) for every distinct file
@@ -42,7 +43,7 @@ class FakeGuard:
 
     def read_state(self):
         rel = self.t - T0
-        state = {"counter_sub_confirmed": True}
+        state = {"counter_sub_confirmed": True, "subscribed_at_utc": self.subscribed_at(rel)}
         if self.live(rel):
             state["last_notify_utc"] = iso(self.t - 1)
         else:
@@ -94,35 +95,43 @@ def test_unreadable_state_is_not_live():
                         "last_keepalive_utc": None, "subscribed_at_utc": 12}, now)
 
 
+N = len(sp.STAGES)
+CORE = "00001401,0000001d,00000e01,00000d02"
+OPTIONAL = ["time_zone", "arm_settings", "alarm_settings", "motion", "intrusion", "detects",
+            "nest_tags", "assistant", "security_030c", "location", "chimes"]
+
+
 def test_all_stages_accepted(layout):
     g = FakeGuard(layout)
     r = g.push()
-    assert states(r) == ["accepted"] * 4
-    assert [s["stage"] for s in r["stages"]] == ["setup_complete", "app_keys", "passcodes", "all"]
-    assert r["accepted"] == "all" and r["live_after"] is None
+    assert states(r) == ["accepted"] * N
+    assert [s["stage"] for s in r["stages"]] == ["setup_complete", "app_keys", "passcodes", *OPTIONAL]
+    assert r["accepted"] == "passcodes" and r["complete"] is True and r["live_after"] is None
     assert not layout.gateway_settings_file.exists()
     versions = [v for _, v, _, _ in g.seen]
-    assert versions == sorted(set(versions)) and len(versions) == 4
+    assert versions == sorted(set(versions)) and len(versions) == N
 
 
 def test_gateway_file_has_allowlist_and_version(layout):
     g = FakeGuard(layout)
     g.push()
     traits = [t for t, _, _, _ in g.seen]
-    assert traits == ["00001401", "00001401,0000001d", "00001401,0000001d,00000e01,00000d02", None]
+    assert traits == ["00001401", "00001401,0000001d", CORE,
+                      f"{CORE},00001103", f"{CORE},235a0304", f"{CORE},235a0302", f"{CORE},235a020b",
+                      f"{CORE},235a0212", f"{CORE},00001301", f"{CORE},00000e0f", f"{CORE},235a0802",
+                      f"{CORE},235a030c", f"{CORE},235a2103", f"{CORE},235a0250"]
     for t, v, mode, keys in g.seen:
         assert isinstance(v, int) and mode == 0o600
-        assert keys - {"sac_push_traits"} == set(SETTINGS)
-    assert "sac_push_traits" not in g.seen[3][3]
+        assert keys == set(SETTINGS) | {"sac_push_traits"}  # never an unrestricted push
 
 
 def test_refusal_stops_and_rolls_back(layout):
     g = FakeGuard(layout, respond=lambda tr, v, age: ("complete", ("0x0000000b", "0x0020") if tr == "00001401,0000001d" else OK))
     seen = []
     r = g.push(progress=lambda s: seen.append([x["state"] for x in s]))
-    assert states(r) == ["accepted", "refused", "skipped", "skipped"]
+    assert states(r) == ["accepted", "refused"] + ["skipped"] * (N - 2)
     assert "0x0000000b:0x0020" in r["stages"][1]["detail"]
-    assert r["accepted"] == "setup_complete" and r["live_after"] is True
+    assert r["accepted"] == "setup_complete" and r["live_after"] is True and r["complete"] is False
     assert not layout.gateway_settings_file.exists()
     assert seen[-1] == states(r) and len(seen) >= 3
 
@@ -130,7 +139,7 @@ def test_refusal_stops_and_rolls_back(layout):
 def test_part_two_timeout_is_no_reply(layout):
     g = FakeGuard(layout, respond=lambda tr, v, age: ("timeout", OK))
     r = g.push()
-    assert states(r) == ["no_reply", "skipped", "skipped", "skipped"]
+    assert states(r) == ["no_reply"] + ["skipped"] * (N - 1)
     assert r["stages"][0]["detail"] == "No answer from the Guard"
     assert r["accepted"] is None
 
@@ -157,7 +166,7 @@ def test_incomplete_ack_is_not_accepted(layout):
 def test_lost_subscription(layout):
     g = FakeGuard(layout, respond=lambda tr, v, age: None, live=lambda t: t < 1 or t > 25 + 1 + 5)
     r = g.push()
-    assert states(r) == ["lost_subscription", "skipped", "skipped", "skipped"]
+    assert states(r) == ["lost_subscription"] + ["skipped"] * (N - 1)
     assert r["stages"][0]["detail"] == "The Guard dropped its connection"
     assert r["live_after"] is True
     assert not layout.gateway_settings_file.exists()
@@ -173,7 +182,7 @@ def test_never_recovers(layout, monkeypatch):
 def test_not_live_at_start_writes_nothing(layout):
     g = FakeGuard(layout, live=lambda t: False)
     r = g.push()
-    assert states(r) == ["not_live", "skipped", "skipped", "skipped"]
+    assert states(r) == ["not_live"] + ["skipped"] * (N - 1)
     assert r["stages"][0]["detail"] == "The Guard is not connected"
     assert g.seen == [] and not layout.gateway_settings_file.exists()
     assert r["accepted"] is None and r["live_after"] is None
@@ -195,7 +204,7 @@ def test_ack_wait_covers_two_slow_parts():
 def test_no_settings_skips_everything(layout):
     g = FakeGuard(layout)
     r = g.push(settings={})
-    assert states(r) == ["skipped"] * 4 and r["accepted"] is None
+    assert states(r) == ["skipped"] * N and r["accepted"] is None
     assert r["stages"][0]["detail"] == "No settings saved yet"
     assert g.seen == []
 
@@ -206,9 +215,9 @@ def test_version_is_never_reused_within_a_run(layout):
     g.t = float(T0)
     r = SettingsPush(layout, read_settings=lambda: dict(SETTINGS), read_state=g.read_state,
                      clock=g.clock, sleep=g.sleep).run()
-    assert states(r) == ["accepted"] * 4
+    assert states(r) == ["accepted"] * N
     versions = [v for _, v, _, _ in g.seen]
-    assert versions == [T0 + i for i in range(4)]
+    assert versions == [T0 + i for i in range(N)]
 
 
 def test_result_file_written_without_secrets(layout):
@@ -294,7 +303,7 @@ def test_gateway_file_removed_when_the_write_raises(layout, monkeypatch):
 def test_gateway_file_removed_when_the_verdict_wait_raises(layout, monkeypatch):
     g = FakeGuard(layout)
 
-    def boom(self, version):
+    def boom(self, version, subscribed_at=None):
         raise RuntimeError("wait")
     monkeypatch.setattr(SettingsPush, "_await_verdict", boom)
     with pytest.raises(RuntimeError):
@@ -356,3 +365,58 @@ def test_live_after_rollback_needs_fresh_traffic(layout, monkeypatch):
 def test_live_after_rollback_true_when_a_newer_keepalive_arrives(layout, monkeypatch):
     g = _rollback_guard(layout, monkeypatch, keepalive_after=10)
     assert g.push()["live_after"] is True
+
+
+def test_optional_refusal_is_skipped_and_the_rest_still_sent(layout):
+    g = FakeGuard(layout, respond=lambda tr, v, age: (
+        "complete", ("0x0000000b", "0x0020") if tr.endswith("235a0304") else OK))
+    r = g.push()
+    assert r["stages"][4] == {"stage": "arm_settings", "state": "refused",
+                              "detail": "Guard answered 0x0000000b:0x0020"}
+    assert states(r) == ["accepted"] * 4 + ["refused"] + ["accepted"] * (N - 5)
+    assert r["accepted"] == "passcodes" and r["complete"] is False and r["live_after"] is True
+    assert not layout.gateway_settings_file.exists()
+
+
+def test_guard_restarting_its_subscription_is_reported(layout):
+    # The real Guard re-subscribed instead of answering; the gateway then times out.
+    started = {}
+
+    def respond(tr, v, age):
+        if tr.endswith("00001103"):
+            started.setdefault("t", g.t)
+            return ("timeout", ("0xffffffff", "0xffff")) if age >= 30 else None
+        return ("complete", OK)
+
+    g = FakeGuard(layout, respond=respond,
+                  subscribed_at=lambda t: "s2" if "t" in started and g.t > started["t"] else "s1")
+    r = g.push()
+    assert r["stages"][3] == {"stage": "time_zone", "state": "resubscribed",
+                              "detail": "The Guard restarted its connection instead of answering"}
+    assert states(r)[4:] == ["accepted"] * (N - 4)
+
+
+def test_optional_failure_without_recovery_stops(layout, monkeypatch):
+    monkeypatch.setattr(sp, "RECOVER_WAIT_S", 40)
+    down = {}
+
+    def respond(tr, v, age):
+        if tr.endswith("00001103"):
+            down.setdefault("t", g.t - T0)
+            return None
+        return ("complete", OK)
+
+    g = FakeGuard(layout, respond=respond, live=lambda t: "t" not in down or t <= down["t"])
+    r = g.push()
+    assert states(r) == ["accepted"] * 3 + ["lost_subscription"] + ["skipped"] * (N - 4)
+    assert r["live_after"] is False and r["complete"] is False
+
+
+def test_every_trait_the_gateway_gates_is_in_some_stage():
+    import re
+    from pathlib import Path
+    patch = (Path(__file__).resolve().parents[2]
+             / "app/secure_alarm_companion/patches/0004-safe-settings-push.patch").read_text()
+    gated = {m.lower() for m in re.findall(r"PushTraitAllowed\(cfg, 0x([0-9a-fA-F]{8})U\)", patch)}
+    staged = {t for _, traits in sp.STAGES for t in traits.split(",")}
+    assert len(gated) >= 14 and gated <= staged, sorted(gated - staged)

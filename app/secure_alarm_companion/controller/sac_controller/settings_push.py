@@ -1,10 +1,15 @@
-"""Send the Guard's settings in stages, rolling back at the first refusal.
+"""Send the Guard's settings in stages.
 
 Pushing every trait at once broke the Guard's subscription on real hardware, so
 the controller writes the gateway's settings file once per stage with a
 `sac_push_traits` allowlist, waits for the gateway's recorded outcome for that
-exact data version, and removes the file again. The settings file holds the
-fabric secret, app keys and PINs: nothing from it is logged or returned.
+exact data version, and removes the file again.
+
+The core stages build on each other and stop at the first one the Guard does
+not accept. Each optional stage then sends the core traits plus one more; one
+the Guard does not accept is recorded and skipped, and the push carries on once
+the Guard is connected again. The settings file holds the fabric secret, app
+keys and PINs: nothing from it is logged or returned.
 """
 from __future__ import annotations
 
@@ -22,15 +27,32 @@ from .provisioning import fsync_dir
 
 log = logging.getLogger("sac.settings_push")
 
-STAGES: tuple[tuple[str, Optional[str]], ...] = (
+CORE_STAGES: tuple[tuple[str, str], ...] = (
     ("setup_complete", "00001401"),
     ("app_keys", "00001401,0000001d"),
     ("passcodes", "00001401,0000001d,00000e01,00000d02"),
-    ("all", None),
 )
+CORE_TRAITS = CORE_STAGES[-1][1]
+# On the real Guard, sending the first eight of these together with part 2 made it
+# restart its subscription instead of answering, so each one goes on its own.
+OPTIONAL_STAGES: tuple[tuple[str, str], ...] = (
+    ("time_zone", "00001103"),
+    ("arm_settings", "235a0304"),
+    ("alarm_settings", "235a0302"),
+    ("motion", "235a020b"),
+    ("intrusion", "235a0212"),  # the gateway sends it as part 2, after the core traits
+    ("detects", "00001301"),
+    ("nest_tags", "00000e0f"),
+    ("assistant", "235a0802"),
+    ("security_030c", "235a030c"),
+    ("location", "235a2103"),  # only sent once the Guard or a Detect has a room set
+    ("chimes", "235a0250"),  # one per paired Detect
+)
+STAGES: tuple[tuple[str, str], ...] = CORE_STAGES + tuple(
+    (name, f"{CORE_TRAITS},{trait}") for name, trait in OPTIONAL_STAGES)
 ACK_OK = ("0x00000000", "0x0000")
 LIVE_WAIT_S = 300
-ACK_WAIT_S = 75  # the gateway waits up to 30 s per part; a full push has two parts
+ACK_WAIT_S = 75  # the gateway waits up to 30 s per part; a stage can have two parts
 LOST_GRACE_S = 20
 RECOVER_WAIT_S = 600
 POLL_S = 2
@@ -137,6 +159,7 @@ def clear_gateway_leftovers(layout: Layout) -> None:
 
 
 def write_gateway_file(layout: Layout, settings: dict, traits: Optional[str], version: int) -> None:
+    """Write the gateway's settings file; `traits` None means no allowlist (every trait)."""
     # The gateway's JSON parser takes the first occurrence of a key anywhere in the
     # text, so our keys come first and cannot be shadowed by anything in the settings.
     doc = {"version": int(version),
@@ -182,12 +205,13 @@ class SettingsPush:
 
     def run(self, on_progress: Callable[[list], None] = lambda s: None) -> dict:
         stages = [{"stage": name, "state": "pending", "detail": ""} for name, _ in STAGES]
-        result = {"stages": stages, "accepted": None, "live_after": None}
+        result = {"stages": stages, "accepted": None, "complete": False, "live_after": None}
 
         def progress():
             on_progress([dict(s) for s in stages])
 
         def finish() -> dict:
+            result["complete"] = all(s["state"] == "accepted" for s in stages)
             result["finished_at"] = int(self._clock())
             _write_atomic(self._layout.push_result_file, json.dumps(result))
             progress()
@@ -217,24 +241,36 @@ class SettingsPush:
             # epoch, or stepped backwards, would make every stage no_reply, which fails safe.
             version = max(int(self._clock()), last_version + 1)
             last_version = version
+            subscribed_at = self._state().get("subscribed_at_utc")
             try:
                 with _file_lock:
                     write_gateway_file(self._layout, settings, traits, version)
-                verdict, detail = self._await_verdict(version)
+                verdict, detail = self._await_verdict(version, subscribed_at)
             finally:
                 remove_gateway_file(self._layout)
             stages[i].update(state=verdict, detail=detail)
             log.info("settings push stage %s: %s", name, verdict)
-            if verdict != "accepted":
-                skip_rest(i + 1)
+            if verdict == "accepted":
+                if i < len(CORE_STAGES):
+                    result["accepted"] = name
                 progress()
-                result["live_after"] = self._wait_live(RECOVER_WAIT_S, since=self._clock())
-                return finish()
-            result["accepted"] = name
+                continue
             progress()
+            result["live_after"] = self._wait_live(RECOVER_WAIT_S, since=self._clock())
+            if i < len(CORE_STAGES) or not result["live_after"]:
+                skip_rest(i + 1)
+                return finish()
         return finish()
 
-    def _await_verdict(self, version: int) -> tuple[str, str]:
+    def _await_verdict(self, version: int, subscribed_at=None) -> tuple[str, str]:
+        verdict, detail = self._gateway_verdict(version)
+        if verdict == "no_reply":
+            now_at = self._state().get("subscribed_at_utc")
+            if subscribed_at is not None and now_at is not None and now_at != subscribed_at:
+                return "resubscribed", "The Guard restarted its connection instead of answering"
+        return verdict, detail
+
+    def _gateway_verdict(self, version: int) -> tuple[str, str]:
         deadline = self._clock() + ACK_WAIT_S
         lost_since: Optional[float] = None
         while True:

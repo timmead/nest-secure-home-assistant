@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.4
+
+- Finish setup now sends the remaining settings one at a time after the
+  passcodes: time zone, arm settings, alarm settings, motion, intrusion,
+  Detects, Nest Tags, Google Assistant, one more security setting, device
+  location and Detect chimes. Sent together, the first eight made the Guard restart its connection instead of answering.
+  A setting the Guard does not accept is listed and skipped, and the rest are
+  still sent once the Guard is connected again. The setup, keys and passcodes
+  stages still stop at the first one the Guard does not accept.
+- A stage where the Guard restarted its connection instead of answering now
+  says so, instead of "No answer from the Guard".
+- The app log now shows the Guard's full answer to arm, disarm and panic
+  commands, and the Guard's raw alarm and arm state each time it changes, to
+  find out why arming from Home Assistant is refused and why arming at the
+  keypad does not show in Home Assistant.
+
 ## 0.3.3
 
 - Fixed: the passcodes stage ended with "No answer from the Guard". Storing a

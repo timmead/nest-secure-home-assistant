@@ -50,6 +50,11 @@ def _has_owner(users: Any) -> bool:
         for u in users)
 
 
+def _complete(result: dict) -> bool:
+    """Every stage accepted (0.3.3 results recorded this as accepted == "all")."""
+    return result.get("complete") is True or result.get("accepted") == "all"
+
+
 def checklist(layout: Layout) -> dict:
     settings = _read_json(layout.settings_file)
     result = load_result(layout)
@@ -60,9 +65,9 @@ def checklist(layout: Layout) -> dict:
         accepted = result.get("accepted")
         stages = [s for s in result.get("stages", []) if isinstance(s, dict)]
         first_open = next((s for s in stages if s.get("state") != "accepted"), None)
-        all_ok = accepted == "all"
-        config_done = accepted is not None
-        pincodes = accepted in ("passcodes", "all")
+        all_ok = _complete(result)
+        config_done = accepted is not None or all_ok
+        pincodes = accepted in ("passcodes", "all") or all_ok
         ack = _ACK_OK if first_open is None else (first_open.get("detail") or first_open.get("state") or None)
     else:
         config_done = pincodes = all_ok = ack = None
@@ -138,16 +143,14 @@ class FinishSetup:
         result = self._push_factory().run(on_progress=progress)
         stages = [s for s in result.get("stages", []) if isinstance(s, dict)]
         accepted = result.get("accepted")
-        first_open = next((s for s in stages if s.get("state") != "accepted"), None)
-        why = ""
-        if first_open is not None:
-            why = f"{first_open.get('stage')}: {first_open.get('detail') or first_open.get('state')}"
-        if accepted == "all":
+        open_ = [s for s in stages if s.get("state") not in ("accepted", "skipped")]
+        why = "; ".join(f"{s.get('stage')}: {s.get('detail') or s.get('state')}" for s in open_)
+        if _complete(result):
             self._set(index, "done", "All settings accepted")
         elif accepted is None:
             self._set(index, "failed", _redact(why or "Nothing was sent", pin))
         else:
-            self._set(index, "partial", _redact(f"{accepted} accepted; {why}", pin))
+            self._set(index, "partial", _redact(f"{accepted} accepted; {why or 'some settings were not sent'}", pin))
 
     def _set(self, index: int, state: str, detail: str = "") -> None:
         with self._lock:

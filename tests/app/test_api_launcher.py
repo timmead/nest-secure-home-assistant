@@ -79,3 +79,10 @@ def test_auth_still_enforced(running):
     base, _, token = running
     assert call(base + "/api/v1/status")[0] == 401
     assert call(base + "/api/v1/status", token=token)[0] != 401
+
+
+def test_diagnostics_wrap_the_upstream_module(running):
+    import sys
+    api = sys.modules["wyse_guard_api"]
+    assert hasattr(api.dispatch_guard_command, "__wrapped__")
+    assert hasattr(api.guard_alarm.read_status, "__wrapped__")

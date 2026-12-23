@@ -229,6 +229,10 @@ def test_enrol_absent_without_enrolment(serve):
 
 def test_page_has_enrol_form(serve):
     _, _, body = call(serve(ingress=True) + "/")
-    assert 'id="enrol"' in body and 'class="masked"' in body and 'autocomplete="off"' in body
-    # A password field makes Safari offer saved logins whatever autocomplete says.
-    assert 'type="password"' not in body
+    assert 'id="enrol"' in body and 'id="guardcode"' in body and 'autocomplete="off"' in body
+    # Safari offers saved logins for anything that looks like a login form, whatever
+    # autocomplete says: no form element, no password field, no masked text.
+    enrol = body[body.index('id="enrol"'):body.index("</div>", body.index('id="enrol"'))]
+    assert body.count("<form") == 1 and '<form id="provision"' in body  # only the IDs form
+    assert 'type="password"' not in body and "text-security" not in body
+    assert 'type="button"' in enrol

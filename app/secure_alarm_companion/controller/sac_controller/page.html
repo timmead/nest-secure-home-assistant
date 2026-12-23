@@ -12,11 +12,11 @@
   .problems li { color: #991b1b; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
   dt { color: #6b7280; } dd { margin: 0; font-family: ui-monospace, monospace; }
-  form { margin-top: 24px; display: grid; gap: 8px; max-width: 360px; }
+  form, .panel { margin-top: 24px; display: grid; gap: 8px; max-width: 360px; }
   input { font: inherit; padding: 6px 8px; } button { font: inherit; padding: 6px 12px; width: max-content; }
   .note { color: #6b7280; font-size: 13px; }
   pre { background: #f3f4f6; padding: 8px; overflow-x: auto; font-size: 12px; }
-  .masked { -webkit-text-security: disc; }
+  .code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
 </style>
 </head>
 <body>
@@ -39,23 +39,24 @@
   <button type="submit">Provision</button>
   <span id="result" class="note"></span>
 </form>
-<form id="enrol" hidden>
-  <strong>Enrol the Guard</strong>
+<!-- Deliberately not a form element, and the code field is neither a password field nor
+     masked: Safari ignores autocomplete="off" and offers saved logins for any form
+     that looks like a login (a text field followed by a hidden-text field). The
+     Entry Key is printed on the Guard and never stored, so it is shown as typed. -->
+<div id="enrol" class="panel" role="group" aria-labelledby="enroltitle" hidden>
+  <strong id="enroltitle">Enrol the Guard</strong>
   <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list; reserve it there.</span>
-  <!-- Not a password-type field: Safari ignores autocomplete="off" on password fields and
-       offers saved logins, treating the IP field as the username. The Entry Key is
-       a one-off device code, so it is a plain text field masked with CSS. -->
-  <input name="guard_ip" type="text" inputmode="decimal" placeholder="Guard IP address, e.g. 192.168.1.50" required
+  <input id="guardaddr" type="text" inputmode="decimal" aria-label="Guard IP address" placeholder="Guard IP address, e.g. 192.168.1.50"
          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
          data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-  <input name="entry_key" type="text" class="masked" placeholder="Entry Key (6 characters, back of the Guard)" required
+  <input id="guardcode" type="text" class="code" aria-label="Entry Key" placeholder="Entry Key (6 characters, back of the Guard)"
          maxlength="6" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"
          data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
   <span class="note">The Entry Key is sent to the Guard once and never stored.</span>
-  <button type="submit">Enrol</button>
+  <button id="enrolbutton" type="button">Enrol</button>
   <span id="enrolresult" class="note"></span>
   <details id="enroldetails" hidden><summary>Details</summary><pre id="enrollog"></pre></details>
-</form>
+</div>
 <p class="note">Not affiliated with Google. "Nest" names identify the supported hardware only.</p>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -92,7 +93,7 @@ $("provision").addEventListener("submit", async (e) => {
   if (r.ok) render(body);
 });
 function renderEnrol(j) {
-  const btn = $("enrol").querySelector("button");
+  const btn = $("enrolbutton");
   btn.disabled = j.state === "running";
   const text = { idle: "", running: "Enrolling… this can take two minutes.",
                  succeeded: "Enrolled. The Guard should connect within a minute.",
@@ -112,10 +113,23 @@ async function pollEnrol() {
     setTimeout(pollEnrol, 5000);
   }
 }
-$("enrol").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  const payload = JSON.stringify({ guard_ip: f.get("guard_ip"), entry_key: f.get("entry_key") });
+async function enrol() {
+  const payload = JSON.stringify({ guard_ip: $("guardaddr").value, entry_key: $("guardcode").value });
+  $("guardcode").value = "";
+  try {
+    const r = await fetch("controller/v1/enrol", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
+    });
+    const body = await r.json();
+    if (r.ok) renderEnrol(body); else $("enrolresult").textContent = body.error;
+  } catch (err) {
+    $("enrolresult").textContent = "Could not reach the app. Try again.";
+  }
+}
+$("enrolbutton").addEventListener("click", enrol);
+for (const id of ["guardaddr", "guardcode"]) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); enrol(); } });
+}
   e.target.elements.entry_key.value = "";
   try {
     const r = await fetch("controller/v1/enrol", {

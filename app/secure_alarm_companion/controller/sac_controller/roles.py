@@ -54,7 +54,7 @@ def role_env(role: str, layout: Layout, prov: Provisioning) -> dict[str, str]:
             "WYSE_CERT_DIR": str(layout.certs_dir),
             "GUARD_ENROLLMENT_DB": str(layout.accounts_db),
             "WYSE_WDM_STATE_PATH": str(layout.state_file),
-            "WYSE_GUARD_SETTINGS_PATH": str(layout.settings_file),
+            "WYSE_GUARD_SETTINGS_PATH": str(layout.gateway_settings_file),
         })
     else:
         raise ValueError(f"unknown role {role!r}")

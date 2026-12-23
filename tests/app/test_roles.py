@@ -41,7 +41,8 @@ def test_gateway_env(layout):
     assert env["WYSE_CERT_DIR"] == str(layout.certs_dir)
     assert env["GUARD_ENROLLMENT_DB"] == str(layout.accounts_db)
     assert env["WYSE_WDM_STATE_PATH"] == str(layout.state_file)
-    assert env["WYSE_GUARD_SETTINGS_PATH"] == str(layout.settings_file)
+    assert env["WYSE_GUARD_SETTINGS_PATH"] == str(layout.gateway_settings_file)
+    assert env["WYSE_GUARD_SETTINGS_PATH"].endswith("sac/gateway-settings.json")
     assert env["WYSE_ALLOWED_GUARD_NODE_ID"] == "18b430000000a001"
 
 

@@ -91,6 +91,15 @@ class Layout:
     def guard_file(self) -> Path:
         return self.sac_dir / "guard.json"
 
+    @property
+    def gateway_settings_file(self) -> Path:
+        # The settings the gateway pushes; written by settings_push, removed after each stage.
+        return self.sac_dir / "gateway-settings.json"
+
+    @property
+    def push_result_file(self) -> Path:
+        return self.sac_dir / "settings-push.json"
+
     def role_dir(self, role: str) -> Path:
         if role not in ROLES:
             raise ValueError(f"unknown role {role!r}")

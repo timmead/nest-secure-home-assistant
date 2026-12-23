@@ -20,9 +20,10 @@ from .controller import InvalidRequest, NotReady, ProvisionError
 from .enrolment import thread_spawn
 from .guard_api import GuardApiError
 from .paths import Layout
+from .settings_push import SettingsPush, load_result
 
 log = logging.getLogger("sac.finish_setup")
-STEPS = ("settings", "fabric_secret", "owner")
+STEPS = ("settings", "fabric_secret", "owner", "send")
 OWNER_ROLE = "Owner"
 _PIN = re.compile(r"[0-9]{4,8}")
 
@@ -51,21 +52,27 @@ def _has_owner(users: Any) -> bool:
 
 def checklist(layout: Layout) -> dict:
     settings = _read_json(layout.settings_file)
-    push = _read_json(layout.state_file).get("settings_push")
-    push = push if isinstance(push, dict) else {}
+    result = load_result(layout)
     secret = settings.get("fabric_secret_hex")
-    ack = (f"{push['ack_profile']}:{push['ack_code']}"
-           if "ack_profile" in push and "ack_code" in push else None)
-    accepted = None if ack is None else ack == _ACK_OK
     fabric_secret = isinstance(secret, str) and _SECRET.fullmatch(secret) is not None
     owner = _has_owner(settings.get("users"))
+    if result:
+        accepted = result.get("accepted")
+        stages = [s for s in result.get("stages", []) if isinstance(s, dict)]
+        first_open = next((s for s in stages if s.get("state") != "accepted"), None)
+        all_ok = accepted == "all"
+        config_done = accepted is not None
+        pincodes = accepted in ("passcodes", "all")
+        ack = _ACK_OK if first_open is None else (first_open.get("detail") or first_open.get("state") or None)
+    else:
+        config_done = pincodes = all_ok = ack = None
     return {
         "settings_saved": layout.settings_file.exists(),
         "fabric_secret": fabric_secret,
         "owner": owner,
-        "settings_accepted": accepted,
-        "config_done": accepted,
-        "pincodes_configured": None if accepted is None else (accepted and fabric_secret and owner),
+        "settings_accepted": all_ok,
+        "config_done": config_done,
+        "pincodes_configured": pincodes,
         "settings_ack": ack,
     }
 
@@ -87,17 +94,19 @@ def _redact(detail: str, pin: str) -> str:
 
 class FinishSetup:
     def __init__(self, layout: Layout, api, *, timezone: Callable[[], Optional[str]],
-                 spawn: Callable = thread_spawn):
+                 push_factory: Callable[[], SettingsPush], spawn: Callable = thread_spawn):
         self._layout = layout
         self._api = api
         self._timezone = timezone
+        self._push_factory = push_factory
         self._spawn = spawn
         self._lock = threading.Lock()
-        self._job: dict = {"state": "idle", "steps": []}
+        self._job: dict = {"state": "idle", "steps": [], "push": []}
 
     def status(self) -> dict:
         with self._lock:
-            job = {"state": self._job["state"], "steps": [dict(s) for s in self._job["steps"]]}
+            job = {"state": self._job["state"], "steps": [dict(s) for s in self._job["steps"]],
+                   "push": [dict(s) for s in self._job["push"]]}
         job["checklist"] = checklist(self._layout)
         return job
 
@@ -109,10 +118,36 @@ class FinishSetup:
             if provisioning.load(self._layout) is None or not self._layout.enrolled_file.exists():
                 raise NotReady("Enrol the Guard first")
             self._job = {"state": "running",
-                         "steps": [{"name": n, "state": "pending", "detail": ""} for n in STEPS]}
+                         "steps": [{"name": n, "state": "pending", "detail": ""} for n in STEPS],
+                         "push": []}
         log.info("finish setup started")
         self._spawn(self._run, name, pin)
         return self.status()
+
+    def push_running(self) -> bool:
+        with self._lock:
+            return any(st["name"] == "send" and st["state"] == "running" for st in self._job["steps"])
+
+    def _send(self, index: int, pin: str) -> None:
+        def progress(stages: list) -> None:
+            clean = [{**st, "detail": _redact(str(st.get("detail", "")), pin)} for st in stages]
+            with self._lock:
+                self._job["push"] = clean
+
+        self._set(index, "running")
+        result = self._push_factory().run(on_progress=progress)
+        stages = [s for s in result.get("stages", []) if isinstance(s, dict)]
+        accepted = result.get("accepted")
+        first_open = next((s for s in stages if s.get("state") != "accepted"), None)
+        why = ""
+        if first_open is not None:
+            why = f"{first_open.get('stage')}: {first_open.get('detail') or first_open.get('state')}"
+        if accepted == "all":
+            self._set(index, "done", "All settings accepted")
+        elif accepted is None:
+            self._set(index, "failed", _redact(why or "Nothing was sent", pin))
+        else:
+            self._set(index, "done", _redact(f"{accepted} accepted; {why}", pin))
 
     def _set(self, index: int, state: str, detail: str = "") -> None:
         with self._lock:
@@ -129,6 +164,8 @@ class FinishSetup:
             else:
                 self._api.sync_fabric_secret()
                 self._set(index, "done", "Synced from the Guard")
+        elif STEPS[index] == "send":
+            self._send(index, pin)
         else:
             if _has_owner(self._api.list_users()):
                 self._set(index, "skipped", "An owner already exists")
@@ -145,7 +182,11 @@ class FinishSetup:
                 self._set(index, "failed", _redact(err.message, pin))
                 state = "failed"
             except Exception as err:  # never leave the job "running"
-                self._set(index, "failed", _redact(f"{type(err).__name__}: {err}", pin))
+                # the send step handles the settings file, so its errors never echo a message
+                detail = type(err).__name__ if STEPS[index] == "send" else f"{type(err).__name__}: {err}"
+                self._set(index, "failed", _redact(detail, pin))
+                state = "failed"
+            if state != "failed" and self._job["steps"][index]["state"] == "failed":
                 state = "failed"
             if state == "failed":
                 log.info("finish setup failed at %s", STEPS[index])

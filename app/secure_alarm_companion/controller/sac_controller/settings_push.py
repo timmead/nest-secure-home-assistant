@@ -84,6 +84,16 @@ def remove_gateway_file(layout: Layout) -> bool:
     return True
 
 
+def cleanup_gateway_file(layout: Layout, push_running: Callable[[], bool]) -> bool:
+    """Remove a leftover gateway settings file unless a push is using it right now."""
+    if push_running():
+        return False
+    removed = remove_gateway_file(layout)
+    if removed:
+        log.info("removed a leftover gateway settings file")
+    return removed
+
+
 def write_gateway_file(layout: Layout, settings: dict, traits: Optional[str], version: int) -> None:
     doc = dict(settings)
     doc["version"] = int(version)

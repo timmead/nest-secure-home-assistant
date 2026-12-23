@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: live data from the Guard stopped after Finish setup. The settings
+  were sent all at once, which made the Guard drop its connection to the app.
+- Finish setup now sends the settings in stages: setup complete, then the app
+  keys, then the passcodes, then everything else. If the Guard refuses a
+  stage, the app undoes it automatically and live data comes back on its own.
+  The page shows how far it got.
+- The gateway no longer delays the Guard's connection while it waits for
+  settings.
+
 ## 0.3.1
 
 - Fixed: Finish setup failed to copy the keypad secret with "'WeaveDeviceManager'

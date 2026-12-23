@@ -5,7 +5,8 @@ from collections.abc import Callable
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -16,6 +17,28 @@ from .coordinator import SacCoordinator
 
 def guard_node_id(status: dict[str, Any] | None) -> str | None:
     return ((status or {}).get("device") or {}).get("node_id") or None
+
+
+# Detect entities whose keys the Guard does not share; under the Guard's node id
+# they can only have come from the Guard being listed as its own Detect.
+_DETECT_ONLY = (("binary_sensor", "opening"), ("binary_sensor", "motion"),
+                ("sensor", "battery_health"), ("sensor", "temperature"))
+
+
+@callback
+def remove_guard_detect_ghosts(hass: HomeAssistant, guard_id: str) -> None:
+    """Repair what 0.2.x registered when the Guard was listed among the Detects.
+
+    A real Guard reports facts about itself (trait 0x235a0306), so upstream lists
+    its node among the Detects whenever the settings file has no detects list. The
+    integration then added Detect entities with the Guard's id: Home Assistant
+    merged them into the Guard's device, and renamed it "Door Sensor" (model "Nest
+    Detect"). Idempotent.
+    """
+    entities = er.async_get(hass)
+    for platform, key in _DETECT_ONLY:
+        if entity_id := entities.async_get_entity_id(platform, DOMAIN, f"{guard_id}_{key}"):
+            entities.async_remove(entity_id)
 
 
 class SacEntity(CoordinatorEntity[SacCoordinator]):
@@ -92,12 +115,14 @@ def async_add_devices(entry: ConfigEntry, coordinator: SacCoordinator,
         if not guard_node_id(status):
             return
         new: list[Entity] = []
+        gid = guard_node_id(status)
         if not seen_guard:
             seen_guard = True
+            remove_guard_detect_ghosts(coordinator.hass, gid)
             new += guard(status)
         for d in status.get("detects") or []:
             nid = d.get("node_id")
-            if nid and nid not in seen_detects:
+            if nid and nid != gid and nid not in seen_detects:
                 seen_detects.add(nid)
                 new += detect(status, d)
         if new:

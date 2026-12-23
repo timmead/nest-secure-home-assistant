@@ -21,7 +21,7 @@ TOKEN = "t" * 64
 def serve(layout, tmp_path):
     servers = []
 
-    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None):
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None, setup=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
                        stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
@@ -29,7 +29,7 @@ def serve(layout, tmp_path):
                        detect_host=lambda: detected)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
                           ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset(),
-                          enrolment=enrol)
+                          enrolment=enrol, setup=setup)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
@@ -236,3 +236,46 @@ def test_page_has_enrol_form(serve):
     assert body.count("<form") == 1 and '<form id="provision"' in body  # only the IDs form
     assert 'type="password"' not in body and "text-security" not in body
     assert 'type="button"' in enrol
+
+
+class FakeSetup:
+    def __init__(self, error=None):
+        self.error, self.calls = error, []
+
+    def start(self, owner_name, pin):
+        self.calls.append((owner_name, pin))
+        if self.error:
+            raise self.error
+        return {"state": "running", "steps": [], "checklist": {}}
+
+    def status(self):
+        return {"state": "idle", "steps": [], "checklist": {"settings_saved": False}}
+
+
+def test_setup_post_starts_job_without_echoing_pin(serve):
+    fake = FakeSetup()
+    status, _, body = call(serve(ingress=True, setup=fake) + "/controller/v1/setup", "POST",
+                           {"owner_name": "Tim", "pin": "482915"})
+    assert status == 202 and json.loads(body)["state"] == "running"
+    assert fake.calls == [("Tim", "482915")] and "482915" not in body
+
+
+def test_setup_get_and_ingress_only(serve):
+    assert json.loads(call(serve(ingress=True, setup=FakeSetup()) + "/controller/v1/setup")[2])["state"] == "idle"
+    base = serve(ingress=False, setup=FakeSetup())
+    assert call(base + "/controller/v1/setup", token=TOKEN)[0] == 403
+    assert call(base + "/controller/v1/setup", "POST", {"owner_name": "a", "pin": "1234"}, token=TOKEN)[0] == 403
+
+
+@pytest.mark.parametrize("payload", [{"owner_name": "Tim"}, {"owner_name": 1, "pin": "1234"}, []])
+def test_setup_rejects_bad_body(serve, payload):
+    fake = FakeSetup()
+    assert call(serve(ingress=True, setup=fake) + "/controller/v1/setup", "POST", payload)[0] == 400
+    assert fake.calls == []
+
+
+def test_page_has_setup_panel_without_login_signals(serve):
+    _, _, body = call(serve(ingress=True) + "/")
+    panel = body[body.index('id="setup"'):body.index("</div>", body.index('id="setup"'))]
+    assert 'id="ownername"' in panel and 'id="ownerpin"' in panel and 'inputmode="numeric"' in panel
+    assert "<form" not in panel and 'type="password"' not in body and "text-security" not in body

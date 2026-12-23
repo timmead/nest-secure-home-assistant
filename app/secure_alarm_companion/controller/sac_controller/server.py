@@ -25,7 +25,8 @@ class ControllerHTTPServer(ThreadingHTTPServer):
 
 
 def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
-                ingress_peers: frozenset = INGRESS_PEERS, enrolment=None) -> ControllerHTTPServer:
+                ingress_peers: frozenset = INGRESS_PEERS, enrolment=None,
+                setup=None) -> ControllerHTTPServer:
     page = resources.files("sac_controller").joinpath("page.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -74,6 +75,10 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 if not self._ingress():
                     return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
                 return self._json(HTTPStatus.OK, enrolment.status())
+            if path == "/controller/v1/setup" and setup is not None:
+                if not self._ingress():
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                return self._json(HTTPStatus.OK, setup.status())
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         _INVALID = object()
@@ -109,6 +114,8 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
             routes = {"/controller/v1/provision": self._provision}
             if enrolment is not None:
                 routes["/controller/v1/enrol"] = self._enrol
+            if setup is not None:
+                routes["/controller/v1/setup"] = self._setup
             route = routes.get(path)
             if route is None:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -139,5 +146,11 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
             if not isinstance(ip, str) or not isinstance(key, str):
                 raise InvalidRequest("guard_ip and entry_key are required strings")
             self._json(HTTPStatus.ACCEPTED, enrolment.start(ip, key))
+
+        def _setup(self, body: dict) -> None:
+            name, pin = body.get("owner_name"), body.get("pin")
+            if not isinstance(name, str) or not isinstance(pin, str):
+                raise InvalidRequest("owner_name and pin are required strings")
+            self._json(HTTPStatus.ACCEPTED, setup.start(name, pin))
 
     return ControllerHTTPServer((host, port), Handler)

@@ -109,7 +109,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libssl3: OpenWeave links the system libcrypto (ADR 0004).
 # python3-six: openweave/WeaveDeviceMgr.py imports it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six openssl \
+    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six openssl tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=s6 /s6root/ /
 RUN groupadd --system --gid 990 sac \
@@ -135,6 +135,7 @@ COPY app/secure_alarm_companion/controller/sac_controller /opt/sac/controller/sa
 COPY app/secure_alarm_companion/rootfs/ /
 
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
+    TZ=UTC \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
     PYTHONDONTWRITEBYTECODE=1
 LABEL io.hass.type="app" \

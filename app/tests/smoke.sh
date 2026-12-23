@@ -7,6 +7,8 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   test -x /usr/local/bin/weave
   # SQLite 3.37 has no unixepoch(); the binding SQL must not use it (patch 0002).
   if grep -aq "unixepoch()" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 still uses unixepoch()"; exit 1; fi
+  # Patch 0004: staged settings push with a trait allowlist.
+  if ! grep -aq "sac_push_traits" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 lacks patch 0004"; exit 1; fi
   test -f /usr/share/zoneinfo/Australia/Sydney
   python3 -c "from zoneinfo import ZoneInfo; ZoneInfo(\"Europe/London\")"
   test -f /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so

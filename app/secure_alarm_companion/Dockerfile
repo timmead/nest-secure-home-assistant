@@ -61,7 +61,10 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
 RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
 # 3d. The Guard's account binding uses unixepoch(), which this base's SQLite
 # 3.37 lacks; without this every enrolment fails with Common 0x0020.
-    && git apply /build/sac-patches/0002-sqlite-3.37-unixepoch.patch
+    && git apply /build/sac-patches/0002-sqlite-3.37-unixepoch.patch \
+# 3e. Never delay the Guard subscription with a settings notify; push settings
+# one stage at a time (sac_push_traits) and report the outcome in the live state.
+    && git apply /build/sac-patches/0004-safe-settings-push.patch
 
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \

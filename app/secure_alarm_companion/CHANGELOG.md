@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: Finish setup failed to copy the keypad secret with "'WeaveDeviceManager'
+  object has no attribute 'ConnectDirectWithAccessToken'". Upstream's code
+  called a connection method its openweave patch never added; this version adds
+  it. Detect pairing used the same method.
+
 ## 0.3.0
 
 - New **Finish setup** panel on the app's page. After enrolment it saves the

@@ -23,6 +23,20 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   cd /opt/sac/upstream/owner-service && python3 -c "import wyse_guard_api"
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import WeaveDeviceMgr"
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import ResourceIdentifier, WdmClient, WeaveDeviceMgr"
+  # Every device-manager method upstream's scripts call must exist, and every
+  # library function WeaveDeviceMgr.py binds must be in the .so (patch 0003).
+  cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 - <<"PY"
+import ctypes, pathlib, re
+from openweave import WeaveDeviceMgr
+src = "".join(p.read_text() for p in pathlib.Path("/opt/nest-guard-enrollment").glob("*.py"))
+called = set(re.findall(r"\b(?:dev_mgr|dm)\.([A-Z]\w+)\(", src))
+assert "ConnectDirectWithAccessToken" in called, sorted(called)
+missing = sorted(m for m in called if not hasattr(WeaveDeviceMgr.WeaveDeviceManager, m))
+lib = ctypes.CDLL("/opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so")
+bound = set(re.findall(r"_dmLib\.(nl_\w+)", pathlib.Path(WeaveDeviceMgr.__file__).read_text()))
+missing += sorted(s for s in bound if not hasattr(lib, s))
+assert not missing, missing
+PY
   test -x /init && command -v setpriv >/dev/null && command -v openssl >/dev/null
   id sac | grep -q "uid=990(sac) gid=990(sac)"
   echo SMOKE-OK

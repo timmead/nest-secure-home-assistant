@@ -1,3 +1,7 @@
 # Integration tests: Home Assistant's harness on Python 3.14 (plan 3).
 pytest-homeassistant-custom-component==0.13.375
 jsonschema==4.26.0
+# Not pinned by Home Assistant. habluetooth 8+ (from 2026-12-12) dropped
+# habluetooth.util.recover_adapter, which the harness's autouse
+# mock_bluetooth_adapters fixture patches, so every test errors at setup.
+habluetooth==7.2.2

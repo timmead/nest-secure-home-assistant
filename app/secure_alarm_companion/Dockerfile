@@ -54,7 +54,10 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
 # 3c. Per-role listen port (WYSE_LISTEN_PORT) so the three roles can share one
 # container; see docs/decisions/0001-three-roles-one-container.md. Touches
 # openweave-src/ and owner-service/, so it is applied from /build.
-RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch
+RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
+# 3d. The Guard's account binding uses unixepoch(), which this base's SQLite
+# 3.37 lacks; without this every enrolment fails with Common 0x0020.
+    && git apply /build/sac-patches/0002-sqlite-3.37-unixepoch.patch
 
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \

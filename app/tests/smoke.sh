@@ -5,6 +5,8 @@ IMAGE="${1:?usage: smoke.sh <image>}"
 docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   test -x /usr/local/bin/owner-service-v2
   test -x /usr/local/bin/weave
+  # SQLite 3.37 has no unixepoch(); the binding SQL must not use it (patch 0002).
+  if grep -aq "unixepoch()" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 still uses unixepoch()"; exit 1; fi
   test -f /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
   test -f /opt/nest-guard-enrollment/guard_alarm.py
   test -f /opt/nest-guard-enrollment/detect_enroll.py

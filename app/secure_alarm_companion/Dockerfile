@@ -125,6 +125,12 @@ COPY --from=builder /build/upstream/server/owner-service/*.py /opt/sac/upstream/
 COPY --from=builder /build/upstream/server/enrollment/*.py /opt/nest-guard-enrollment/
 COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/nest-guard-enrollment/openweave
 COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
+# openweave's WeaveTLV.py predates Python 3.10, which removed the ABC aliases
+# from collections; without this, every openweave import (GetFabricConfig,
+# enrolment) fails with "cannot import name 'Mapping' from 'collections'".
+RUN sed -i 's/^from collections import Mapping, Sequence, OrderedDict$/from collections import OrderedDict\nfrom collections.abc import Mapping, Sequence/' \
+        /opt/nest-guard-enrollment/openweave/WeaveTLV.py \
+    && grep -q '^from collections.abc import Mapping, Sequence$' /opt/nest-guard-enrollment/openweave/WeaveTLV.py
 # Upstream's hard-coded data root resolves into the app's /data volume.
 RUN ln -s /data/nest-guard-controller /var/lib/nest-guard-controller
 # Upstream's enrolment scripts read the Guard's IDs from this file; the

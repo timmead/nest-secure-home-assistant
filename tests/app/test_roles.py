@@ -41,7 +41,8 @@ def test_gateway_env(layout):
     assert env["WYSE_CERT_DIR"] == str(layout.certs_dir)
     assert env["GUARD_ENROLLMENT_DB"] == str(layout.accounts_db)
     assert env["WYSE_WDM_STATE_PATH"] == str(layout.state_file)
-    assert env["WYSE_GUARD_SETTINGS_PATH"] == str(layout.settings_file)
+    assert env["WYSE_GUARD_SETTINGS_PATH"] == str(layout.gateway_settings_file)
+    assert env["WYSE_GUARD_SETTINGS_PATH"].endswith("sac/gateway-settings.json")
     assert env["WYSE_ALLOWED_GUARD_NODE_ID"] == "18b430000000a001"
 
 
@@ -113,3 +114,30 @@ def test_wait_for_provisioning_survives_a_corrupt_record(layout, tmp_path, capsy
     assert len(sleeps) == 3
     out = capsys.readouterr().out
     assert out.count("provisioning record is unreadable") == 1  # logged once
+
+
+def test_gateway_exec_clears_leftover_settings_files(layout, monkeypatch):
+    monkeypatch.setattr(exec_role.Layout, "from_env", classmethod(lambda cls: layout))
+    monkeypatch.setattr(exec_role, "wait_for_provisioning", lambda layout, role: PROV)
+    monkeypatch.setattr(exec_role, "role_argv", lambda *a: ["gw"])
+    monkeypatch.setattr(exec_role, "role_env", lambda *a: {})
+    monkeypatch.setattr(exec_role.os, "execvpe", lambda *a: None)
+    layout.sac_dir.mkdir(parents=True, exist_ok=True)
+    layout.gateway_settings_file.write_text("{}")
+    tmp = layout.sac_dir / ".gateway-settings.json.xyz"
+    tmp.write_text("{}")
+    exec_role.main(["gateway"])
+    assert not layout.gateway_settings_file.exists() and not tmp.exists()
+    exec_role.main(["gateway"])  # absent files never raise
+
+
+def test_other_roles_leave_the_settings_file_alone(layout, monkeypatch):
+    monkeypatch.setattr(exec_role.Layout, "from_env", classmethod(lambda cls: layout))
+    monkeypatch.setattr(exec_role, "wait_for_provisioning", lambda layout, role: PROV)
+    monkeypatch.setattr(exec_role, "role_argv", lambda *a: ["x"])
+    monkeypatch.setattr(exec_role, "role_env", lambda *a: {})
+    monkeypatch.setattr(exec_role.os, "execvpe", lambda *a: None)
+    layout.sac_dir.mkdir(parents=True, exist_ok=True)
+    layout.gateway_settings_file.write_text("{}")
+    exec_role.main(["pairing"])
+    assert layout.gateway_settings_file.exists()

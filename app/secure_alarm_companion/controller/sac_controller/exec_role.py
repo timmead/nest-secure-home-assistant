@@ -14,6 +14,7 @@ from typing import Callable, NoReturn
 from . import provisioning, staging
 from .paths import ROLES, Layout
 from .provisioning import CorruptRecord, Provisioning
+from .settings_push import clear_gateway_leftovers
 from .roles import guard_api_command, role_argv, role_env
 
 
@@ -50,6 +51,12 @@ def main(argv: list[str] | None = None) -> NoReturn:
     else:
         record = wait_for_provisioning(layout, role)
         cmd, env = role_argv(role, layout, record), role_env(role, layout, record)
+    if role == "gateway":
+        try:
+            clear_gateway_leftovers(layout)
+        except OSError as err:
+            print(f"[sac] gateway: could not clear leftover settings files ({type(err).__name__})",
+                  flush=True)
     print(f"[sac] starting {role}", flush=True)
     os.execvpe(cmd[0], cmd, env)
 

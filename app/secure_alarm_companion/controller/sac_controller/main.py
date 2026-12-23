@@ -18,12 +18,13 @@ from pathlib import Path
 from . import discovery, host_address, staging
 from .controller import Controller
 from .enrolment import Enrolment
-from .finish_setup import FinishSetup
+from .finish_setup import FinishSetup, _read_json
 from .guard_api import GuardApi, fetch_timezone
 from .init_data import read_token
 from .options import DEFAULT_OPTIONS_FILE, load_options
 from .paths import Layout
 from .server import make_server
+from .settings_push import SettingsPush, safe_cleanup
 
 GUARD_API_URL = "http://127.0.0.1:8420"
 API_HEALTH_URL = "http://127.0.0.1:8420/api/v1/health"
@@ -83,7 +84,10 @@ def main() -> int:
     )
     token = partial(read_token, layout.token_file)
     setup = FinishSetup(layout, GuardApi(GUARD_API_URL, token),
-                        timezone=lambda: fetch_timezone(supervisor_token))
+                        timezone=lambda: fetch_timezone(supervisor_token),
+                        push_factory=lambda: SettingsPush(
+                            layout, read_settings=partial(_read_json, layout.settings_file),
+                            read_state=partial(_read_json, layout.state_file)))
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
                          enrolment=Enrolment(layout), setup=setup)
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
@@ -98,7 +102,9 @@ def main() -> int:
     else:
         log.warning("SUPERVISOR_TOKEN not set; not announcing discovery")
 
+    safe_cleanup(layout, lambda: False)
     while True:
+        safe_cleanup(layout, setup.push_running)
         refresh_once(controller)
         time.sleep(5)
 

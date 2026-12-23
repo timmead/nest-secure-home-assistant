@@ -27,9 +27,20 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
 - `ENROLLED`: the Guard has connected.
 - `FAULT`: something is wrong; the reason is shown on the app's page.
 
-## Manual provisioning
+## Setting up the Guard
 
-Enter the Guard node ID and fabric ID from upstream's BLE provisioning output on the app's page. The wizard and phone-relay provisioning arrive in a later release.
+1. **Wi-Fi and IDs, over Bluetooth, from a Mac or Linux computer near the Guard.** From a clone of this repository (with `scripts/fetch-upstream.sh` run once):
+
+   ```
+   python3 -m venv ~/sac-ble && ~/sac-ble/bin/pip install bleak
+   ~/sac-ble/bin/python scripts/hw/ble_provision.py
+   ```
+
+   It asks for your Wi-Fi name and password and the Guard's Entry Key before it connects, and prints `NSR_GUARD_NODE_ID` and `NSR_FABRIC_ID` at the end. If the scan does not find the Guard, add `--scan-seconds 30`. A Guard that says "there was a problem setting up Wi-Fi" at the end may still have joined: check your router's device list.
+2. **IDs.** Enter both IDs on the app's page and press *Provision*. The app saves them once.
+3. **Enrol.** When the page shows `PROVISIONED`, enter the Guard's IP address (from your router; reserve it there) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include them in a bug report; they never contain the Entry Key.
+
+Automatic discovery of the Guard's address, so that no router reservation is needed, is planned.
 
 ## Backups
 

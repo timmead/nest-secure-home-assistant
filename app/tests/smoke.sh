@@ -7,6 +7,8 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   test -x /usr/local/bin/weave
   # SQLite 3.37 has no unixepoch(); the binding SQL must not use it (patch 0002).
   if grep -aq "unixepoch()" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 still uses unixepoch()"; exit 1; fi
+  test -f /usr/share/zoneinfo/Australia/Sydney
+  python3 -c "from zoneinfo import ZoneInfo; ZoneInfo(\"Europe/London\")"
   test -f /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
   test -f /opt/nest-guard-enrollment/guard_alarm.py
   test -f /opt/nest-guard-enrollment/detect_enroll.py
@@ -20,6 +22,7 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   python3 --version | grep -q "Python 3.10"
   cd /opt/sac/upstream/owner-service && python3 -c "import wyse_guard_api"
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import WeaveDeviceMgr"
+  cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import ResourceIdentifier, WdmClient, WeaveDeviceMgr"
   test -x /init && command -v setpriv >/dev/null && command -v openssl >/dev/null
   id sac | grep -q "uid=990(sac) gid=990(sac)"
   echo SMOKE-OK

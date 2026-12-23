@@ -7,16 +7,45 @@ gateway_container or ghome_enabled, so the context is built here instead
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
+import subprocess
 import sys
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import provisioning
 from .paths import Layout
 
 DEFAULT_UPSTREAM_DIR = Path("/opt/sac/upstream/owner-service")
 DEFAULT_ENROLLMENT_DIR = Path("/opt/nest-guard-enrollment")
+
+FABRIC_SECRET_PATH = "/sac/v1/fabric-secret/sync"
+FABRIC_SECRET_TIMEOUT_S = 90.0
+
+
+def subprocess_fabric_secret(guard_ip: str, node_id: str) -> tuple[int, str]:
+    proc = subprocess.run(
+        [sys.executable, "-m", "sac_controller.fabric_secret_child",
+         "--guard-ip", guard_ip, "--node-id", node_id],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        timeout=FABRIC_SECRET_TIMEOUT_S, check=False)
+    return proc.returncode, proc.stdout
+
+
+def _child_result(rc: int, output: str) -> dict:
+    for line in reversed(output.splitlines()):
+        if line.startswith("{"):
+            try:
+                result = json.loads(line)
+            except ValueError:
+                break
+            if isinstance(result, dict) and "ok" in result:
+                return result
+            break
+    return {"ok": False, "error": f"The fabric-secret process exited with code {rc} without a result"}
 
 
 def _is_blocked(path: str) -> bool:
@@ -33,7 +62,8 @@ def load_upstream_api(upstream_dir: Path):
     return wyse_guard_api
 
 
-def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, enrollment_dir: Path):
+def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, enrollment_dir: Path,
+                 fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
@@ -57,13 +87,53 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return True
 
+        def _sync_fabric_secret(self) -> None:
+            if not self._require_auth():
+                return
+            record = provisioning.load(layout)
+            guard_ip = provisioning.load_guard_ip(layout)
+            if record is None or guard_ip is None:
+                self._send_json(HTTPStatus.PRECONDITION_FAILED,
+                                {"error": "Enrol the Guard before syncing its fabric secret"})
+                return
+            if not layout.settings_file.exists():
+                self._send_json(HTTPStatus.PRECONDITION_FAILED,
+                                {"error": "Save the Guard's settings before syncing its fabric secret"})
+                return
+            try:
+                try:
+                    rc, out = fabric_secret_runner(guard_ip, record.guard_node_id)
+                    result = _child_result(rc, out)
+                except subprocess.TimeoutExpired:
+                    result = {"ok": False, "error": f"No result after {FABRIC_SECRET_TIMEOUT_S:.0f} seconds"}
+                if not result.get("ok"):
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(result.get("error"))})
+                    return
+                secret = str(result.get("fabric_secret_hex", ""))
+                if not re.fullmatch(r"[0-9a-f]{72}", secret):
+                    self._send_json(HTTPStatus.BAD_GATEWAY,
+                                    {"error": "The Guard returned an invalid fabric secret"})
+                    return
+                with ctx._settings_lock:
+                    raw = api.load_settings_raw(layout.settings_file)
+                    raw["fabric_secret_hex"] = secret
+                    api._atomic_write_json(layout.settings_file, raw, 0o600)
+            except Exception as exc:  # never include the secret or the message
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, "fabric_secret_configured": True})
+
         def do_GET(self) -> None:  # noqa: N802
             if not self._reject_blocked():
                 super().do_GET()
 
         def do_POST(self) -> None:  # noqa: N802
-            if not self._reject_blocked():
-                super().do_POST()
+            if self._reject_blocked():
+                return
+            if urlparse(self.path).path == FABRIC_SECRET_PATH:
+                self._sync_fabric_secret()
+                return
+            super().do_POST()
 
         def do_PUT(self) -> None:  # noqa: N802
             if not self._reject_blocked():

@@ -18,11 +18,14 @@ from pathlib import Path
 from . import discovery, host_address, staging
 from .controller import Controller
 from .enrolment import Enrolment
+from .finish_setup import FinishSetup
+from .guard_api import GuardApi, fetch_timezone
 from .init_data import read_token
 from .options import DEFAULT_OPTIONS_FILE, load_options
 from .paths import Layout
 from .server import make_server
 
+GUARD_API_URL = "http://127.0.0.1:8420"
 API_HEALTH_URL = "http://127.0.0.1:8420/api/v1/health"
 INGRESS_PORT = 8099
 PKI_SCRIPT = Path("/opt/sac/upstream/owner-service/create_owner_pki_v2.py")
@@ -79,8 +82,10 @@ def main() -> int:
         detect_host=detect_host,
     )
     token = partial(read_token, layout.token_file)
+    setup = FinishSetup(layout, GuardApi(GUARD_API_URL, token),
+                        timezone=lambda: fetch_timezone(supervisor_token))
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
-                         enrolment=Enrolment(layout))
+                         enrolment=Enrolment(layout), setup=setup)
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
     if supervisor_token:

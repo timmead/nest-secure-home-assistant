@@ -109,7 +109,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libssl3: OpenWeave links the system libcrypto (ADR 0004).
 # python3-six: openweave/WeaveDeviceMgr.py imports it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six openssl \
+    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six openssl tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=s6 /s6root/ /
 RUN groupadd --system --gid 990 sac \
@@ -125,6 +125,14 @@ COPY --from=builder /build/upstream/server/owner-service/*.py /opt/sac/upstream/
 COPY --from=builder /build/upstream/server/enrollment/*.py /opt/nest-guard-enrollment/
 COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/nest-guard-enrollment/openweave
 COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
+# openweave's WeaveTLV.py predates Python 3.10, which removed the ABC aliases
+# from collections. The breakage is via WdmClient -> GenericTraitUpdatableDataSink
+# -> WeaveTLV (used by guard_alarm's GetFabricConfig path and Detect pairing) and
+# fails with "cannot import name 'Mapping' from 'collections'". Enrolment imports
+# only WeaveDeviceMgr and is unaffected.
+RUN sed -i 's/^from collections import Mapping, Sequence, OrderedDict$/from collections import OrderedDict\nfrom collections.abc import Mapping, Sequence/' \
+        /opt/nest-guard-enrollment/openweave/WeaveTLV.py \
+    && grep -q '^from collections.abc import Mapping, Sequence$' /opt/nest-guard-enrollment/openweave/WeaveTLV.py
 # Upstream's hard-coded data root resolves into the app's /data volume.
 RUN ln -s /data/nest-guard-controller /var/lib/nest-guard-controller
 # Upstream's enrolment scripts read the Guard's IDs from this file; the
@@ -135,6 +143,7 @@ COPY app/secure_alarm_companion/controller/sac_controller /opt/sac/controller/sa
 COPY app/secure_alarm_companion/rootfs/ /
 
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
+    TZ=UTC \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
     PYTHONDONTWRITEBYTECODE=1
 LABEL io.hass.type="app" \

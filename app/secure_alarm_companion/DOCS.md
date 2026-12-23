@@ -39,8 +39,9 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
    It asks for your Wi-Fi name and password and the Guard's Entry Key before it connects, and prints `NSR_GUARD_NODE_ID` and `NSR_FABRIC_ID` at the end. If the scan does not find the Guard, add `--scan-seconds 30`. A Guard that says "there was a problem setting up Wi-Fi" at the end may still have joined: check your router's device list.
 2. **IDs.** Enter both IDs on the app's page and press *Provision*. The app saves them once.
 3. **Enrol.** When the page shows `PROVISIONED`, enter the Guard's IP address (from your router; reserve it there) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include its contents in a bug report; they never contain the Entry Key.
+4. **Finish setup.** When the page shows `ENROLLED`, enter the owner's name and a Master Passcode (4 to 8 digits) under *Finish setup* and press it. The app saves the Guard's settings with Home Assistant's time zone, copies the Guard's keypad secret, and creates the owner. The Guard then stops asking for the Nest app, and the Master Passcode works at its keypad. The checklist shows each part. Pressing *Finish setup* again always re-sends the settings and skips the keypad-secret and owner steps once they are done; that is the fix if *Passcodes sent to the Guard* stays unticked (an owner already exists, so the passcode can then be left empty). Test the Master Passcode at the Guard's keypad afterwards.
 
-Automatic discovery of the Guard's address, so that no router reservation is needed, is planned.
+The Guard's IP address must not change after enrolment (reserve it in your router); automatic discovery of the address is planned.
 
 ## Backups
 

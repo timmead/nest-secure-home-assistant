@@ -57,6 +57,21 @@
   <span id="enrolresult" class="note"></span>
   <details id="enroldetails" hidden><summary>Details</summary><pre id="enrollog"></pre></details>
 </div>
+<div id="setup" class="panel" role="group" aria-labelledby="setuptitle" hidden>
+  <strong id="setuptitle">Finish setup</strong>
+  <span class="note">Saves the Guard's settings (with Home Assistant's time zone), copies its keypad secret, and creates the owner. The Guard then leaves setup mode and accepts the Master Passcode at its keypad.</span>
+  <ul id="setupchecklist" class="note"></ul>
+  <input id="ownername" type="text" aria-label="Owner's name" placeholder="Owner's name" maxlength="32"
+         autocomplete="off" autocorrect="off" spellcheck="false"
+         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+  <input id="ownerpin" type="text" inputmode="numeric" class="code" aria-label="Master Passcode"
+         placeholder="Master Passcode (4 to 8 digits; not needed if an owner exists)" maxlength="8"
+         autocomplete="off" autocorrect="off" spellcheck="false"
+         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+  <span class="note">Shown as you type, so check nobody is watching. It is cleared when you press Finish setup.</span>
+  <button id="setupbutton" type="button">Finish setup</button>
+  <ol id="setupsteps" class="note"></ol>
+</div>
 <p class="note">Not affiliated with Google. "Nest" names identify the supported hardware only.</p>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -74,6 +89,7 @@ function render(s) {
   $("connected").textContent = s.guard_connected ? "yes" : "no";
   $("version").textContent = s.version; $("provision").hidden = s.state !== "UNPROVISIONED";
   $("enrol").hidden = s.state !== "PROVISIONED";
+  $("setup").hidden = s.state !== "ENROLLED";
 }
 async function load() {
   const r = await fetch("controller/v1/state", { cache: "no-store" });
@@ -130,6 +146,64 @@ $("enrolbutton").addEventListener("click", enrol);
 for (const id of ["guardaddr", "guardcode"]) {
   $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); enrol(); } });
 }
+const CHECK_LABELS = { settings_saved: "Settings saved", fabric_secret: "Keypad secret copied",
+  owner: "Owner created", config_done: "Guard accepted setup as complete", pincodes_configured: "Passcodes sent to the Guard" };
+let setupTimer = null;
+function schedulePoll(ms) {
+  if (setupTimer) return;
+  setupTimer = setTimeout(() => { setupTimer = null; pollSetup(); }, ms);
+}
+function renderSetup(j) {
+  const c = j.checklist || {};
+  const items = Object.entries(CHECK_LABELS).map(([k, label]) => {
+    const li = document.createElement("li");
+    li.textContent = `${c[k] === true ? "✓" : c[k] === false ? "✗" : "–"} ${label}`;
+    return li;
+  });
+  const ack = document.createElement("li");
+  ack.textContent = `Guard acknowledged settings: ${c.settings_ack || "not yet"}`;
+  const hint = document.createElement("li");
+  hint.textContent = "Then test the Master Passcode at the Guard's keypad.";
+  $("setupchecklist").replaceChildren(...items, ack, hint);
+  $("setupsteps").replaceChildren(...(j.steps || []).map((st) => {
+    const li = document.createElement("li");
+    li.textContent = `${st.name}: ${st.state}${st.detail ? " (" + st.detail + ")" : ""}`;
+    return li;
+  }));
+  $("setupbutton").disabled = j.state === "running";
+  if (j.state === "running") schedulePoll(2000);
+}
+async function pollSetup() {
+  try {
+    const r = await fetch("controller/v1/setup", { cache: "no-store" });
+    if (r.ok) renderSetup(await r.json());
+  } catch (err) { /* the next state refresh retries */ }
+}
+async function finishSetup() {
+  const payload = JSON.stringify({ owner_name: $("ownername").value, pin: $("ownerpin").value });
+  $("ownerpin").value = "";
+  $("setupbutton").disabled = true;
+  try {
+    const r = await fetch("controller/v1/setup", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
+    });
+    const body = await r.json();
+    if (r.ok) renderSetup(body);
+    else {
+      $("setupsteps").replaceChildren(Object.assign(document.createElement("li"), { textContent: body.error }));
+      if (r.status === 409) schedulePoll(2000); else $("setupbutton").disabled = false;
+    }
+  } catch (err) {
+    $("setupbutton").disabled = false;
+    $("setupsteps").replaceChildren(Object.assign(document.createElement("li"), { textContent: "Could not reach the app. Try again." }));
+  }
+}
+$("setupbutton").addEventListener("click", finishSetup);
+for (const id of ["ownername", "ownerpin"]) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finishSetup(); } });
+}
+setInterval(() => { if (!setupTimer && !$("setup").hidden) pollSetup(); }, 5000);
+pollSetup();
 pollEnrol();
 load(); setInterval(load, 5000);
 </script>

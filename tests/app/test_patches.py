@@ -67,3 +67,26 @@ def test_bind_sql_refuses_an_expired_token(patched):
 def test_bind_sql_retry_keeps_the_first_timestamp(patched):
     changed, bound_at = run_bind(bind_sql(patched), expires_at=0, bound_at=1700000000)
     assert changed == 1 and bound_at == 1700000000
+
+
+PATCH_0003 = ROOT / "app/secure_alarm_companion/patches/0003-direct-access-token-connect.patch"
+UPSTREAM_ENROLLMENT = UPSTREAM_SERVER / "enrollment"
+
+
+def test_upstream_calls_the_direct_access_token_connect_that_0003_adds():
+    """guard_alarm.py (fabric secret) calls a method upstream's openweave patch
+    never defines; patch 0003 adds it, applied after upstream's patch."""
+    if not (UPSTREAM_ENROLLMENT / "guard_alarm.py").is_file():
+        pytest.skip("upstream not fetched")
+    upstream_patch = (UPSTREAM_SERVER / "patches/openweave-core.patch").read_text()
+    assert "ConnectDirectWithAccessToken" in (UPSTREAM_ENROLLMENT / "guard_alarm.py").read_text()
+    assert "def ConnectDirectWithAccessToken" not in upstream_patch
+    ours = PATCH_0003.read_text()
+    assert "+    def ConnectDirectWithAccessToken(self, deviceId, deviceAddr, accessToken):" in ours
+    assert "+WEAVE_ERROR nl_Weave_DeviceManager_ConnectDirect_AccessToken(" in ours
+    # Never falls back to an unauthenticated session.
+    assert "!mUseAccessToken || accessToken == NULL || accessTokenLen == 0" in ours
+    dockerfile = (ROOT / "app/secure_alarm_companion/Dockerfile").read_text()
+    assert (dockerfile.index("openweave-core.patch")
+            < dockerfile.index("0003-direct-access-token-connect.patch")
+            < dockerfile.index("./bootstrap"))

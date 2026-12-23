@@ -49,6 +49,10 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
     && cd openweave-src \
     && git apply /build/upstream/server/patches/openweave-core.patch \
     && git apply /build/sac-patches/mock-device-tunnel-server.patch \
+# 3b. Upstream's guard_alarm.py and detect_enroll.py call
+# ConnectDirectWithAccessToken, which its openweave patch never adds (only the
+# pairing-code variant). Without it the fabric secret cannot be read.
+    && git apply /build/sac-patches/0003-direct-access-token-connect.patch \
     && ./bootstrap
 
 # 3c. Per-role listen port (WYSE_LISTEN_PORT) so the three roles can share one

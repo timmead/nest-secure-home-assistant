@@ -1,0 +1,36 @@
+# Changelog
+
+## 0.3.0
+
+- New **Finish setup** panel on the app's page. After enrolment it saves the
+  Guard's settings with Home Assistant's time zone, copies the Guard's keypad
+  secret, and creates the owner with a Master Passcode. This takes the Guard
+  out of "Use your Nest app to begin setup".
+- The checklist shows each step, and only ticks "setup complete" once the
+  Guard acknowledges the settings. Running it again is safe.
+- Fixed: copying the keypad secret and pairing Detects failed on Python 3.10.
+
+## 0.2.3
+
+- Fixed: the app's page was blank in 0.2.2.
+
+## 0.2.2
+
+- The enrol fields no longer make Safari offer saved passwords.
+
+## 0.2.1
+
+- Fixed: enrolment failed with "Common 32" on the Home Assistant host.
+
+## 0.2.0
+
+- Enrol the Guard from the app's page with its address and Entry Key.
+
+## 0.1.1
+
+- The app finds the host's network address itself. The `advertise_host`
+  option is now only an override.
+
+## 0.1.0
+
+- First release.

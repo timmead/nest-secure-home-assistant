@@ -9,6 +9,8 @@ from sac_controller import enroll_child
 class FakeGE(types.SimpleNamespace):
     def __init__(self, **kw):
         kw.setdefault("bound", True)
+        kw.setdefault("pre_bound", False)
+        kw.setdefault("pre_raises", False)
         super().__init__(GUARD_NODE_ID="18b43000004052c7", FABRIC_ID="0d4f87e913021285",
                          calls=[], **kw)
 
@@ -30,7 +32,13 @@ class FakeGE(types.SimpleNamespace):
         self.calls.append(("wake", addr))
 
     def query_db_binding(self, db):
-        return {"node": self.GUARD_NODE_ID, "bound_at": 1766400000 if self.bound else None}
+        issued = any(c[0] == "token" for c in self.calls)
+        if not issued:
+            if self.pre_raises:
+                raise RuntimeError("no such table: enrollment")
+            return {"node": self.GUARD_NODE_ID, "bound_at": 1766400000} if self.pre_bound else None
+        bound = self.pre_bound or self.bound
+        return {"node": self.GUARD_NODE_ID, "bound_at": 1766400000 if bound else None}
 
 
 class FakeDM:
@@ -80,6 +88,29 @@ def test_unbound_row_is_not_success(layout):
     r = enroll_child.enrol("192.168.1.159", "AB12CD", layout=layout, ge=FakeGE(bound=False),
                            device_manager=FakeDM, clock=lambda: 1.0)
     assert r["ok"] is False and r["stage"] == "done"
+    assert r["error"] == "The Guard did not bind to this service"
+
+
+def test_already_bound_stops_before_token(layout):
+    ge, dm = FakeGE(pre_bound=True), FakeDM()
+    r = enroll_child.enrol("192.168.1.159", "AB12CD", layout=layout, ge=ge,
+                           device_manager=lambda: dm, clock=lambda: 1.0)
+    assert r["ok"] is False and r["stage"] == "already_bound"
+    assert "already bound" in r["error"] and r["db_row"]["bound_at"] == 1766400000
+    assert [c[0] for c in ge.calls] == ["sc"] and dm.calls == []
+
+
+def test_precheck_error_is_ignored(layout):
+    r = enroll_child.enrol("192.168.1.159", "AB12CD", layout=layout, ge=FakeGE(pre_raises=True),
+                           device_manager=FakeDM, clock=lambda: 1.0)
+    assert r["ok"] is True
+
+
+def test_error_notes_when_guard_bound_anyway(layout):
+    r = enroll_child.enrol("192.168.1.159", "AB12CD", layout=layout, ge=FakeGE(bound=True),
+                           device_manager=lambda: FakeDM("register"), clock=lambda: 1.0)
+    assert r["ok"] is False and r["stage"] == "register"
+    assert r["error"].endswith(" (the Guard did bind; wait for it to connect before retrying)")
 
 
 def test_missing_ids_fail_before_contacting_guard(layout):
@@ -104,8 +135,9 @@ def test_main_prints_json_on_last_line(monkeypatch, capsys, layout):
     monkeypatch.setattr(enroll_child.Layout, "from_env", classmethod(lambda cls: layout))
     monkeypatch.setattr("sys.stdin", types.SimpleNamespace(readline=lambda: "AB12CD\n"))
     rc = enroll_child.main(["--guard-ip", "192.168.1.159"])
-    out = capsys.readouterr().out.strip().splitlines()
+    out = capsys.readouterr().out.splitlines()
     assert rc == 0 and json.loads(out[-1])["ok"] is True
+    assert out[-2] == ""
 
 
 def test_main_reports_import_failure(monkeypatch, capsys):

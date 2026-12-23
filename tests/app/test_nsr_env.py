@@ -1,4 +1,5 @@
 import os
+import threading
 
 from sac_controller import nsr_env, provisioning
 from sac_controller.provisioning import Provisioning
@@ -44,3 +45,35 @@ def test_guard_ip_record(layout):
     assert provisioning.load_guard_ip(layout) == "192.168.1.159"
     layout.guard_file.write_text("not json")
     assert provisioning.load_guard_ip(layout) is None
+
+
+def test_concurrent_writers_are_safe(layout):
+    texts = {nsr_env.render(REC, f"192.168.1.{i}") for i in range(100, 108)}
+    errors = []
+
+    def work(i):
+        try:
+            for _ in range(20):
+                nsr_env.write(layout, REC, f"192.168.1.{100 + i}")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert errors == []
+    assert layout.nsr_env_file.read_text() in texts
+    assert [p.name for p in layout.nsr_env_file.parent.iterdir()
+            if p.name.startswith(".nsr.env.") or p.name.endswith(".tmp")] == []
+
+
+def test_failed_write_cleans_up_temp(layout, monkeypatch):
+    def boom(src, dst):
+        raise OSError("disk")
+    monkeypatch.setattr(nsr_env.os, "replace", boom)
+    try:
+        nsr_env.write(layout, REC)
+    except OSError:
+        pass
+    assert [p.name for p in layout.nsr_env_file.parent.iterdir()
+            if p.name.startswith(".nsr.env.")] == []

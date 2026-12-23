@@ -18,7 +18,6 @@ import json
 import os
 import sys
 import time
-from pathlib import Path
 from typing import Any, Callable
 
 from .paths import Layout
@@ -43,6 +42,16 @@ def enrol(guard_ip: str, entry_key: str, *, layout: Layout, ge: Any,
         except ValueError:
             raise ValueError("The Entry Key must be 6 letters or digits") from None
         service_config = ge.validate_service_config(layout.identity_dir / "service-config.weave")
+        try:
+            before = ge.query_db_binding(layout.accounts_db)
+        except Exception:  # no database yet: nothing is bound
+            before = None
+        if before and before.get("bound_at") is not None:
+            result["stage"] = "already_bound"
+            result["db_row"] = before
+            result["error"] = ("The Guard is already bound to this service; wait for it to "
+                               "connect (the page shows ENROLLED when it does)")
+            return result
         result["stage"] = "token"
         token = ge.issue_token(layout.accounts_db)
         result["stage"] = "wake"
@@ -68,7 +77,12 @@ def enrol(guard_ip: str, entry_key: str, *, layout: Layout, ge: Any,
     except Exception as exc:
         result["db_error"] = f"{type(exc).__name__}: {exc}"
     row = result["db_row"]
-    result["ok"] = result["error"] is None and bool(row) and row.get("bound_at") is not None
+    bound = bool(row) and row.get("bound_at") is not None
+    if result["error"] is not None and bound:
+        result["error"] += " (the Guard did bind; wait for it to connect before retrying)"
+    elif result["error"] is None and not bound and result["stage"] == "done":
+        result["error"] = "The Guard did not bind to this service"
+    result["ok"] = result["error"] is None and bound
     return result
 
 
@@ -95,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         result = enrol(args.guard_ip, entry_key, layout=Layout.from_env(), ge=ge,
                        device_manager=device_manager)
     sys.stdout.flush()
+    print()  # C stdio may leave a partial line; keep the JSON on its own line
     print(json.dumps(result), flush=True)
     return 0 if result.get("ok") else 1
 

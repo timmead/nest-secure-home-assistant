@@ -127,3 +127,28 @@ def test_subprocess_child_passes_key_on_stdin(monkeypatch):
     assert seen["input"] == "AB12CD\n"
     assert seen["argv"][-2:] == ["--guard-ip", "192.168.1.159"]
     assert seen["timeout"] == enrolment.CHILD_TIMEOUT_S
+    assert seen["errors"] == "replace"
+
+
+def test_key_is_redacted_from_output_in_any_case(layout):
+    provisioned(layout)
+    out = "got key ab12cd and AB12CD\n" + json.dumps(
+        {"ok": False, "stage": "connect", "error": "bad code Ab12Cd"})
+    e = make(layout, Child(rc=1, out=out))
+    e.start("192.168.1.159", "AB12CD")
+    blob = json.dumps(e.status()).lower()
+    assert "ab12cd" not in blob and "******" in blob
+
+
+def test_key_is_redacted_on_timeout_and_exception(layout):
+    provisioned(layout)
+    e = make(layout, Child(exc=subprocess.TimeoutExpired("c", 150, output=b"key ab12cd\n")))
+    e.start("192.168.1.159", "AB12CD")
+    assert "ab12cd" not in json.dumps(e.status()).lower()
+    e2 = make(layout, Child(exc=RuntimeError("oops AB12CD")))
+    e2.start("192.168.1.159", "AB12CD")
+    assert "ab12cd" not in json.dumps(e2.status()).lower()
+
+
+def test_log_tail_keeps_200_lines():
+    assert enrolment.LOG_TAIL_LINES == 200

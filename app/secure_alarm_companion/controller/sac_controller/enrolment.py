@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import subprocess
 import sys
 import threading
@@ -23,7 +24,7 @@ from .provisioning import CorruptRecord
 
 log = logging.getLogger("sac.enrolment")
 CHILD_TIMEOUT_S = 150.0
-LOG_TAIL_LINES = 40
+LOG_TAIL_LINES = 200
 
 
 class EnrolmentBusy(ProvisionError):
@@ -37,7 +38,7 @@ class AlreadyEnrolled(ProvisionError):
 def subprocess_child(guard_ip: str, entry_key: str) -> tuple[int, str]:
     proc = subprocess.run(
         [sys.executable, "-m", "sac_controller.enroll_child", "--guard-ip", guard_ip],
-        input=entry_key + "\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        input=entry_key + "\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
         timeout=CHILD_TIMEOUT_S, check=False)
     return proc.returncode, proc.stdout
 
@@ -122,17 +123,20 @@ class Enrolment:
         return self.status()
 
     def _run(self, ip: str, key: str) -> None:
+        def redact(text: str) -> str:
+            return re.sub(re.escape(key), "******", text, flags=re.I)
+
         try:
             rc, out = self._run_child(ip, key)
-            result = _parse(rc, out)
+            result = _parse(rc, redact(out))
         except subprocess.TimeoutExpired as err:
             out = err.output.decode(errors="replace") if isinstance(err.output, bytes) else (err.output or "")
             result = {"ok": False, "stage": "timeout",
                       "error": f"No result after {CHILD_TIMEOUT_S:.0f} seconds",
-                      "log_tail": out.splitlines()[-LOG_TAIL_LINES:]}
+                      "log_tail": redact(out).splitlines()[-LOG_TAIL_LINES:]}
         except Exception as err:  # never leave the job "running"
-            result = {"ok": False, "stage": "child", "error": f"{type(err).__name__}: {err}",
-                      "log_tail": []}
+            result = {"ok": False, "stage": "child",
+                      "error": redact(f"{type(err).__name__}: {err}"), "log_tail": []}
         state = "succeeded" if result.get("ok") else "failed"
         log.info("enrolment %s at stage %s: %s", state, result.get("stage"), result.get("error"))
         with self._lock:

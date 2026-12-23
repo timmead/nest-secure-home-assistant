@@ -9,12 +9,15 @@ without a restart. Nothing in it is secret.
 from __future__ import annotations
 
 import os
+import tempfile
+import threading
 from typing import Optional
 
 from .paths import Layout
 from .provisioning import Provisioning, fsync_dir
 
 ACCOUNT_ID = "my-home"  # upstream's default NSR_ACCOUNT_ID
+_write_lock = threading.Lock()  # the refresh loop and Enrolment.start both write
 
 
 def render(record: Provisioning, guard_ip: Optional[str] = None) -> str:
@@ -33,20 +36,26 @@ def write(layout: Layout, record: Provisioning, guard_ip: Optional[str] = None) 
     """Atomically write the file if its content differs. Returns True if it changed."""
     text = render(record, guard_ip)
     path = layout.nsr_env_file
-    try:
-        if path.read_text(encoding="utf-8") == text:
-            return False
-    except FileNotFoundError:
-        pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.unlink(missing_ok=True)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o644)  # O_CREAT's mode is filtered by the umask
-    os.replace(tmp, path)
-    fsync_dir(path.parent)
-    return True
+    with _write_lock:
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return False
+        except FileNotFoundError:
+            pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".nsr.env.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, 0o644)  # mkstemp creates 0600
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+            raise
+        fsync_dir(path.parent)
+        return True

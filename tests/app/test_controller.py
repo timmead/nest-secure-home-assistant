@@ -285,3 +285,19 @@ def test_detected_drift_faults(layout, tmp_path):
     snap = c.refresh()
     assert snap["state"] == "FAULT" and "192.168.1.77" in snap["problems"][0]
     assert snap["advertise_host"] == "192.168.1.50"
+
+
+def test_env_file_written_on_provision_and_refresh(layout, tmp_path):
+    c, *_ = make(layout, tmp_path)
+    c.provision("18B430000000A001", "11223344556677")
+    assert "NSR_GUARD_NODE_ID=18b430000000a001\n" in layout.nsr_env_file.read_text()
+    layout.nsr_env_file.unlink()  # an install provisioned before 0.2.0 has no file
+    provisioning.save_guard_ip(layout, "192.168.1.159")
+    c.refresh()
+    assert "NSR_GUARD_IP=192.168.1.159\n" in layout.nsr_env_file.read_text()
+
+
+def test_no_env_file_while_unprovisioned(layout, tmp_path):
+    c, *_ = make(layout, tmp_path)
+    c.refresh()
+    assert not layout.nsr_env_file.exists()

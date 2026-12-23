@@ -10,6 +10,7 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   test -f /opt/nest-guard-enrollment/detect_enroll.py
   test -f /opt/sac/upstream/owner-service/wyse_guard_api.py
   test "$(readlink /var/lib/nest-guard-controller)" = /data/nest-guard-controller
+  test "$(readlink /etc/nest-secure-resurrection.env)" = /data/nest-guard-controller/sac/nsr.env
   for f in /usr/local/bin/owner-service-v2 /usr/local/bin/weave \
            /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so; do
     if ldd "$f" | grep -q "not found"; then echo "unresolved libs in $f"; ldd "$f"; exit 1; fi

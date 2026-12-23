@@ -59,7 +59,7 @@
 </div>
 <div id="setup" class="panel" role="group" aria-labelledby="setuptitle" hidden>
   <strong id="setuptitle">Finish setup</strong>
-  <span class="note">Saves the Guard's settings (with Home Assistant's time zone), copies its keypad secret, creates the owner, and sends the settings to the Guard in stages, stopping at the first stage the Guard does not accept. Stages it accepted stay applied. The Guard then leaves setup mode and accepts the Master Passcode at its keypad.</span>
+  <span class="note">Saves the Guard's settings (with Home Assistant's time zone), copies its keypad secret, creates the owner, and sends the settings to the Guard in stages. The first three stop at the first one the Guard does not accept; each remaining setting then goes on its own, and one the Guard does not accept is skipped. Stages it accepted stay applied. The Guard then leaves setup mode and accepts the Master Passcode at its keypad.</span>
   <ul id="setupchecklist" class="note"></ul>
   <input id="ownername" type="text" aria-label="Owner's name" placeholder="Owner's name" maxlength="32"
          autocomplete="off" autocorrect="off" spellcheck="false"

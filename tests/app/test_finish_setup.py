@@ -50,7 +50,7 @@ def enrolled(layout):
     provisioning.mark_enrolled(layout)
 
 
-ALL_NAMES = ("setup_complete", "app_keys", "passcodes", "all")
+ALL_NAMES = tuple(name for name, _ in settings_push.STAGES)
 
 
 def push_result(accepted, refused=None, detail="Guard answered 0x0000000b:0x0020"):
@@ -64,7 +64,11 @@ def push_result(accepted, refused=None, detail="Guard answered 0x0000000b:0x0020
             stages.append({"stage": name, "state": "refused", "detail": detail})
         else:
             stages.append({"stage": name, "state": "skipped", "detail": ""})
-    return {"stages": stages, "accepted": accepted, "live_after": True, "finished_at": 1}
+    complete = accepted == ALL_NAMES[-1]
+    core = accepted if accepted in ("setup_complete", "app_keys", "passcodes") else (
+        "passcodes" if accepted else None)
+    return {"stages": stages, "accepted": core, "complete": complete, "live_after": True,
+            "finished_at": 1}
 
 
 class FakePush:
@@ -81,7 +85,7 @@ class FakePush:
 
 
 def make(layout, api, tz="Australia/Sydney", push=None):
-    push = push or FakePush(push_result("all"))
+    push = push or FakePush(push_result(ALL_NAMES[-1]))
     return finish_setup.FinishSetup(layout, api, timezone=lambda: tz, spawn=lambda fn, *a: fn(*a),
                                     push_factory=lambda: push)
 
@@ -163,7 +167,7 @@ def test_one_job_at_a_time(layout):
     pending = []
     job = finish_setup.FinishSetup(layout, FakeApi(layout), timezone=lambda: "UTC",
                                    spawn=lambda fn, *a: pending.append((fn, a)),
-                                   push_factory=lambda: FakePush(push_result("all")))
+                                   push_factory=lambda: FakePush(push_result(ALL_NAMES[-1])))
     job.start("Tim", PIN)
     with pytest.raises(finish_setup.SetupBusy):
         job.start("Tim", PIN)
@@ -191,7 +195,7 @@ def test_checklist_without_a_push_result_is_unknown(layout):
 
 def test_checklist_reads_push_result(layout):
     write_files(layout)
-    write_result(layout, push_result("all"))
+    write_result(layout, push_result(ALL_NAMES[-1]))
     c = finish_setup.checklist(layout)
     assert c["config_done"] is True and c["pincodes_configured"] is True
     assert c["settings_accepted"] is True and c["settings_ack"] == "0x00000000:0x0000"
@@ -203,7 +207,7 @@ def test_checklist_reads_push_result(layout):
     assert c["settings_accepted"] is False
     assert c["settings_ack"] == "Guard answered 0x0000000b:0x0020"
 
-    write_result(layout, push_result("passcodes", refused="all"))
+    write_result(layout, push_result("passcodes", refused="time_zone"))
     c = finish_setup.checklist(layout)
     assert c["pincodes_configured"] is True and c["settings_accepted"] is False
 
@@ -243,7 +247,7 @@ def test_send_step_fails_when_nothing_accepted(layout):
 
 def test_send_step_survives_push_exception_with_type_name_only(layout):
     enrolled(layout)
-    job = make(layout, FakeApi(layout), push=FakePush(push_result("all"), boom=OSError("No space /secret/path")))
+    job = make(layout, FakeApi(layout), push=FakePush(push_result(ALL_NAMES[-1]), boom=OSError("No space /secret/path")))
     job.start("Tim", PIN)
     s = job.status()
     assert s["state"] == "failed"
@@ -264,7 +268,7 @@ def test_send_step_waits_when_an_earlier_step_failed(layout):
     enrolled(layout)
     ran = []
     job = make(layout, FakeApi(layout, fail={"settings": GuardApiError(500, "no")}),
-               push=FakePush(push_result("all"), seen=lambda: ran.append(1)))
+               push=FakePush(push_result(ALL_NAMES[-1]), seen=lambda: ran.append(1)))
     job.start("Tim", PIN)
     assert ran == [] and job.status()["steps"][3]["state"] == "pending"
 
@@ -273,7 +277,7 @@ def test_push_running_true_only_during_send(layout):
     enrolled(layout)
     seen = []
     holder = {}
-    push = FakePush(push_result("all"), seen=lambda: seen.append(holder["job"].push_running()))
+    push = FakePush(push_result(ALL_NAMES[-1]), seen=lambda: seen.append(holder["job"].push_running()))
     job = make(layout, FakeApi(layout), push=push)
     holder["job"] = job
     assert job.push_running() is False
@@ -333,7 +337,7 @@ def test_busy_reported_before_validation(layout):
     enrolled(layout)
     job = finish_setup.FinishSetup(layout, FakeApi(layout), timezone=lambda: "UTC",
                                    spawn=lambda fn, *a: None,
-                                   push_factory=lambda: FakePush(push_result("all")))
+                                   push_factory=lambda: FakePush(push_result(ALL_NAMES[-1])))
     job.start("Tim", PIN)
     with pytest.raises(finish_setup.SetupBusy):
         job.start("", "")
@@ -361,3 +365,31 @@ def test_name_containing_the_pin_is_redacted(layout):
     job = make(layout, FakeApi(layout))
     job.start(f"Tim {PIN}", PIN)
     assert PIN not in json.dumps(job.status())
+
+
+def test_partial_lists_every_optional_stage_not_accepted(layout):
+    enrolled(layout)
+    result = push_result(ALL_NAMES[-1])
+    result["complete"] = False
+    for st in result["stages"]:
+        if st["stage"] in ("time_zone", "nest_tags"):
+            st.update(state="resubscribed", detail="The Guard restarted its connection instead of answering")
+    job = make(layout, FakeApi(layout), push=FakePush(result))
+    job.start("Tim", PIN)
+    s = job.status()
+    assert s["state"] == "partial"
+    assert s["steps"][3]["detail"] == (
+        "passcodes accepted; time_zone: The Guard restarted its connection instead of answering; "
+        "nest_tags: The Guard restarted its connection instead of answering")
+    write_result(layout, result)  # the real push writes its result file
+    c = finish_setup.checklist(layout)
+    assert c["pincodes_configured"] is True and c["settings_accepted"] is False
+    assert c["settings_ack"] == "The Guard restarted its connection instead of answering"
+
+
+def test_checklist_reads_a_0_3_3_result(layout):
+    write_files(layout)
+    write_result(layout, {"stages": [{"stage": "all", "state": "accepted", "detail": ""}],
+                          "accepted": "all", "live_after": None})
+    c = finish_setup.checklist(layout)
+    assert c["settings_accepted"] is True and c["pincodes_configured"] is True

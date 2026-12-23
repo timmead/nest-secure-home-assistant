@@ -16,6 +16,7 @@
   input { font: inherit; padding: 6px 8px; } button { font: inherit; padding: 6px 12px; width: max-content; }
   .note { color: #6b7280; font-size: 13px; }
   pre { background: #f3f4f6; padding: 8px; overflow-x: auto; font-size: 12px; }
+  .masked { -webkit-text-security: disc; }
 </style>
 </head>
 <body>
@@ -41,8 +42,15 @@
 <form id="enrol" hidden>
   <strong>Enrol the Guard</strong>
   <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list; reserve it there.</span>
-  <input name="guard_ip" placeholder="Guard IP address, e.g. 192.168.1.50" required autocomplete="off">
-  <input name="entry_key" type="password" placeholder="Entry Key (6 characters, back of the Guard)" required autocomplete="off" maxlength="6">
+  <!-- Not a password-type field: Safari ignores autocomplete="off" on password fields and
+       offers saved logins, treating the IP field as the username. The Entry Key is
+       a one-off device code, so it is a plain text field masked with CSS. -->
+  <input name="guard_ip" type="text" inputmode="decimal" placeholder="Guard IP address, e.g. 192.168.1.50" required
+         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+  <input name="entry_key" type="text" class="masked" placeholder="Entry Key (6 characters, back of the Guard)" required
+         maxlength="6" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"
+         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
   <span class="note">The Entry Key is sent to the Guard once and never stored.</span>
   <button type="submit">Enrol</button>
   <span id="enrolresult" class="note"></span>

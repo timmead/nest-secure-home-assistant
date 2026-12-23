@@ -50,8 +50,9 @@ class GuardApi:
         except (OSError, ValueError, http.client.HTTPException) as err:
             raise GuardApiError(0, f"The Guard API is not reachable ({type(err).__name__})") from None
 
-    def put_settings(self, timezone_name: str) -> dict:
-        return self._call("PUT", "/api/v1/settings", {"timezone_name": timezone_name})
+    def put_settings(self, timezone_name: Optional[str]) -> dict:
+        body = {} if timezone_name is None else {"timezone_name": timezone_name}
+        return self._call("PUT", "/api/v1/settings", body)
 
     def sync_fabric_secret(self) -> dict:
         return self._call("POST", "/sac/v1/fabric-secret/sync", {}, timeout=SYNC_TIMEOUT_S)

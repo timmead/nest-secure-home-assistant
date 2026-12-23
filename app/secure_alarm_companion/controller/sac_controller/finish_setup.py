@@ -39,9 +39,14 @@ def _read_json(path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_SECRET = re.compile(r"[0-9a-f]{72}")
+_ACK_OK = "0x00000000:0x0000"
+
+
 def _has_owner(users: Any) -> bool:
     return isinstance(users, list) and any(
-        isinstance(u, dict) and str(u.get("role", "")).lower() == "owner" for u in users)
+        isinstance(u, dict) and (str(u.get("role", "")).lower() == "owner" or u.get("dict_key") == 1)
+        for u in users)
 
 
 def checklist(layout: Layout) -> dict:
@@ -51,23 +56,33 @@ def checklist(layout: Layout) -> dict:
     secret = settings.get("fabric_secret_hex")
     ack = (f"{push['ack_profile']}:{push['ack_code']}"
            if "ack_profile" in push and "ack_code" in push else None)
+    accepted = None if ack is None else ack == _ACK_OK
+    fabric_secret = isinstance(secret, str) and _SECRET.fullmatch(secret) is not None
+    owner = _has_owner(settings.get("users"))
     return {
         "settings_saved": layout.settings_file.exists(),
-        "fabric_secret": isinstance(secret, str) and len(secret) == 72,
-        "owner": _has_owner(settings.get("users")),
-        "config_done": push.get("config_done") if "config_done" in push else None,
-        "pincodes_configured": push.get("pincodes_configured") if "pincodes_configured" in push else None,
+        "fabric_secret": fabric_secret,
+        "owner": owner,
+        "settings_accepted": accepted,
+        "config_done": accepted,
+        "pincodes_configured": None if accepted is None else (accepted and fabric_secret and owner),
         "settings_ack": ack,
     }
 
 
-def _validate(owner_name: str, pin: str) -> tuple[str, str]:
+def _validate(owner_name: str, pin: str, owner_exists: bool = False) -> tuple[str, str]:
     name = owner_name.strip()
+    if owner_exists and not pin.strip():
+        return name, ""
     if not 1 <= len(name) <= 32:
         raise InvalidRequest("Enter the owner's name (up to 32 characters)")
     if not _PIN.fullmatch(pin.strip()):
         raise InvalidRequest("The Master Passcode is 4 to 8 digits")
     return name, pin.strip()
+
+
+def _redact(detail: str, pin: str) -> str:
+    return re.sub(re.escape(pin), "****", detail) if pin else detail
 
 
 class FinishSetup:
@@ -87,12 +102,12 @@ class FinishSetup:
         return job
 
     def start(self, owner_name: str, pin: str) -> dict:
-        name, pin = _validate(owner_name, pin)
-        if provisioning.load(self._layout) is None or not self._layout.enrolled_file.exists():
-            raise NotReady("Enrol the Guard first")
         with self._lock:
             if self._job["state"] == "running":
                 raise SetupBusy("Setup is already running")
+            name, pin = _validate(owner_name, pin, checklist(self._layout)["owner"])
+            if provisioning.load(self._layout) is None or not self._layout.enrolled_file.exists():
+                raise NotReady("Enrol the Guard first")
             self._job = {"state": "running",
                          "steps": [{"name": n, "state": "pending", "detail": ""} for n in STEPS]}
         log.info("finish setup started")
@@ -105,9 +120,9 @@ class FinishSetup:
 
     def _step(self, index: int, name: str, pin: str) -> None:
         if STEPS[index] == "settings":
-            tz = self._timezone() or "UTC"
+            tz = self._timezone() or None
             self._api.put_settings(tz)
-            self._set(index, "done", f"Time zone {tz}")
+            self._set(index, "done", f"Time zone {tz}" if tz else "Time zone unchanged")
         elif STEPS[index] == "fabric_secret":
             if checklist(self._layout)["fabric_secret"]:
                 self._set(index, "skipped", "Already synced")
@@ -127,10 +142,10 @@ class FinishSetup:
             try:
                 self._step(index, name, pin)
             except GuardApiError as err:
-                self._set(index, "failed", err.message)
+                self._set(index, "failed", _redact(err.message, pin))
                 state = "failed"
             except Exception as err:  # never leave the job "running"
-                self._set(index, "failed", f"{type(err).__name__}: {err}")
+                self._set(index, "failed", _redact(f"{type(err).__name__}: {err}", pin))
                 state = "failed"
             if state == "failed":
                 log.info("finish setup failed at %s", STEPS[index])

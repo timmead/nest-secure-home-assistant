@@ -50,6 +50,9 @@ def test_calls_carry_token_and_bodies(fake):
     assert api.sync_fabric_secret()["ok"] is True
     assert seen[0] == ("PUT", "/api/v1/settings", "Bearer tok", {"timezone_name": "Australia/Sydney"})
     assert seen[1][3] == {"name": "Tim", "pin": "1234", "role": "Owner"}
+    routes[("PUT", "/api/v1/settings")] = (200, {})
+    api.put_settings(None)
+    assert seen[-1][3] == {}
 
 
 def test_http_error_carries_upstream_message(fake):

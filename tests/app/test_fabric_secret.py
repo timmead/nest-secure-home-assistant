@@ -148,3 +148,31 @@ def test_sync_unparseable_child_output(serve, layout):
     base, token = serve(lambda ip, node: (-11, "Segmentation fault\n"))
     status, body = post(base + "/sac/v1/fabric-secret/sync", token)
     assert status == 502 and "-11" in body["error"]
+
+
+def test_sync_rejects_ok_without_secret(serve, layout):
+    enrolled(layout, {"version": 1})
+    base, token = serve(lambda ip, node: (0, json.dumps({"ok": True})))
+    status, body = post(base + "/sac/v1/fabric-secret/sync", token)
+    assert status == 502 and body == {"error": "The Guard returned an invalid fabric secret"}
+    assert json.loads(layout.settings_file.read_text()) == {"version": 1}
+
+
+def test_sync_rejects_non_hex_secret(serve, layout):
+    enrolled(layout, {"version": 1})
+    base, token = serve(lambda ip, node: (0, json.dumps({"ok": True, "fabric_secret_hex": "zz" * 36})))
+    status, body = post(base + "/sac/v1/fabric-secret/sync", token)
+    assert status == 502 and "zz" not in json.dumps(body)
+    assert json.loads(layout.settings_file.read_text()) == {"version": 1}
+
+
+def test_sync_runner_exception_is_500_json(serve, layout):
+    enrolled(layout, {"version": 1})
+
+    def runner(ip, node):
+        raise OSError("no exec")
+
+    base, token = serve(runner)
+    status, body = post(base + "/sac/v1/fabric-secret/sync", token)
+    assert status == 500 and body == {"error": "OSError"}
+    assert json.loads(layout.settings_file.read_text()) == {"version": 1}

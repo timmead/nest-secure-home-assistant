@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from http import HTTPStatus
@@ -100,17 +101,26 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                                 {"error": "Save the Guard's settings before syncing its fabric secret"})
                 return
             try:
-                rc, out = fabric_secret_runner(guard_ip, record.guard_node_id)
-                result = _child_result(rc, out)
-            except subprocess.TimeoutExpired:
-                result = {"ok": False, "error": f"No result after {FABRIC_SECRET_TIMEOUT_S:.0f} seconds"}
-            if not result.get("ok"):
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(result.get("error"))})
+                try:
+                    rc, out = fabric_secret_runner(guard_ip, record.guard_node_id)
+                    result = _child_result(rc, out)
+                except subprocess.TimeoutExpired:
+                    result = {"ok": False, "error": f"No result after {FABRIC_SECRET_TIMEOUT_S:.0f} seconds"}
+                if not result.get("ok"):
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(result.get("error"))})
+                    return
+                secret = str(result.get("fabric_secret_hex", ""))
+                if not re.fullmatch(r"[0-9a-f]{72}", secret):
+                    self._send_json(HTTPStatus.BAD_GATEWAY,
+                                    {"error": "The Guard returned an invalid fabric secret"})
+                    return
+                with ctx._settings_lock:
+                    raw = api.load_settings_raw(layout.settings_file)
+                    raw["fabric_secret_hex"] = secret
+                    api._atomic_write_json(layout.settings_file, raw, 0o600)
+            except Exception as exc:  # never include the secret or the message
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
                 return
-            with ctx._settings_lock:
-                raw = api.load_settings_raw(layout.settings_file)
-                raw["fabric_secret_hex"] = result["fabric_secret_hex"]
-                api._atomic_write_json(layout.settings_file, raw, 0o600)
             self._send_json(HTTPStatus.OK, {"ok": True, "fabric_secret_configured": True})
 
         def do_GET(self) -> None:  # noqa: N802

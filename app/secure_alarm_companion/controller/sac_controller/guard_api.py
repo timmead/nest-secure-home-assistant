@@ -1,0 +1,87 @@
+"""Minimal client for upstream's local Guard API, and the Supervisor time zone.
+
+The controller writes Guard settings only through the Guard API, so upstream's
+settings lock serialises every write. Request bodies may carry a passcode; they
+are never logged.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import logging
+import urllib.error
+import urllib.request
+from typing import Any, Callable, Optional
+
+log = logging.getLogger("sac.guard_api")
+SUPERVISOR_INFO_URL = "http://supervisor/info"
+SYNC_TIMEOUT_S = 120.0
+
+
+class GuardApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+class GuardApi:
+    def __init__(self, base_url: str, token_reader: Callable[[], str], *, timeout: float = 10.0):
+        self._base = base_url.rstrip("/")
+        self._token = token_reader
+        self._timeout = timeout
+
+    def _call(self, method: str, path: str, body: Optional[dict] = None,
+              timeout: Optional[float] = None) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self._base + path, data=data, method=method)
+        req.add_header("Authorization", f"Bearer {self._token()}")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self._timeout) as resp:
+                return json.loads(resp.read() or b"null")
+        except urllib.error.HTTPError as err:
+            with err:
+                try:
+                    message = str(json.loads(err.read()).get("error") or err.reason)
+                except (ValueError, AttributeError):
+                    message = str(err.reason)
+            raise GuardApiError(err.code, message) from None
+        except (OSError, ValueError, http.client.HTTPException) as err:
+            raise GuardApiError(0, f"The Guard API is not reachable ({type(err).__name__})") from None
+
+    def put_settings(self, timezone_name: str) -> dict:
+        return self._call("PUT", "/api/v1/settings", {"timezone_name": timezone_name})
+
+    def sync_fabric_secret(self) -> dict:
+        return self._call("POST", "/sac/v1/fabric-secret/sync", {}, timeout=SYNC_TIMEOUT_S)
+
+    def list_users(self) -> list[dict]:
+        users = (self._call("GET", "/api/v1/users") or {}).get("users")
+        return users if isinstance(users, list) else []
+
+    def create_user(self, name: str, pin: str, role: str) -> dict:
+        return self._call("POST", "/api/v1/users", {"name": name, "pin": pin, "role": role})
+
+    def status(self) -> dict:
+        result = self._call("GET", "/api/v1/status")
+        return result if isinstance(result, dict) else {}
+
+
+def fetch_timezone(supervisor_token: Optional[str], *, url: str = SUPERVISOR_INFO_URL,
+                   timeout: float = 5) -> Optional[str]:
+    """Home Assistant's IANA time zone from the Supervisor, or None."""
+    if not supervisor_token:
+        return None
+    req = urllib.request.Request(url)
+    req.add_header("Authorization", f"Bearer {supervisor_token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read())
+    except (OSError, ValueError, http.client.HTTPException) as err:
+        if isinstance(err, urllib.error.HTTPError):
+            err.close()
+        log.warning("cannot read the time zone from the Supervisor: %s", type(err).__name__)
+        return None
+    tz = ((body or {}).get("data") or {}).get("timezone") if isinstance(body, dict) else None
+    return tz if isinstance(tz, str) and tz else None

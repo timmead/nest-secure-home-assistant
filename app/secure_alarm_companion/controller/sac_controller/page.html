@@ -130,17 +130,6 @@ $("enrolbutton").addEventListener("click", enrol);
 for (const id of ["guardaddr", "guardcode"]) {
   $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); enrol(); } });
 }
-  e.target.elements.entry_key.value = "";
-  try {
-    const r = await fetch("controller/v1/enrol", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
-    });
-    const body = await r.json();
-    if (r.ok) renderEnrol(body); else $("enrolresult").textContent = body.error;
-  } catch (err) {
-    $("enrolresult").textContent = "Could not reach the app. Try again.";
-  }
-});
 pollEnrol();
 load(); setInterval(load, 5000);
 </script>

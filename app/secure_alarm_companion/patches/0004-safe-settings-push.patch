@@ -354,7 +354,7 @@ index 1f1c476..7d7a730 100644
 +    pushEc->EncryptionType = gLiveState.encType;
 +    pushEc->OnMessageReceived = HandleWdmSettingsPushAck;
 +    pushEc->OnResponseTimeout = HandleWdmSettingsPushTimeout;
-+    pushEc->ResponseTimeout = 5000U;
++    pushEc->ResponseTimeout = 30000U;
 +    gPendingPushPart = part;
 +    if (gLiveState.settingsComplete)
 +    {

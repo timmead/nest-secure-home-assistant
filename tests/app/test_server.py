@@ -7,6 +7,7 @@ import urllib.request
 
 import pytest
 
+from sac_controller import enrolment as enrolment_mod
 from sac_controller.controller import Controller
 from sac_controller.options import Options
 from sac_controller.server import make_server
@@ -20,14 +21,15 @@ TOKEN = "t" * 64
 def serve(layout, tmp_path):
     servers = []
 
-    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None):
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
                        stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
                        read_tunnel=lambda: "", api_health=lambda: None,
                        detect_host=lambda: detected)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
-                          ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset())
+                          ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset(),
+                          enrolment=enrol)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
@@ -169,3 +171,62 @@ def test_provision_with_mismatched_host_is_409(serve):
     assert status == 400 and "advertise_host must be a string" in json.loads(text)["error"]
     status, _, text = call(url, "POST", {**body, "advertise_host": "192.168.1.50"})
     assert status == 200 and json.loads(text)["advertise_host"] == "192.168.1.50"
+
+
+class FakeEnrolment:
+    def __init__(self, error=None):
+        self.error, self.calls = error, []
+
+    def start(self, guard_ip, entry_key):
+        self.calls.append((guard_ip, entry_key))
+        if self.error:
+            raise self.error
+        return {"state": "running", "guard_ip": guard_ip, "started_at": 1.0}
+
+    def status(self):
+        return {"state": "idle"}
+
+
+def test_enrol_post_starts_job(serve):
+    fake = FakeEnrolment()
+    base = serve(ingress=True, enrol=fake)
+    status, _, body = call(base + "/controller/v1/enrol", "POST",
+                           {"guard_ip": "192.168.1.159", "entry_key": "AB12CD"})
+    assert status == 202 and json.loads(body)["state"] == "running"
+    assert fake.calls == [("192.168.1.159", "AB12CD")]
+    assert "AB12CD" not in body
+
+
+def test_enrol_get_status(serve):
+    status, _, body = call(serve(ingress=True, enrol=FakeEnrolment()) + "/controller/v1/enrol")
+    assert status == 200 and json.loads(body) == {"state": "idle"}
+
+
+def test_enrol_is_ingress_only(serve):
+    base = serve(ingress=False, enrol=FakeEnrolment())
+    assert call(base + "/controller/v1/enrol", "POST", {"guard_ip": "x", "entry_key": "y"},
+                token=TOKEN)[0] == 403
+    assert call(base + "/controller/v1/enrol", token=TOKEN)[0] == 403
+
+
+def test_enrol_error_status_passes_through(serve):
+    base = serve(ingress=True, enrol=FakeEnrolment(enrolment_mod.EnrolmentBusy("busy")))
+    status, _, body = call(base + "/controller/v1/enrol", "POST",
+                           {"guard_ip": "192.168.1.159", "entry_key": "AB12CD"})
+    assert status == 409 and json.loads(body) == {"error": "busy"}
+
+
+@pytest.mark.parametrize("payload", [[], {"guard_ip": "192.168.1.159"}, {"guard_ip": 1, "entry_key": "AB12CD"}])
+def test_enrol_rejects_bad_body(serve, payload):
+    fake = FakeEnrolment()
+    status, _, _ = call(serve(ingress=True, enrol=fake) + "/controller/v1/enrol", "POST", payload)
+    assert status == 400 and fake.calls == []
+
+
+def test_enrol_absent_without_enrolment(serve):
+    assert call(serve(ingress=True) + "/controller/v1/enrol")[0] == 404
+
+
+def test_page_has_enrol_form(serve):
+    _, _, body = call(serve(ingress=True) + "/")
+    assert 'id="enrol"' in body and 'type="password"' in body and 'autocomplete="off"' in body

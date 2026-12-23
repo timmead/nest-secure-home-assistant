@@ -25,7 +25,7 @@ class ControllerHTTPServer(ThreadingHTTPServer):
 
 
 def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
-                ingress_peers: frozenset = INGRESS_PEERS) -> ControllerHTTPServer:
+                ingress_peers: frozenset = INGRESS_PEERS, enrolment=None) -> ControllerHTTPServer:
     page = resources.files("sac_controller").joinpath("page.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -70,46 +70,74 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 if not (self._ingress() or self._bearer_ok()):
                     return self._json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized"})
                 return self._json(HTTPStatus.OK, controller.snapshot())
+            if path == "/controller/v1/enrol" and enrolment is not None:
+                if not self._ingress():
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                return self._json(HTTPStatus.OK, enrolment.status())
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
-        def do_POST(self) -> None:  # noqa: N802
-            path = urlparse(self.path).path
-            if path != "/controller/v1/provision":
-                return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            if not self._ingress():
-                return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+        _INVALID = object()
+
+        def _read_json(self):
+            """The request body as JSON, or _INVALID after an error response was sent."""
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
-                return self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected application/json"})
+                self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected application/json"})
+                return self._INVALID
             try:
                 length = int(self.headers.get("Content-Length") or "0")
             except ValueError:
                 length = -1
             if length < 0:
                 self.close_connection = True
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+                return self._INVALID
             if length > MAX_BODY:
                 self.close_connection = True
-                return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Body too large"})
-            # Only the parse is inside "except ValueError": nothing the controller
-            # raises may be reported as a malformed body.
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Body too large"})
+                return self._INVALID
             try:
-                body = json.loads(self.rfile.read(length) or b"null")
+                return json.loads(self.rfile.read(length) or b"null")
             except OSError:  # the client stalled past the socket timeout
                 self.close_connection = True
-                return self._json(HTTPStatus.REQUEST_TIMEOUT, {"error": "Request timed out"})
+                self._json(HTTPStatus.REQUEST_TIMEOUT, {"error": "Request timed out"})
             except ValueError:
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
+            return self._INVALID
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            routes = {"/controller/v1/provision": self._provision}
+            if enrolment is not None:
+                routes["/controller/v1/enrol"] = self._enrol
+            route = routes.get(path)
+            if route is None:
+                return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            if not self._ingress():
+                return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+            body = self._read_json()
+            if body is self._INVALID:
+                return None
+            # Nothing the controller raises may be reported as a malformed body.
             try:
                 if not isinstance(body, dict):
                     raise InvalidRequest("Body must be a JSON object")
-                node, fabric = body.get("guard_node_id"), body.get("fabric_id")
-                if not isinstance(node, str) or not isinstance(fabric, str):
-                    raise InvalidRequest("guard_node_id and fabric_id are required strings")
-                host = body.get("advertise_host")
-                if host is not None and not isinstance(host, str):
-                    raise InvalidRequest("advertise_host must be a string")
-                return self._json(HTTPStatus.OK, controller.provision(node, fabric, advertise_host=host))
+                return route(body)
             except ProvisionError as err:
                 return self._json(err.status, {"error": str(err)})
+
+        def _provision(self, body: dict) -> None:
+            node, fabric = body.get("guard_node_id"), body.get("fabric_id")
+            if not isinstance(node, str) or not isinstance(fabric, str):
+                raise InvalidRequest("guard_node_id and fabric_id are required strings")
+            host = body.get("advertise_host")
+            if host is not None and not isinstance(host, str):
+                raise InvalidRequest("advertise_host must be a string")
+            self._json(HTTPStatus.OK, controller.provision(node, fabric, advertise_host=host))
+
+        def _enrol(self, body: dict) -> None:
+            ip, key = body.get("guard_ip"), body.get("entry_key")
+            if not isinstance(ip, str) or not isinstance(key, str):
+                raise InvalidRequest("guard_ip and entry_key are required strings")
+            self._json(HTTPStatus.ACCEPTED, enrolment.start(ip, key))
 
     return ControllerHTTPServer((host, port), Handler)

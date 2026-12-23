@@ -15,6 +15,7 @@
   form { margin-top: 24px; display: grid; gap: 8px; max-width: 360px; }
   input { font: inherit; padding: 6px 8px; } button { font: inherit; padding: 6px 12px; width: max-content; }
   .note { color: #6b7280; font-size: 13px; }
+  pre { background: #f3f4f6; padding: 8px; overflow-x: auto; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -37,6 +38,16 @@
   <button type="submit">Provision</button>
   <span id="result" class="note"></span>
 </form>
+<form id="enrol" hidden>
+  <strong>Enrol the Guard</strong>
+  <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list; reserve it there.</span>
+  <input name="guard_ip" placeholder="Guard IP address, e.g. 192.168.1.50" required autocomplete="off">
+  <input name="entry_key" type="password" placeholder="Entry Key (6 characters, back of the Guard)" required autocomplete="off" maxlength="6">
+  <span class="note">The Entry Key is sent to the Guard once and never stored.</span>
+  <button type="submit">Enrol</button>
+  <span id="enrolresult" class="note"></span>
+  <details id="enroldetails" hidden><summary>Details</summary><pre id="enrollog"></pre></details>
+</form>
 <p class="note">Not affiliated with Google. "Nest" names identify the supported hardware only.</p>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -53,6 +64,7 @@ function render(s) {
   window.currentHost = s.advertise_host;
   $("connected").textContent = s.guard_connected ? "yes" : "no";
   $("version").textContent = s.version; $("provision").hidden = s.state !== "UNPROVISIONED";
+  $("enrol").hidden = s.state !== "PROVISIONED";
 }
 async function load() {
   const r = await fetch("controller/v1/state", { cache: "no-store" });
@@ -71,6 +83,34 @@ $("provision").addEventListener("submit", async (e) => {
   $("result").textContent = r.ok ? "" : body.error;
   if (r.ok) render(body);
 });
+function renderEnrol(j) {
+  const btn = $("enrol").querySelector("button");
+  btn.disabled = j.state === "running";
+  const text = { idle: "", running: "Enrolling… this can take two minutes.",
+                 succeeded: "Enrolled. The Guard should connect within a minute.",
+                 failed: "Enrolment failed" + (j.result && j.result.stage ? ` at step "${j.result.stage}"` : "")
+                         + (j.result && j.result.error ? `: ${j.result.error}` : ".") }[j.state] || "";
+  $("enrolresult").textContent = text;
+  $("enroldetails").hidden = !j.result;
+  if (j.result) $("enrollog").textContent = JSON.stringify(j.result, null, 2);
+  if (j.state === "running") setTimeout(pollEnrol, 2000);
+}
+async function pollEnrol() {
+  const r = await fetch("controller/v1/enrol", { cache: "no-store" });
+  if (r.ok) renderEnrol(await r.json());
+}
+$("enrol").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const r = await fetch("controller/v1/enrol", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ guard_ip: f.get("guard_ip"), entry_key: f.get("entry_key") }),
+  });
+  e.target.elements.entry_key.value = "";
+  const body = await r.json();
+  if (r.ok) renderEnrol(body); else $("enrolresult").textContent = body.error;
+});
+pollEnrol();
 load(); setInterval(load, 5000);
 </script>
 </body>

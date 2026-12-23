@@ -244,3 +244,10 @@ def test_empty_passcode_rejected_without_owner(layout):
     enrolled(layout)
     with pytest.raises(InvalidRequest):
         make(layout, FakeApi(layout)).start("Tim", "")
+
+
+def test_name_containing_the_pin_is_redacted(layout):
+    enrolled(layout)
+    job = make(layout, FakeApi(layout))
+    job.start(f"Tim {PIN}", PIN)
+    assert PIN not in json.dumps(job.status())

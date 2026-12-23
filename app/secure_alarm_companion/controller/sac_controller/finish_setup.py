@@ -134,7 +134,7 @@ class FinishSetup:
                 self._set(index, "skipped", "An owner already exists")
             else:
                 self._api.create_user(name, pin, OWNER_ROLE)
-                self._set(index, "done", f"Created {name}")
+                self._set(index, "done", _redact(f"Created {name}", pin))
 
     def _run(self, name: str, pin: str) -> None:
         state = "succeeded"

@@ -229,4 +229,6 @@ def test_enrol_absent_without_enrolment(serve):
 
 def test_page_has_enrol_form(serve):
     _, _, body = call(serve(ingress=True) + "/")
-    assert 'id="enrol"' in body and 'type="password"' in body and 'autocomplete="off"' in body
+    assert 'id="enrol"' in body and 'class="masked"' in body and 'autocomplete="off"' in body
+    # A password field makes Safari offer saved logins whatever autocomplete says.
+    assert 'type="password"' not in body

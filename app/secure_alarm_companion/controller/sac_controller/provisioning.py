@@ -1,6 +1,7 @@
 """The provisioning record: which Guard and fabric this app serves."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -84,3 +85,16 @@ def save(layout: Layout, record: Provisioning) -> None:
 def mark_enrolled(layout: Layout) -> None:
     write_private_json(layout.enrolled_file,
                        {"enrolled_at": datetime.now(timezone.utc).isoformat()})
+
+
+def save_guard_ip(layout: Layout, ip: str) -> None:
+    write_private_json(layout.guard_file, {"guard_ip": ip})
+
+
+def load_guard_ip(layout: Layout) -> str | None:
+    """The Guard's LAN address from the last enrolment attempt, or None."""
+    try:
+        raw = json.loads(layout.guard_file.read_text(encoding="utf-8"))
+        return str(ipaddress.IPv4Address(raw["guard_ip"]))
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        return None

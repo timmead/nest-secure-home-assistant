@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from . import __version__, provisioning, staging
+from . import __version__, nsr_env, provisioning, staging
 from .host_address import HostChoice, HostResolver
 from .lifecycle import State, derive_state, tunnel_problems
 from .options import Options, advertise_host_problem
@@ -97,6 +97,7 @@ class Controller:
                 raise ProvisionFailed(str(err) or type(err).__name__) from None
             # Written last: the roles start as soon as this record exists.
             provisioning.save(self._layout, Provisioning(node, fabric, host))
+            self._write_env(Provisioning(node, fabric, host))
             self._provisioned_at = self._clock()
             log.info("provisioned guard=%s fabric=%s host=%s", node, fabric, host)
         return self.refresh()
@@ -111,6 +112,8 @@ class Controller:
             except CorruptRecord as err:
                 record, corrupt = None, _corrupt_message(err)
             staged = staging.is_staged(self._layout)
+            if record is not None:
+                self._write_env(record)
             if record is not None and self._provisioned_at is None:
                 self._provisioned_at = self._clock()  # provisioned before this boot
             check_tunnel = (record is not None and staged and self._provisioned_at is not None
@@ -161,3 +164,10 @@ class Controller:
             if self._snapshot is None:
                 return self.refresh()
             return dict(self._snapshot)
+
+    def _write_env(self, record: Provisioning) -> None:
+        try:
+            if nsr_env.write(self._layout, record, provisioning.load_guard_ip(self._layout)):
+                log.info("wrote %s", self._layout.nsr_env_file)
+        except OSError as err:
+            log.error("cannot write %s: %s", self._layout.nsr_env_file, err)

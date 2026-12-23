@@ -124,6 +124,9 @@ COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /op
 COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
 # Upstream's hard-coded data root resolves into the app's /data volume.
 RUN ln -s /data/nest-guard-controller /var/lib/nest-guard-controller
+# Upstream's enrolment scripts read the Guard's IDs from this file; the
+# controller writes it into /data (sac_controller/nsr_env.py).
+RUN ln -s /data/nest-guard-controller/sac/nsr.env /etc/nest-secure-resurrection.env
 
 COPY app/secure_alarm_companion/controller/sac_controller /opt/sac/controller/sac_controller
 COPY app/secure_alarm_companion/rootfs/ /

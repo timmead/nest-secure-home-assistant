@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import discovery, host_address, staging
 from .controller import Controller
+from .enrolment import Enrolment
 from .init_data import read_token
 from .options import DEFAULT_OPTIONS_FILE, load_options
 from .paths import Layout
@@ -78,7 +79,8 @@ def main() -> int:
         detect_host=detect_host,
     )
     token = partial(read_token, layout.token_file)
-    server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token)
+    server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
+                         enrolment=Enrolment(layout))
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
     if supervisor_token:

@@ -82,6 +82,15 @@ class Layout:
     def enrolled_file(self) -> Path:
         return self.sac_dir / "enrolled.json"
 
+    @property
+    def nsr_env_file(self) -> Path:
+        # /etc/nest-secure-resurrection.env is a symlink to this file (Dockerfile).
+        return self.sac_dir / "nsr.env"
+
+    @property
+    def guard_file(self) -> Path:
+        return self.sac_dir / "guard.json"
+
     def role_dir(self, role: str) -> Path:
         if role not in ROLES:
             raise ValueError(f"unknown role {role!r}")

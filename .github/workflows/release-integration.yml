@@ -1,0 +1,37 @@
+name: Release integration
+# HACS offers integration updates only through GitHub releases. When the
+# integration's manifest version on main has no release yet, publish one
+# (tag v<version>) with notes from docs/integration-changelog.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/secure_alarm_companion/manifest.json
+      - docs/integration-changelog.md
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: meta
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("custom_components/secure_alarm_companion/manifest.json"))["version"])')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "integration $VERSION is already released"; exit 0
+          fi
+          scripts/integration-release-notes.sh "$VERSION" > notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" \
+            --title "Integration $VERSION" --notes-file notes.md

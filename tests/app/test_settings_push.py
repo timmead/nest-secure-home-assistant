@@ -221,3 +221,126 @@ def test_remove_gateway_file(layout):
     sp.write_gateway_file(layout, {"a": 1}, None, 5)
     assert json.loads(layout.gateway_settings_file.read_text()) == {"a": 1, "version": 5}
     assert sp.remove_gateway_file(layout) is True
+
+
+def test_gateway_file_key_order_puts_our_keys_first(layout):
+    sp.write_gateway_file(layout, {"users": [{"version": 9}], "version": 1, "sac_push_traits": "x"}, "00001401", 5)
+    text = layout.gateway_settings_file.read_text()
+    assert text.index('"version"') < text.index('"users"')
+    assert text.index('"sac_push_traits"') < text.index('"users"')
+    assert text.count('"sac_push_traits"') == 1
+    assert json.loads(text)["version"] == 5
+
+
+def test_write_gateway_file_without_traits_has_version_first(layout):
+    sp.write_gateway_file(layout, {"users": [], "version": 1}, None, 7)
+    text = layout.gateway_settings_file.read_text()
+    assert text.index('"version"') < text.index('"users"') and "sac_push_traits" not in text
+
+
+def test_safe_cleanup_swallows_errors(layout, monkeypatch, caplog):
+    def boom(layout):
+        raise PermissionError("secret path")
+    monkeypatch.setattr(sp, "remove_gateway_file", boom)
+    assert sp.safe_cleanup(layout, lambda: False) is False
+    assert "PermissionError" in caplog.text and "secret path" not in caplog.text
+
+
+def test_cleanup_rechecks_push_running_under_the_lock(layout):
+    layout.sac_dir.mkdir(parents=True, exist_ok=True)
+    layout.gateway_settings_file.write_text("{}")
+    answers = iter([False, True])
+    assert sp.cleanup_gateway_file(layout, lambda: next(answers)) is False
+    assert layout.gateway_settings_file.exists()
+
+
+def test_clear_gateway_leftovers(layout):
+    sp.clear_gateway_leftovers(layout)  # nothing there: no error
+    layout.sac_dir.mkdir(parents=True, exist_ok=True)
+    layout.gateway_settings_file.write_text("{}")
+    stale = layout.sac_dir / ".gateway-settings.json.abc123"
+    stale.write_text("{}")
+    other = layout.sac_dir / "keep.json"
+    other.write_text("{}")
+    sp.clear_gateway_leftovers(layout)
+    assert not layout.gateway_settings_file.exists() and not stale.exists() and other.exists()
+
+
+def test_gateway_file_removed_when_the_write_raises(layout, monkeypatch):
+    g = FakeGuard(layout)
+    real = sp.write_gateway_file
+
+    def boom(*a, **k):
+        real(*a, **k)  # the file lands, then the step blows up
+        raise RuntimeError("disk")
+    monkeypatch.setattr(sp, "write_gateway_file", boom)
+    with pytest.raises(RuntimeError):
+        g.push()
+    assert not layout.gateway_settings_file.exists()
+
+
+def test_gateway_file_removed_when_the_verdict_wait_raises(layout, monkeypatch):
+    g = FakeGuard(layout)
+
+    def boom(self, version):
+        raise RuntimeError("wait")
+    monkeypatch.setattr(SettingsPush, "_await_verdict", boom)
+    with pytest.raises(RuntimeError):
+        g.push()
+    assert not layout.gateway_settings_file.exists()
+
+
+def test_fchmod_failure_does_not_leak_the_fd(layout, monkeypatch):
+    def boom(fd, mode):
+        raise OSError("no")
+    monkeypatch.setattr(os, "fchmod", boom)
+    before = len(os.listdir("/dev/fd"))
+    with pytest.raises(OSError):
+        sp.write_gateway_file(layout, {"a": 1}, None, 1)
+    assert len(os.listdir("/dev/fd")) == before
+    assert not layout.gateway_settings_file.exists()
+    assert list(layout.sac_dir.glob(".gateway-settings.json.*")) == []
+
+
+def test_is_live_since_requires_newer_notify_or_keepalive():
+    now = T0
+    st = {"counter_sub_confirmed": True, "last_notify_utc": iso(now - 50),
+          "subscribed_at_utc": iso(now - 5)}
+    assert is_live(st, now) is True
+    assert is_live(st, now, since=now - 10) is False
+    st["last_keepalive_utc"] = iso(now - 2)
+    assert is_live(st, now, since=now - 10) is True
+
+
+def _rollback_guard(layout, monkeypatch, keepalive_after):
+    """Confirmed subscription whose newest traffic predates the rollback."""
+    monkeypatch.setattr(sp, "RECOVER_WAIT_S", 40)
+    g = FakeGuard(layout, respond=lambda tr, v, age: ("complete", ("0x0000000b", "0x0020")))
+    base = g.read_state
+    mark = {}
+
+    def read_state():
+        st = base()
+        if "t" in mark:  # after the rollback began
+            st["last_notify_utc"] = iso(mark["t"] - 30)
+            if keepalive_after is not None and g.t >= mark["t"] + keepalive_after:
+                st["last_keepalive_utc"] = iso(g.t)
+        return st
+    g.read_state = read_state
+    real = sp.remove_gateway_file
+
+    def remove(layout):
+        mark.setdefault("t", g.t)
+        return real(layout)
+    monkeypatch.setattr(sp, "remove_gateway_file", remove)
+    return g
+
+
+def test_live_after_rollback_needs_fresh_traffic(layout, monkeypatch):
+    g = _rollback_guard(layout, monkeypatch, keepalive_after=None)
+    assert g.push()["live_after"] is False
+
+
+def test_live_after_rollback_true_when_a_newer_keepalive_arrives(layout, monkeypatch):
+    g = _rollback_guard(layout, monkeypatch, keepalive_after=10)
+    assert g.push()["live_after"] is True

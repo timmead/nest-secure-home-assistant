@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Callable, Optional
@@ -45,23 +46,34 @@ def _parse_utc(ts) -> Optional[datetime]:
         return None
 
 
-def is_live(state: dict, now: float) -> bool:
-    """Mirror upstream's _is_subscription_fresh, plus the gateway's own confirmation."""
+def is_live(state: dict, now: float, since: Optional[float] = None) -> bool:
+    """Mirror upstream's _is_subscription_fresh, plus the gateway's own confirmation.
+
+    With `since`, the newest notify or keepalive must also be at or after that time.
+    """
     if not isinstance(state, dict) or state.get("counter_sub_confirmed") is not True:
         return False
     parsed = [dt for dt in (_parse_utc(state.get(k)) for k in
                             ("last_notify_utc", "last_keepalive_utc", "subscribed_at_utc")) if dt]
     if not parsed:
         return False
+    if since is not None:
+        seen = [dt for dt in (_parse_utc(state.get(k)) for k in
+                              ("last_notify_utc", "last_keepalive_utc")) if dt]
+        if not seen or max(seen).timestamp() < since:
+            return False
     return max(0.0, now - max(parsed).timestamp()) <= STALE_S
+
+
+_file_lock = threading.Lock()  # a push writing the gateway file vs the cleanup unlinking it
 
 
 def _write_atomic(path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
-        os.chmod(tmp, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:  # closes fd even if fchmod fails
+            os.fchmod(fh.fileno(), 0o600)
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -88,17 +100,48 @@ def cleanup_gateway_file(layout: Layout, push_running: Callable[[], bool]) -> bo
     """Remove a leftover gateway settings file unless a push is using it right now."""
     if push_running():
         return False
-    removed = remove_gateway_file(layout)
+    with _file_lock:
+        if push_running():  # re-check while holding the lock
+            return False
+        removed = remove_gateway_file(layout)
     if removed:
         log.info("removed a leftover gateway settings file")
     return removed
 
 
+def safe_cleanup(layout: Layout, push_running: Callable[[], bool]) -> bool:
+    """cleanup_gateway_file that never raises, so the controller loop keeps running."""
+    try:
+        return cleanup_gateway_file(layout, push_running)
+    except Exception as err:
+        log.warning("gateway settings cleanup failed: %s", type(err).__name__)
+        return False
+
+
+def clear_gateway_leftovers(layout: Layout) -> None:
+    """Before the gateway starts: drop a stale settings file and stale temp files."""
+    path = layout.gateway_settings_file
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        stale = list(path.parent.glob("." + path.name + ".*"))
+    except OSError:
+        return
+    for tmp in stale:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def write_gateway_file(layout: Layout, settings: dict, traits: Optional[str], version: int) -> None:
-    doc = dict(settings)
-    doc["version"] = int(version)
-    if traits is not None:
-        doc["sac_push_traits"] = traits
+    # The gateway's JSON parser takes the first occurrence of a key anywhere in the
+    # text, so our keys come first and cannot be shadowed by anything in the settings.
+    doc = {"version": int(version),
+           **({"sac_push_traits": traits} if traits is not None else {}),
+           **{k: v for k, v in settings.items() if k not in ("version", "sac_push_traits")}}
     _write_atomic(layout.gateway_settings_file, json.dumps(doc))
 
 
@@ -123,14 +166,15 @@ class SettingsPush:
     def _state(self) -> dict:
         try:
             state = self._read_state()
-        except Exception:  # a missing or half-written state file means "not live"
+        except Exception as exc:  # a missing or half-written state file means "not live"
+            log.debug("state unreadable: %s", type(exc).__name__)
             return {}
         return state if isinstance(state, dict) else {}
 
-    def _wait_live(self, limit: float) -> bool:
+    def _wait_live(self, limit: float, since: Optional[float] = None) -> bool:
         deadline = self._clock() + limit
         while True:
-            if is_live(self._state(), self._clock()):
+            if is_live(self._state(), self._clock(), since):
                 return True
             if self._clock() >= deadline:
                 return False
@@ -166,10 +210,13 @@ class SettingsPush:
 
         last_version = 0
         for i, (name, traits) in enumerate(STAGES):
+            # Wall-clock based so it exceeds the gateway's counter. A clock near the
+            # epoch, or stepped backwards, would make every stage no_reply, which fails safe.
             version = max(int(self._clock()), last_version + 1)
             last_version = version
             try:
-                write_gateway_file(self._layout, settings, traits, version)
+                with _file_lock:
+                    write_gateway_file(self._layout, settings, traits, version)
                 verdict, detail = self._await_verdict(version)
             finally:
                 remove_gateway_file(self._layout)
@@ -178,7 +225,7 @@ class SettingsPush:
             if verdict != "accepted":
                 skip_rest(i + 1)
                 progress()
-                result["live_after"] = self._wait_live(RECOVER_WAIT_S)
+                result["live_after"] = self._wait_live(RECOVER_WAIT_S, since=self._clock())
                 return finish()
             result["accepted"] = name
             progress()

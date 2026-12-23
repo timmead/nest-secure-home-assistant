@@ -147,7 +147,7 @@ class FinishSetup:
         elif accepted is None:
             self._set(index, "failed", _redact(why or "Nothing was sent", pin))
         else:
-            self._set(index, "done", _redact(f"{accepted} accepted; {why}", pin))
+            self._set(index, "partial", _redact(f"{accepted} accepted; {why}", pin))
 
     def _set(self, index: int, state: str, detail: str = "") -> None:
         with self._lock:
@@ -192,6 +192,8 @@ class FinishSetup:
                 log.info("finish setup failed at %s", STEPS[index])
                 break
         with self._lock:
+            if state == "succeeded" and any(st["state"] == "partial" for st in self._job["steps"]):
+                state = "partial"
             self._job["state"] = state
         if state == "succeeded":
             log.info("finish setup succeeded")

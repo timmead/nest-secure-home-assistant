@@ -225,8 +225,9 @@ def test_send_step_runs_push_and_reports_partial(layout):
     job = make(layout, FakeApi(layout), push=FakePush(push_result("setup_complete", refused="app_keys")))
     job.start("Tim", PIN)
     s = job.status()
-    assert s["state"] == "succeeded"
-    assert s["steps"][3] == {"name": "send", "state": "done",
+    assert s["state"] == "partial"
+    assert job.push_running() is False
+    assert s["steps"][3] == {"name": "send", "state": "partial",
                              "detail": "setup_complete accepted; app_keys: Guard answered 0x0000000b:0x0020"}
     assert [p["stage"] for p in s["push"]] == list(ALL_NAMES)
 

@@ -70,7 +70,7 @@ All parts are in the app. The integration does not change.
 - The list comes from Home Assistant's entity and device registries: every enabled entity in the `lock` domain, with its name and area.
 - A lock can be ticked if its integration is `zwave_js`. Others show "Keypad unlocks from this type of lock aren't supported yet".
 - A link stores the device ID and last known name in `sac/lock-links.json`. If the device disappears, the link stays and the page shows "Not found in Home Assistant", with the option to untick it.
-- Nothing is linked by default. An unlock from before a lock was ticked never disarms, and unticking a lock drops its pending disarm.
+- Nothing is linked by default. An unlock from before a lock was ticked never disarms, and unticking a lock drops its pending disarm. If two linked locks were unlocked while the Guard was unreachable, the job belongs to the later one, and unticking that lock drops it for both.
 
 ```
 Locks that disarm the Guard
@@ -99,7 +99,7 @@ An event counts only if all of these hold: it is `zwave_js_notification`, its `d
    - **Cancelled:** the Guard was armed after the unlock, or the app cannot rule that out.
    - **Expired:** 15 minutes have passed since the unlock.
 
-A job left by an app restart resumes from step 2. The result of the last job is kept for the page.
+A job left by an app restart resumes from step 2, treating the moment of the restart as an unanswered attempt. The result of the last job is kept for the page.
 
 **Confirmed disarmed** means the gateway reports an active, confirmed Guard connection, field 1 is exactly 1, the Guard has been heard from since the last arm command sent through the app, and one of:
 - before sending: the Guard was last heard from within 120 seconds; if not, a disarm is sent anyway;
@@ -155,6 +155,7 @@ An unlock is lost if Home Assistant or Z-Wave JS was down when it happened. The 
 - If it expires, send: "The Guard could not be disarmed after Front Door Lock was unlocked."
 - If it is cancelled because the order is unknown, send: "Front Door Lock was unlocked, but the Guard may have been armed since, so it was left armed." If it is cancelled because the Guard was clearly armed again, send nothing, unless a "still trying" message is showing; then replace it with "The Guard was armed again, so it was left armed."
 - If a job that caused a notification later succeeds, replace the notification with "The Guard is now disarmed."
+- If a lock is unticked while "still trying" is showing, replace it with "Front Door Lock no longer disarms the Guard, so the app stopped trying."
 - Messages always go to Home Assistant's notification list. The page has one optional choice of phone, taken from the `notify.mobile_app_*` actions.
 - If Home Assistant is unreachable the message waits; it never delays the disarm.
 - The page shows "Not listening" with the reason while the connection is down.

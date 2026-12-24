@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- The app is now built on upstream v1.1.5.
+- Detect pairing tries the Guard's LAN address first.
+- Settings go to the Guard in smaller parts when many Detects are paired.
+- After 5 wrong passcodes in 15 minutes, disarming from Home Assistant is
+  locked for 15 minutes. The Guard's keypad still works.
+- Upstream's setup portal, HomeKit bridge and pairing QR are not part of this
+  app.
+
 ## 0.3.7
 
 - Arming and disarming from Home Assistant: the Guard's own logs showed what

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.7
+
+- Arming and disarming from Home Assistant: the Guard's own logs showed what
+  it rejects. The arm mode is fine, but it does not accept the actor (who is
+  arming) the app sent: method 4. The upstream project changed this to
+  method 5 ("remote app") in its v1.1.2; this app was built on an older copy.
+  Arm, disarm and panic commands now use method 5. If the Guard still rejects
+  the actor, the app tries other actor forms, remembers the one the Guard
+  accepts, and logs each attempt. The schema-version retries from 0.3.5 are
+  gone: the Guard gave the same answer either way.
+
 ## 0.3.6
 
 - New: the app page has a Diagnostics section that downloads the Guard's own

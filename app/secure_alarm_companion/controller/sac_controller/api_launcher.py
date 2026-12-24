@@ -12,11 +12,12 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import asdict
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import diag, provisioning
+from . import diag, lock_disarm, provisioning
 from .paths import Layout
 
 DEFAULT_UPSTREAM_DIR = Path("/opt/sac/upstream/owner-service")
@@ -24,6 +25,8 @@ DEFAULT_ENROLLMENT_DIR = Path("/opt/nest-guard-enrollment")
 
 FABRIC_SECRET_PATH = "/sac/v1/fabric-secret/sync"
 FABRIC_SECRET_TIMEOUT_S = 90.0
+ARM_STATE_PATH = "/sac/v1/arm-state"
+LOCK_DISARM_PATH = "/sac/v1/lock-disarm"
 
 
 def subprocess_fabric_secret(guard_ip: str, node_id: str) -> tuple[int, str]:
@@ -79,6 +82,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                  fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
     diag.install(api)
+    arms = lock_disarm.ArmWatch.install(api)  # after diag, whose wrapper it goes around
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
         settings_file=layout.settings_file,
@@ -139,15 +143,62 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 return
             self._send_json(HTTPStatus.OK, {"ok": True, "fabric_secret_configured": True})
 
+        def _local_caller(self) -> bool:
+            """For routes only this container may call: loopback, then the token."""
+            self.close_connection = True  # a refused request's body is never read
+            if self.client_address[0] != "127.0.0.1":
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Local calls only"})
+                return False
+            return self._require_auth()
+
+        def _arm_state(self) -> None:
+            if not self._local_caller():
+                return
+            try:
+                state = lock_disarm.read_arm_state(api, layout)
+            except Exception as exc:  # the type only, as for the fabric secret
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
+                return
+            self._send_json(HTTPStatus.OK, asdict(state))
+
+        def _lock_disarm(self) -> None:
+            if not self._local_caller():
+                return
+            try:
+                try:
+                    req = lock_disarm.parse_request(self._read_json_body())
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid lock-disarm request"})
+                    return
+                result = lock_disarm.attempt(api, ctx, layout, req, arms)
+            except Exception as exc:  # users hold PINs: never the message
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
+                return
+            self._send_json(HTTPStatus.OK, result)
+
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            # The controller polls the arm state every second.
+            if (self.command == "GET" and urlparse(self.path).path == ARM_STATE_PATH
+                    and len(args) >= 2 and str(args[1]) == "200"):
+                return
+            super().log_message(format, *args)
+
         def do_GET(self) -> None:  # noqa: N802
-            if not self._reject_blocked():
-                super().do_GET()
+            if self._reject_blocked():
+                return
+            if urlparse(self.path).path == ARM_STATE_PATH:
+                self._arm_state()
+                return
+            super().do_GET()
 
         def do_POST(self) -> None:  # noqa: N802
             if self._reject_blocked():
                 return
             if urlparse(self.path).path == FABRIC_SECRET_PATH:
                 self._sync_fabric_secret()
+                return
+            if urlparse(self.path).path == LOCK_DISARM_PATH:
+                self._lock_disarm()
                 return
             super().do_POST()
 

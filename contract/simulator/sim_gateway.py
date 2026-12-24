@@ -58,6 +58,7 @@ class SimGateway:
         self._counter = counter  # rises at each mode change; None models no counter
         self._silent = False
         self.sent: list[int] = []  # modes of the arm commands received
+        self._arm_failure: str | None = None
         self._armed_at: float | None = None
         self._actor: tuple[int, bytes] | None = None  # actor of the last arm command
         self._deltas: list[dict] = []
@@ -111,6 +112,11 @@ class SimGateway:
             self._silent = silent
             self._write_state_locked()  # does nothing while silent
 
+    def fail_arm_commands(self, detail: str | None) -> None:
+        """Answer arm commands with this failure and do not act on them; None stops."""
+        with self._lock:
+            self._arm_failure = detail
+
     def keypad_arm(self, mode: int) -> None:
         """Arm or disarm at the Guard's own keypad: no command, so no actor."""
         if type(mode) is not int or mode not in (1, 2, 3):
@@ -155,12 +161,15 @@ class SimGateway:
             return  # half-written; retry on the next tick
         self.command_file.unlink(missing_ok=True)
         with self._lock:  # so nothing is answered once set_silent(True) has returned
+            failure = None
             try:
                 if cmd.get("profile_id") == ARM_PROFILE:
                     args = cmd["args_tlv_hex"]
                     mode = int(args[6:8], 16)
                     self.sent.append(mode)
-                    if not self._silent:  # a silent Guard never acts on the command
+                    failure = self._arm_failure
+                    # A silent Guard never acts on the command, nor does a failed one.
+                    if not self._silent and failure is None:
                         self._apply_arm_locked(mode, parse_arm_actor(args))
                 result_id = cmd["id"]
             except (KeyError, TypeError, ValueError, AttributeError) as err:
@@ -172,13 +181,13 @@ class SimGateway:
                 self.result_file,
                 {
                     "id": result_id,
-                    "ok": True,
+                    "ok": failure is None,
                     "resp_profile": "0x00000000",
                     "resp_msg_type": 0,
                     "status_profile": "0x00000000",
                     "status_code": "0x0000",
                     "resp_hex": "",
-                    "detail": "command_accepted",
+                    "detail": failure or "command_accepted",
                     "ts_utc": fixtures.utc_now(),
                 },
             )

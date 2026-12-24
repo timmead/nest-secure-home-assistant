@@ -20,6 +20,9 @@ def test_layout_matches_upstream_layout(layout):
     assert layout.role_dir("pairing") == r / "owner-service-v2/pairing"
     assert layout.provisioning_file == r / "sac/provisioning.json"
     assert layout.enrolled_file == r / "sac/enrolled.json"
+    assert layout.arm_history_file == r / "sac/arm-history.json"
+    assert layout.pending_disarm_file == r / "sac/pending-disarm.json"
+    assert layout.lock_links_file == r / "sac/lock-links.json"
 
 
 def test_layout_from_env(monkeypatch, tmp_path):

@@ -609,6 +609,20 @@ def test_messages_drop_of_a_job_that_inherited_still_trying(rig):
     assert (message["kind"], message["lock_name"]) == ("dropped", "Back Door")
 
 
+def test_messages_drop_keeps_an_older_message(rig):
+    rig.api.script = ["order_unknown"]
+    rig.unlock()
+    rig.jobs.step()
+    older = rig.jobs.snapshot()["message"]
+    assert older["kind"] == "order_unknown"
+    rig.clock.t = T0 + 5
+    rig.unlock()
+    rig.jobs.drop("front")  # before still_trying is raised
+    assert rig.jobs.snapshot()["job"] is None
+    assert rig.jobs.snapshot()["message"] == older
+    assert rig.saved()["message"] == older
+
+
 # --- saving and loading -----------------------------------------------------
 
 class Disk:

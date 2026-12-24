@@ -122,6 +122,8 @@ A job left by an app restart resumes from step 2. The result of the last job is 
 
 **If the host's clock is set back,** the app does not count anything stamped in the future as recent: it sends nothing until the clock has passed the time of the unlock, and does not treat a future "last heard" time as confirmation. Two small risks remain: a clock set back to a time still later than the unlock makes the first minute of blind retries last longer; and an unlock found only in the logbook, after the clock has been set back and has caught up again, may be put in the wrong order.
 
+**Known limits around arming from Home Assistant.** Upstream answers "already armed" from its last report without sending anything. If someone presses Arm for the mode that is already on, after a disarm has gone out but before the Guard has reported it, the alarm ends up off although the press seemed to work; Home Assistant shows it as off once the report arrives. And if any other report from the Guard arrives between an arm through the app and the report of that arm, the app can take the alarm to be off and end the job, leaving it on.
+
 Field 7 is shown in the log only, unless hardware check 2 proves its clock can be trusted.
 
 The user chose holding back over disarming anyway (2026-12-23). It keeps an old unlock from switching off a newer alarm, at the cost of sometimes leaving the alarm on after a real unlock.

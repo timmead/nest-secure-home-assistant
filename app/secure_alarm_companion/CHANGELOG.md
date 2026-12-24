@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.5
+
+- Arming and disarming from Home Assistant: the Guard called the command
+  malformed. Upstream builds it for Guards on firmware 1.4, and this Guard runs
+  1.0.1. When the Guard calls a command malformed, the app now tries it in
+  older forms, remembers the form the Guard accepts, and logs each attempt.
+- Finish setup no longer sends the Guard's built-in Google Assistant setting.
+  It was only ever sent switched off, Assistant cannot work without Google's
+  servers, and sending it made the Guard restart its connection. With it gone,
+  Finish setup can finish with every setting accepted.
+- The command log line now also shows the schema version and the argument
+  length of each attempt (never the arguments).
+
 ## 0.3.4
 
 - Finish setup now sends the remaining settings one at a time after the

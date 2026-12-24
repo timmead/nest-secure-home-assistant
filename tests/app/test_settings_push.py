@@ -98,7 +98,7 @@ def test_unreadable_state_is_not_live():
 N = len(sp.STAGES)
 CORE = "00001401,0000001d,00000e01,00000d02"
 OPTIONAL = ["time_zone", "arm_settings", "alarm_settings", "motion", "intrusion", "detects",
-            "nest_tags", "assistant", "security_030c", "location", "chimes"]
+            "nest_tags", "security_030c", "location", "chimes"]
 
 
 def test_all_stages_accepted(layout):
@@ -118,7 +118,7 @@ def test_gateway_file_has_allowlist_and_version(layout):
     traits = [t for t, _, _, _ in g.seen]
     assert traits == ["00001401", "00001401,0000001d", CORE,
                       f"{CORE},00001103", f"{CORE},235a0304", f"{CORE},235a0302", f"{CORE},235a020b",
-                      f"{CORE},235a0212", f"{CORE},00001301", f"{CORE},00000e0f", f"{CORE},235a0802",
+                      f"{CORE},235a0212", f"{CORE},00001301", f"{CORE},00000e0f",
                       f"{CORE},235a030c", f"{CORE},235a2103", f"{CORE},235a0250"]
     for t, v, mode, keys in g.seen:
         assert isinstance(v, int) and mode == 0o600
@@ -419,4 +419,5 @@ def test_every_trait_the_gateway_gates_is_in_some_stage():
              / "app/secure_alarm_companion/patches/0004-safe-settings-push.patch").read_text()
     gated = {m.lower() for m in re.findall(r"PushTraitAllowed\(cfg, 0x([0-9a-fA-F]{8})U\)", patch)}
     staged = {t for _, traits in sp.STAGES for t in traits.split(",")}
-    assert len(gated) >= 14 and gated <= staged, sorted(gated - staged)
+    assert len(gated) >= 14 and gated <= staged | set(sp.NEVER_SENT), sorted(gated - staged)
+    assert not staged & set(sp.NEVER_SENT)  # the Google Assistant setting is never sent

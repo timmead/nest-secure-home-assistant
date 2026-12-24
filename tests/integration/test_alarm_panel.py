@@ -23,6 +23,12 @@ ENTITY = "alarm_control_panel.nest_guard"
      AlarmControlPanelState.PENDING),
     ({"arm_mode": "DISARMED", "arm_state": "DISARMED", "combined_alarm_state": "ALARMING"},
      AlarmControlPanelState.TRIGGERED),  # panic while disarmed
+    # Real Guard, firmware 1.0.1: armed at the keypad, the arm state field stayed DISARMED.
+    ({"arm_mode": "HOME_AND_GUARDING", "arm_state": "DISARMED", "combined_alarm_state": "NOT_ALARMING"},
+     AlarmControlPanelState.ARMED_HOME),
+    ({"arm_mode": "AWAY_AND_GUARDING", "arm_state": "DISARMED", "combined_alarm_state": "NOT_ALARMING"},
+     AlarmControlPanelState.ARMED_AWAY),
+    ({"arm_mode": "SOMETHING_NEW", "arm_state": "ARMED"}, None),
     ({}, None),
 ])
 def test_panel_state(status, expected):

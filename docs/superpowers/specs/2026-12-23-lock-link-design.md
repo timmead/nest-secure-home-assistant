@@ -120,7 +120,7 @@ A job left by an app restart resumes from step 2. The result of the last job is 
 
 **When the Guard is silent**, the app retries blindly for the first minute after the unlock only. After that it sends only when the Guard has been heard from since both the unlock and the last unanswered attempt, so its counter has been read again. Otherwise a retry could reach a returning Guard before the app learns it was armed at the keypad. The first minute keeps a small risk: someone arms at the keypad, during an outage, within a minute of the unlock.
 
-**If the host's clock is set back,** the app does not count anything stamped in the future as recent: it sends nothing until the clock has passed the time of the unlock, and does not treat a future "last heard" time as confirmation. One small risk remains: an unlock found only in the logbook, after the clock has been set back and has caught up again.
+**If the host's clock is set back,** the app does not count anything stamped in the future as recent: it sends nothing until the clock has passed the time of the unlock, and does not treat a future "last heard" time as confirmation. Two small risks remain: a clock set back to a time still later than the unlock makes the first minute of blind retries last longer; and an unlock found only in the logbook, after the clock has been set back and has caught up again, may be put in the wrong order.
 
 Field 7 is shown in the log only, unless hardware check 2 proves its clock can be trusted.
 

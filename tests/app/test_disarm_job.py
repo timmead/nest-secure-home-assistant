@@ -193,6 +193,19 @@ def test_heard_during_a_failed_attempt_is_not_new_for_ever(rig):
     assert len(rig.api.requests) == 1
 
 
+def test_a_message_during_an_attempt_brings_the_next_forward(rig):
+    def slow():
+        rig.clock.t += 2
+        return answer("waiting", heard_at=T0 + 71)
+
+    rig.api.script = [slow]
+    rig.api.state = ArmState(True, 3, 7, heard_at=T0 + 71)
+    rig.unlock()
+    rig.step_at(70)
+    rig.step_at(73)
+    assert len(rig.api.requests) == 2
+
+
 @pytest.mark.parametrize("item", [
     GuardApiError(0, "unreachable"), RuntimeError("boom"), {}, None, [],
     {"outcome": "surprise", "attempt_at": 1.0}, {"outcome": ["disarmed"]},
@@ -225,14 +238,28 @@ def test_unanswered_time_is_passed_on(rig):
         rig.step_at(seconds)
     rig.restart()
     rig.step_at(13)
-    assert [r.last_unanswered_at for r in rig.api.requests] == [None] + [T0 + 1] * 3
+    # A loaded job may have been cut off during an attempt.
+    assert [r.last_unanswered_at for r in rig.api.requests] == [None, T0 + 1, T0 + 1, T0 + 12]
     rig.clock.t = T0 + 14
     rig.unlock()
     rig.jobs.step()
-    assert rig.api.requests[-1].last_unanswered_at == T0 + 1
+    assert rig.api.requests[-1].last_unanswered_at == T0 + 12
     rig.api.script = [answer("no_answer", T0 - 5)]  # never moves back
     rig.step_at(16)
-    assert rig.jobs.snapshot()["job"]["last_unanswered_at"] == T0 + 1
+    assert rig.jobs.snapshot()["job"]["last_unanswered_at"] == T0 + 12
+
+
+@pytest.mark.parametrize("saved, loaded", [(None, T0 + 30), (T0 - 5, T0 + 30), (T0 + 99, T0 + 99)])
+def test_a_loaded_job_counts_as_unanswered_at_the_load(rig, saved, loaded):
+    rig.unlock()
+    data = rig.saved()
+    data["job"]["last_unanswered_at"] = saved
+    rig.path.write_text(json.dumps(data))
+    rig.clock.t = T0 + 30
+    rig.restart()
+    rig.clock.t = T0 + 31
+    rig.jobs.step()
+    assert rig.api.requests[0].last_unanswered_at == loaded
 
 
 def test_heard_at_is_looked_up_for_each_attempt(rig):
@@ -551,23 +578,35 @@ def test_messages_that_still_trying_was_raised_survives_restart_and_replacement(
     assert rig.take_message() == "disarmed"
 
 
-def test_messages_drop_removes_an_unsent_still_trying(rig):
-    rig.unlock()
-    rig.clock.t = T0 + 20
-    assert rig.jobs.snapshot()["message"]["kind"] == "still_trying"
-    rig.jobs.drop("front")
-    assert rig.jobs.snapshot()["message"] is None
-    assert rig.saved()["message"] is None
-
-
-def test_messages_drop_keeps_an_older_message(rig):
+@pytest.mark.parametrize("sent", [False, True])
+def test_messages_drop_after_still_trying_says_it_stopped(rig, sent):
     rig.api.script = ["order_unknown"]
     rig.unlock()
     rig.jobs.step()
     rig.clock.t = T0 + 5
     rig.unlock()
+    rig.clock.t = T0 + 25
+    still = rig.jobs.snapshot()["message"]
+    assert still["kind"] == "still_trying"
+    if sent:
+        rig.jobs.message_sent(still["id"])
     rig.jobs.drop("front")
-    assert rig.jobs.snapshot()["message"]["kind"] == "order_unknown"
+    message = rig.jobs.snapshot()["message"]
+    assert (message["kind"], message["lock_name"]) == ("dropped", "Front Door Lock")
+    assert message["id"] != still["id"]
+    assert rig.saved()["message"] == message
+    assert rig.outcome() == "order_unknown"  # dropping is not an outcome
+    assert rig.restart().snapshot()["message"] == message
+
+
+def test_messages_drop_of_a_job_that_inherited_still_trying(rig):
+    rig.unlock()
+    rig.clock.t = T0 + 20
+    assert rig.take_message() == "still_trying"
+    rig.unlock(at=T0 + 20, device="back", name="Back Door")
+    rig.jobs.drop("back")
+    message = rig.jobs.snapshot()["message"]
+    assert (message["kind"], message["lock_name"]) == ("dropped", "Back Door")
 
 
 # --- saving and loading -----------------------------------------------------
@@ -598,6 +637,28 @@ def test_save_failure_still_disarms(rig, monkeypatch, caplog):
     assert rig.jobs.step() is None
     rig.restart()
     assert rig.jobs.snapshot()["job"] is None and rig.outcome() == "disarmed"
+
+
+def test_save_failure_is_logged_once_and_so_is_the_recovery(rig, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, "sac.disarm_job")
+
+    def lines(text):
+        return [r.getMessage() for r in caplog.records if text in r.getMessage()]
+
+    disk = Disk(monkeypatch)
+    rig.api.script = ["disarmed"]
+    rig.unlock()
+    for _ in range(4):
+        rig.jobs.step()
+    assert len(lines("cannot save")) == 1 and lines("saved again") == []
+    disk.broken = False
+    rig.jobs.step()
+    rig.unlock(at=T0 + 10)  # a later, working save says nothing
+    assert len(lines("saved again")) == 1
+    disk.broken = True
+    rig.jobs.step()
+    rig.unlock(at=T0 + 20)
+    assert len(lines("cannot save")) == 2
 
 
 def test_save_failure_on_submit_still_attempts(rig, monkeypatch):
@@ -645,7 +706,8 @@ def test_a_well_formed_file_is_loaded(rig):
     rig.path.parent.mkdir(parents=True)
     rig.path.write_text(json.dumps(GOOD))
     snap = rig.restart().snapshot()
-    assert (snap["job"], snap["last"], snap["message"]) == (GOOD_JOB, GOOD_LAST, GOOD_MESSAGE)
+    job = {**GOOD_JOB, "last_unanswered_at": T0}
+    assert (snap["job"], snap["last"], snap["message"]) == (job, GOOD_LAST, GOOD_MESSAGE)
     assert rig.unlock(at=1000.0) is False
 
 
@@ -777,3 +839,32 @@ def test_an_error_in_step_does_not_stop_the_worker(rig, monkeypatch, caplog):
     run(rig)
     assert again.wait(TIMEOUT)
     assert "RuntimeError" in caplog.text and "private" not in caplog.text
+
+
+class Stop(BaseException):
+    """Ends run_forever, which catches Exception only."""
+
+
+class RecordingWake:
+    def __init__(self):
+        self.waits = []
+
+    def clear(self):
+        pass
+
+    set = clear
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        raise Stop
+
+
+def test_the_worker_waits_after_an_error_instead_of_spinning(rig):
+    def step():
+        raise RuntimeError
+
+    rig.jobs.step = step
+    rig.jobs._wake = wake = RecordingWake()
+    with pytest.raises(Stop):
+        rig.jobs.run_forever()
+    assert wake.waits == [disarm_job.ERROR_WAIT_S] and wake.waits[0] > 0

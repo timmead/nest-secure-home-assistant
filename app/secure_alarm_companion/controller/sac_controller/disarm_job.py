@@ -68,7 +68,7 @@ _JOB = {"id": _is_text, "device_id": _is_text, "lock_name": _is_text, "at": _is_
         "warned": lambda v: type(v) is bool}  # still_trying was raised
 _LAST = {"lock_name": _is_text, "slot": _is_whole_or_none, "at": _is_number,
          "outcome": _is_one_of(*FINISHED, "expired"), "elapsed_s": _is_number}
-_MESSAGE = {"id": _is_text, "kind": _is_one_of("still_trying", *FINISHED, "expired"),
+_MESSAGE = {"id": _is_text, "kind": _is_one_of("still_trying", "dropped", *FINISHED, "expired"),
             "lock_name": _is_text}
 
 
@@ -99,23 +99,20 @@ def _load(path: Path) -> dict:
     return data
 
 
-def _classify(answer: Any, ended: float) -> tuple[str, Optional[float], Optional[float]]:
-    """(outcome, when an attempt went unanswered, the Guard's last-heard time).
+def _classify(answer: Any, ended: float) -> tuple[str, Optional[float]]:
+    """(outcome, when an attempt went unanswered).
 
     Anything unclear counts as unanswered, as late as it can have been.
     """
     if not isinstance(answer, dict):
-        return "no_answer", ended, None
-    state = answer.get("state")
-    heard = state.get("heard_at") if isinstance(state, dict) else None
-    heard = heard if _is_number(heard) else None
+        return "no_answer", ended
     outcome = answer.get("outcome")
     if _is_text(outcome) and outcome in (*FINISHED, *UNCHANGED):
-        return outcome, None, heard
+        return outcome, None
     at = answer.get("attempt_at")
     if outcome == "no_answer" and _is_number(at):
-        return "no_answer", at, heard
-    return "no_answer", ended, heard
+        return "no_answer", at
+    return "no_answer", ended
 
 
 class DisarmJobs:
@@ -136,7 +133,11 @@ class DisarmJobs:
         self._message: Optional[dict] = saved["message"]
         self._unsaved = False
         self._drops = 0  # tells a dropped job from a replaced one
-        self._take_on(clock())
+        now = clock()
+        if self._job is not None:  # the process may have died during an attempt
+            unanswered = self._job["last_unanswered_at"]
+            self._job["last_unanswered_at"] = now if unanswered is None else max(unanswered, now)
+        self._take_on(now)
 
     # --- called from other threads -------------------------------------------
 
@@ -170,11 +171,12 @@ class DisarmJobs:
         with self._lock:
             if self._job is None or self._job["device_id"] != device_id:
                 return
-            log.info("%s was unticked: its disarm is dropped", self._job["lock_name"])
-            self._job = None
+            job, self._job = self._job, None
+            log.info("%s was unticked: its disarm is dropped", job["lock_name"])
             self._drops += 1
-            if self._message and self._message["kind"] == "still_trying":
-                self._message = None
+            # "Still trying" must not stay up, and may be on its way out right now.
+            if job["warned"]:
+                self._tell("dropped", job["lock_name"])
             self._save()
         self._wake.set()
 
@@ -223,18 +225,18 @@ class DisarmJobs:
                 return self._idle()
             self._warn_if_due(now)
             job_id, unlock_at = job["id"], job["at"]
-            ended, next_at, mark = self._ended, self._next_at, self._heard_mark
-        heard = None
+            started, ended, next_at = self._started, self._ended, self._next_at
         # An earlier clock than at the last attempt means it was set back: do not wait.
         if next_at is not None and ended <= now < next_at:
             if now - unlock_at < BLIND_RETRY_S:
                 return next_at - now
             heard = self._heard_at()
-            if heard is None or heard <= mark:
+            # Only a message since the last attempt began is news.
+            if heard is None or heard <= started:
                 return min(STEP_S, next_at - now)
-        return self._attempt(job_id, heard)
+        return self._attempt(job_id)
 
-    def _attempt(self, job_id: str, polled: Optional[float]) -> Optional[float]:
+    def _attempt(self, job_id: str) -> Optional[float]:
         with self._lock:
             # Looking at the Guard takes time: the job may be gone by now.
             if self._job is None or self._job["id"] != job_id:
@@ -254,8 +256,7 @@ class DisarmJobs:
         except Exception as err:
             error = type(err).__name__
         ended = self._clock()
-        outcome, unanswered_at, heard = _classify(answer, ended)
-        heard_marks = [t for t in (started, polled, heard) if t is not None]
+        outcome, unanswered_at = _classify(answer, ended)
         with self._lock:
             current = self._job
             changed = False
@@ -281,10 +282,9 @@ class DisarmJobs:
             if outcome in FINISHED:
                 self._finish(outcome, ended)
                 return self._idle()
-            self._ended = ended
+            self._started, self._ended = started, ended
             self._next_at = ended + (STEP_S if ended - current["at"] < BLIND_RETRY_S
                                      else SLOW_RETRY_S)
-            self._heard_mark = max(heard_marks)
             if changed:
                 self._save()
         return STEP_S
@@ -300,8 +300,7 @@ class DisarmJobs:
     def _take_on(self, now: float) -> None:
         """Start the timing of a new or loaded job."""
         self._taken_on = now
-        self._ended = self._next_at = None  # an attempt is due
-        self._heard_mark = 0.0
+        self._started = self._ended = self._next_at = None  # an attempt is due
         self._logged: Optional[str] = None
 
     def _idle(self) -> Optional[float]:
@@ -336,7 +335,10 @@ class DisarmJobs:
         try:
             _write_atomic(self._path, json.dumps(data))
         except OSError as err:
+            if not self._unsaved:  # it is tried again every second: say so once
+                log.warning("cannot save the disarm job: %s", type(err).__name__)
             self._unsaved = True
-            log.warning("cannot save the disarm job: %s", type(err).__name__)
         else:
+            if self._unsaved:
+                log.info("the disarm job is saved again")
             self._unsaved = False

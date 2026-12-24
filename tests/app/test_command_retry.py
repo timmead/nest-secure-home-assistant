@@ -24,6 +24,9 @@ class World:
         self.results = list(results)
         self.calls = []
         self.lines = []
+        self.requests = command_retry.CommandRequests()
+        self.requests.bump()  # the request being sent is counted before the wrapper runs
+        self.on_call = []  # callables run after each dispatch (index = call number)
         if sub is not None:
             self.set_sub(*sub)
 
@@ -49,11 +52,14 @@ class World:
 
     def dispatch(self, *args, **kwargs):
         self.calls.append((self.now, args, kwargs))
+        if len(self.on_call) >= len(self.calls) and self.on_call[len(self.calls) - 1]:
+            self.on_call[len(self.calls) - 1]()
         return dict(self.results.pop(0))
 
     def wrapped(self, **kw):
         return command_retry.wrap(self.dispatch, read_arm=self.read_arm, clock=self.clock,
-                                  sleep=self.sleep, write=self.lines.append, **kw)
+                                  sleep=self.sleep, write=kw.pop("write", self.lines.append),
+                                  requests=self.requests, **kw)
 
     def send(self, profile_id="0x235a0303", args_tlv_hex=ARM_AWAY):
         return self.wrapped()(self.command_file, self.result_file, profile_id=profile_id,
@@ -79,7 +85,7 @@ def test_timeout_then_resubscribe_resends_once(tmp_path):
     w.at(6, lambda: w.set_sub("B", True))
     assert w.send() == ACCEPTED
     assert len(w.calls) == 2
-    assert 6 <= w.calls[1][0] < 7
+    assert 9 <= w.calls[1][0] < 10  # 3 s settle after the confirmed subscription at t=6
     assert w.calls[1][1:] == w.calls[0][1:]  # identical arguments
     assert any("retry after reconnect" in line and "profile=0x235a0303" in line for line in w.lines)
     assert all("1524" not in line for line in w.lines)  # never the arguments
@@ -131,7 +137,7 @@ def test_resubscribe_not_yet_confirmed_waits(tmp_path):
     w.at(5, lambda: w.set_sub("B", False))
     w.at(8, lambda: w.set_sub("B", True))
     assert w.send() == ACCEPTED
-    assert len(w.calls) == 2 and w.calls[1][0] >= 8
+    assert len(w.calls) == 2 and w.calls[1][0] >= 11
 
 
 def test_timeout_without_reconnect_returns_first_result(tmp_path):
@@ -182,7 +188,127 @@ def test_unreadable_state_or_arm_does_not_raise(tmp_path):
         w.set_sub("B", True)
     w.at(6, later)
     assert w.send() == TIMEOUT
-    assert len(w.calls) == 1 and 20 <= w.now < 21
+    assert len(w.calls) == 1 and w.now == 0  # returned at once, not held under the command lock
+
+    # empty state file throughout
+    w = World(tmp_path, [TIMEOUT])
+    w.state_file.write_text("")
+    assert w.send() == TIMEOUT and len(w.calls) == 1
+
+    # empty state file before the send, a confirmed subscription later
+    w = World(tmp_path, [TIMEOUT, ACCEPTED], sub=None)
+    w.state_file.write_text("")
+    w.at(6, lambda: w.set_sub("B", True))
+    assert w.send() == ACCEPTED and len(w.calls) == 2
+
+
+def test_another_command_request_during_the_wait_no_resend(tmp_path):
+    w = World(tmp_path, [TIMEOUT, ACCEPTED])
+    w.at(4, w.requests.bump)  # e.g. a disarm answered ALREADY_APPLIED without reaching the Guard
+    w.at(6, lambda: w.set_sub("B", True))
+    assert w.send() == TIMEOUT
+    assert len(w.calls) == 1 and w.now < 5
+
+
+def test_another_command_request_during_the_settle_no_resend(tmp_path):
+    w = World(tmp_path, [TIMEOUT, ACCEPTED])
+    w.at(6, lambda: w.set_sub("B", True))
+    w.at(7, w.requests.bump)
+    assert w.send() == TIMEOUT
+    assert len(w.calls) == 1
+
+
+def test_another_command_request_blocks_confirm_by_state(tmp_path):
+    w = World(tmp_path, [TIMEOUT])
+    w.at(4, w.requests.bump)
+    def acted():
+        w.arm = (3, 29)
+    w.at(4, acted)
+    assert w.send() == TIMEOUT
+    assert len(w.calls) == 1
+
+
+def test_command_requests_counter_is_thread_safe():
+    import threading
+    r = command_retry.CommandRequests()
+    threads = [threading.Thread(target=lambda: [r.bump() for _ in range(1000)]) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert r.value() == 8000
+
+
+def test_unconfirmed_subscription_becoming_confirmed_counts_as_new(tmp_path):
+    w = World(tmp_path, [{"id": "a", "ok": False, "detail": "guard_not_connected"}, ACCEPTED],
+              sub=("B", False))
+    w.at(5, lambda: w.set_sub("B", True))
+    assert w.send() == ACCEPTED
+    assert len(w.calls) == 2 and w.calls[1][0] >= 8
+
+
+def test_late_delivery_during_settle_confirms_without_resend(tmp_path):
+    w = World(tmp_path, [TIMEOUT, ACCEPTED])
+    w.at(6, lambda: w.set_sub("B", True))
+    def late_delivery():
+        w.arm = (3, 29)
+    w.at(7.5, late_delivery)
+    res = w.send()
+    assert len(w.calls) == 1
+    assert res["ok"] is True and res["detail"] == "confirmed_by_state"
+
+
+def test_settle_may_run_past_the_wait_window(tmp_path):
+    w = World(tmp_path, [TIMEOUT, ACCEPTED])
+    w.at(19, lambda: w.set_sub("B", True))
+    assert w.send() == ACCEPTED
+    assert len(w.calls) == 2 and 22 <= w.calls[1][0] < 23
+
+
+def test_failed_resend_rechecks_the_counter_mode_matches(tmp_path):
+    w = World(tmp_path, [TIMEOUT, TIMEOUT])
+    w.at(6, lambda: w.set_sub("B", True))
+    def acted():
+        w.arm = (3, 29)
+    w.on_call = [None, acted]
+    res = w.send()
+    assert len(w.calls) == 2
+    assert res["ok"] is True and res["detail"] == "confirmed_by_state"
+
+
+def test_failed_resend_rechecks_the_counter_mode_differs(tmp_path):
+    w = World(tmp_path, [TIMEOUT, TIMEOUT])
+    w.at(6, lambda: w.set_sub("B", True))
+    def keypad_disarm():
+        w.arm = (1, 30)
+    w.on_call = [None, keypad_disarm]
+    assert w.send() == TIMEOUT
+    assert len(w.calls) == 2
+
+
+def test_failed_resend_counter_unchanged_returns_resend_result(tmp_path):
+    second = {"id": "c", "ok": False, "detail": "gateway_command_timeout"}
+    w = World(tmp_path, [TIMEOUT, second])
+    w.at(6, lambda: w.set_sub("B", True))
+    assert w.send() == second
+    assert len(w.calls) == 2
+
+
+def test_log_failures_never_change_the_outcome(tmp_path):
+    def broken(line):
+        raise OSError("stderr closed")
+    w = World(tmp_path, [TIMEOUT, ACCEPTED])
+    w.at(6, lambda: w.set_sub("B", True))
+    res = w.wrapped(write=broken)(w.command_file, w.result_file, profile_id="0x235a0303",
+                                  command_type=1, schema_version=5, args_tlv_hex=ARM_AWAY)
+    assert res == ACCEPTED and len(w.calls) == 2
+    w = World(tmp_path, [TIMEOUT])
+    def acted():
+        w.arm = (3, 29)
+    w.at(4, acted)
+    res = w.wrapped(write=broken)(w.command_file, w.result_file, profile_id="0x235a0303",
+                                  command_type=1, schema_version=5, args_tlv_hex=ARM_AWAY)
+    assert res["detail"] == "confirmed_by_state"
 
 
 def test_install_reader_catches_read_status_errors(tmp_path):
@@ -226,3 +352,26 @@ def test_install_is_idempotent_and_wraps_diag():
     assert first.__wrapped__ is logged
     diag.install(api, lambda line: None)  # diag stays idempotent after the retry wrapper
     assert api.dispatch_guard_command is first
+
+
+def test_install_gates_on_the_module_request_counter(tmp_path):
+    calls = []
+    def dispatch(*a, **k):
+        calls.append(a)
+        return dict(TIMEOUT)
+    status = {"security": {"0x235a0303": {"fields": {"field_1": 1, "field_2": 28}}}}
+    api = types.SimpleNamespace(dispatch_guard_command=dispatch,
+                                guard_alarm=types.SimpleNamespace(read_status=lambda *a, **k: status))
+    state = tmp_path / "guard-wdm-state.json"
+    state.write_text(json.dumps({"subscribed_at_utc": "A", "counter_sub_confirmed": True}))
+    now = [0.0]
+    def sleep(dt):
+        now[0] += dt
+        if now[0] >= 2:
+            command_retry.command_requests.bump()  # another request arrives at the API
+            state.write_text(json.dumps({"subscribed_at_utc": "B", "counter_sub_confirmed": True}))
+    command_retry.install(api, write=lambda line: None, clock=lambda: now[0], sleep=sleep)
+    res = api.dispatch_guard_command(tmp_path / "guard-command.json", tmp_path / "r.json",
+                                     profile_id="0x235a0303", command_type=1, schema_version=5,
+                                     args_tlv_hex=ARM_AWAY)
+    assert res == TIMEOUT and len(calls) == 1

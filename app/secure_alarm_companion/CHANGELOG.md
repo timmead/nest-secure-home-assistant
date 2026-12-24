@@ -9,7 +9,7 @@
 - Arm and disarm are resent once if the Guard reconnects while a command is
   in flight, unless the Guard already acted on it.
 - While an arm or disarm is being resent, other Guard commands (panic, Detect
-  tests) wait for it, up to about 40 s.
+  tests) wait for it, up to about 45 s.
 - The app keeps a timestamped log of the Guard's connection (`[sac-tunnel]`).
   It is in the app log and in the Guard logs zip on the app page.
 

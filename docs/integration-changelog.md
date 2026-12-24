@@ -4,7 +4,7 @@ Release notes for the Home Assistant integration (`custom_components/secure_alar
 
 ## 0.1.4
 
-- Changed: arming and disarming now wait up to 45 seconds for an answer (was 20). If the Guard's link stalls and it reconnects, the app resends the command once, unless the Guard already carried it out; the longer wait lets that resend finish.
+- Changed: arming and disarming now wait up to 60 seconds for an answer (was 20). If the Guard's link stalls and it reconnects, the app resends the command once, unless the Guard already carried it out; the longer wait lets that resend finish.
 
 ## 0.1.3
 

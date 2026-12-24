@@ -38,7 +38,7 @@ RUN . /build/upstream.lock \
        done
 
 # 3. Apply upstream's patches and add its sources, then our build fix
-# (docs/decisions/0002-amd64-build.md: compile MockTunnelServer.cpp into
+# (ADR 0002, amd64 build: compile MockTunnelServer.cpp into
 # mock_device). Both touch Makefile.am, so bootstrap runs once, after both.
 COPY app/secure_alarm_companion/patches/ /build/sac-patches/
 RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEnrollment.cpp \
@@ -49,20 +49,13 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
     && cd openweave-src \
     && git apply /build/upstream/server/patches/openweave-core.patch \
     && git apply /build/sac-patches/mock-device-tunnel-server.patch \
-# 3b. Upstream's guard_alarm.py and detect_enroll.py call
-# ConnectDirectWithAccessToken, which its openweave patch never adds (only the
-# pairing-code variant). Without it the fabric secret cannot be read.
-    && git apply /build/sac-patches/0003-direct-access-token-connect.patch \
     && ./bootstrap
 
 # 3c. Per-role listen port (WYSE_LISTEN_PORT) so the three roles can share one
 # container; see docs/decisions/0001-three-roles-one-container.md. Touches
 # openweave-src/ and owner-service/, so it is applied from /build.
 RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
-# 3d. The Guard's account binding uses unixepoch(), which this base's SQLite
-# 3.37 lacks; without this every enrolment fails with Common 0x0020.
-    && git apply /build/sac-patches/0002-sqlite-3.37-unixepoch.patch \
-# 3e. Never delay the Guard subscription with a settings notify; push settings
+# 3d. Never delay the Guard subscription with a settings notify; push settings
 # one stage at a time (sac_push_traits) and report the outcome in the live state.
     && git apply /build/sac-patches/0004-safe-settings-push.patch
 
@@ -76,6 +69,10 @@ RUN mkdir -p /build/openweave-build && cd /build/openweave-build \
     && make .local-version \
     && make -j"$(nproc)" -C src/lib/support \
     && make -C src/include \
+    && make -j"$(nproc)" -C src/warm \
+    && make -j"$(nproc)" -C src/ble \
+    && make -j"$(nproc)" -C src/system \
+    && make -j"$(nproc)" -C src/inet \
     && make -j"$(nproc)" -C src/lib \
     && make -j"$(nproc)" -C src/tools/weave \
     && make -j"$(nproc)" -C src/device-manager/python \
@@ -132,14 +129,6 @@ COPY --from=builder /build/upstream/server/owner-service/*.py /opt/sac/upstream/
 COPY --from=builder /build/upstream/server/enrollment/*.py /opt/nest-guard-enrollment/
 COPY --from=builder /build/openweave-src/src/device-manager/python/openweave /opt/nest-guard-enrollment/openweave
 COPY --from=builder /build/openweave-build/src/device-manager/python/.libs/_WeaveDeviceMgr.so /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
-# openweave's WeaveTLV.py predates Python 3.10, which removed the ABC aliases
-# from collections. The breakage is via WdmClient -> GenericTraitUpdatableDataSink
-# -> WeaveTLV (used by guard_alarm's GetFabricConfig path and Detect pairing) and
-# fails with "cannot import name 'Mapping' from 'collections'". Enrolment imports
-# only WeaveDeviceMgr and is unaffected.
-RUN sed -i 's/^from collections import Mapping, Sequence, OrderedDict$/from collections import OrderedDict\nfrom collections.abc import Mapping, Sequence/' \
-        /opt/nest-guard-enrollment/openweave/WeaveTLV.py \
-    && grep -q '^from collections.abc import Mapping, Sequence$' /opt/nest-guard-enrollment/openweave/WeaveTLV.py
 # Upstream's hard-coded data root resolves into the app's /data volume.
 RUN ln -s /data/nest-guard-controller /var/lib/nest-guard-controller
 # Upstream's enrolment scripts read the Guard's IDs from this file; the

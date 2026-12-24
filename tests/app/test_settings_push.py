@@ -196,9 +196,10 @@ def test_waiting_for_the_guard_is_shown(layout):
     assert any(s[0]["detail"] == "Waiting for the Guard to connect (up to 5 minutes)" for s in seen)
 
 
-def test_ack_wait_covers_two_slow_parts():
-    # The gateway waits up to 30 s per part, and the full stage has two parts.
-    assert sp.ACK_WAIT_S >= 2 * 30 + 5
+def test_ack_wait_covers_multi_part_stages():
+    # The gateway waits up to 30 s per part; location and chimes span
+    # 1 + ceil(detects/4) parts.
+    assert sp.ACK_WAIT_S >= 150
 
 
 def test_no_settings_skips_everything(layout):

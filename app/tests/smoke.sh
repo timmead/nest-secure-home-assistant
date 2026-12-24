@@ -5,7 +5,7 @@ IMAGE="${1:?usage: smoke.sh <image>}"
 docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   test -x /usr/local/bin/owner-service-v2
   test -x /usr/local/bin/weave
-  # SQLite 3.37 has no unixepoch(); the binding SQL must not use it (patch 0002).
+  # SQLite 3.37 has no unixepoch(); the binding SQL must not use it (upstream fix).
   if grep -aq "unixepoch()" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 still uses unixepoch()"; exit 1; fi
   # Patch 0004: staged settings push with a trait allowlist.
   if ! grep -aq "sac_push_traits" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 lacks patch 0004"; exit 1; fi
@@ -26,7 +26,7 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import WeaveDeviceMgr"
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 -c "from openweave import ResourceIdentifier, WdmClient, WeaveDeviceMgr"
   # Every device-manager method the upstream scripts call must exist, and every
-  # library function WeaveDeviceMgr.py binds must be in the .so (patch 0003).
+  # library function WeaveDeviceMgr.py binds must be in the .so (upstream openweave patch).
   cd / && PYTHONPATH=/opt/nest-guard-enrollment python3 - <<"PY"
 import ast, ctypes, pathlib, re
 from openweave import WeaveDeviceMgr

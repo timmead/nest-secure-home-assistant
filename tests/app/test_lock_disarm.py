@@ -442,20 +442,41 @@ def test_now_is_read_inside_the_lock(app, monkeypatch):
 
 
 def test_attempt_at_is_just_before_the_send(app, monkeypatch):
+    """Time passes at every step, so each reading of the clock shows where it was taken."""
     app.gateway.keypad_arm(3)
     unlock_at = time.time()
-    now = [unlock_at + 10]
-    real = app.api.dispatch_guard_command
+    now = [unlock_at]
+    caller = threading.current_thread()
 
-    def slow(*args, **kwargs):
-        now[0] += 5
-        return real(*args, **kwargs)
+    def taking(seconds, function):
+        def slow(*args, **kwargs):
+            if threading.current_thread() is caller:  # upstream's poller reads the state too
+                now[0] += seconds
+            return function(*args, **kwargs)
 
-    slow.__wrapped__ = real
-    monkeypatch.setattr(app.api, "dispatch_guard_command", slow)
+        slow.__wrapped__ = function
+        return slow
+
+    lock = SignallingLock(app.ctx._cmd_lock)
+    lock.acquire = taking(1, lock.acquire)  # waiting for another command
+    monkeypatch.setattr(app.ctx, "_cmd_lock", lock)
+    for owner, name, seconds in [(app.api.guard_alarm, "read_status", 2),
+                                 (app.api, "_build_arm_command_args_hex", 4),
+                                 (app.api, "dispatch_guard_command", 8)]:
+        monkeypatch.setattr(owner, name, taking(seconds, getattr(owner, name)))
+    decided_at, decide = [], lock_disarm.decide
+
+    def spy(*args, **kwargs):
+        decided_at.append(kwargs["now"])
+        return decide(*args, **kwargs)
+
+    monkeypatch.setattr(lock_disarm, "decide", spy)
     answer = lock_disarm.attempt(app.api, app.ctx, app.layout, Request(unlock_at, 8),
                                  app.api.sac_arm_watch, clock=lambda: now[0])
-    assert answer["outcome"] == "disarmed" and answer["attempt_at"] == unlock_at + 10
+    assert answer["outcome"] == "disarmed"
+    assert decided_at == [unlock_at + 1 + 2]  # after the lock and the state
+    assert answer["attempt_at"] == unlock_at + 1 + 2 + 4  # then only the send is left
+    assert now[0] == unlock_at + 1 + 2 + 4 + 8  # every step did take its time
 
 
 def test_unknown_failure_gives_no_answer(app):

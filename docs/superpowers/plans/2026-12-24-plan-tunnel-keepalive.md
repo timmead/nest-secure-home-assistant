@@ -269,5 +269,8 @@ def test_0005_applied_in_dockerfile():
 3. At the end, arm/disarm once at the keypad (this makes the Guard upload its logs), wait a minute, and download the Guard logs zip (it now includes `sac-tunnel.log`).
 4. Expected results:
    - **Guard logs:** no `Tunnel status, reason 2` lines after the update.
-   - **`sac-tunnel.log`:** one `conn-received`/`tun-open`/`route-install` set after the restart, and no `conn-closed`, `evict`, `no-route`, `send-failed` or `cmd-timeout` afterwards.
+   - **`sac-tunnel.log`:** after the first `tun-open` there is no `conn-closed` or `evict` for that connection and no new `tun-open`. The pre-tunnel reaper may log a `conn-received` + `conn-closed` pair while the Guard connects, and one TunOpen may log several `route-install` lines; both are fine.
+   - **The fix's premise:** the `tun-open` line's `liveness_timeout` is well under 300 s and `liveness_strategy` is not "none". If not, the 300 s keepalive can still probe a live, sleeping Guard; report it.
+   - **App log:** search for `guard command retry after reconnect` and `confirmed by state`. Treat any hit like a slow command: note its time and the matching `cmd-timeout` lines.
    - **If a command was slow:** its `cmd-timeout` lines show which of the three stall causes it was.
+   - **Limit of the test:** one hour tells 0.4.1 from 0.4.0 (11 drops in 68 min). It cannot tell it from the 0.3.x residual (about 1 drop in 2 h), which may be the separate 06:56-type stall.

@@ -26,7 +26,7 @@ class ControllerHTTPServer(ThreadingHTTPServer):
 
 def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
                 ingress_peers: frozenset = INGRESS_PEERS, enrolment=None,
-                setup=None) -> ControllerHTTPServer:
+                setup=None, guard_logs: Callable[[], bytes] | None = None) -> ControllerHTTPServer:
     page = resources.files("sac_controller").joinpath("page.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -79,6 +79,18 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 if not self._ingress():
                     return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
                 return self._json(HTTPStatus.OK, setup.status())
+            if path == "/controller/v1/guard-logs.zip" and guard_logs is not None:
+                if not self._ingress():  # the Guard's own logs: admins only
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                body = guard_logs()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="guard-logs.zip"')
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         _INVALID = object()

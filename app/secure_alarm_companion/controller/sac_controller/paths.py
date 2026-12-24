@@ -100,6 +100,11 @@ class Layout:
     def push_result_file(self) -> Path:
         return self.sac_dir / "settings-push.json"
 
+    @property
+    def bdx_dir(self) -> Path:
+        """Files the Guard uploads over BDX (its own logs); written by the gateway."""
+        return self.state_dir / "bdx"
+
     def role_dir(self, role: str) -> Path:
         if role not in ROLES:
             raise ValueError(f"unknown role {role!r}")

@@ -288,3 +288,34 @@ def test_page_setup_checklist_and_single_timer(serve):
     assert "Guard left setup mode" in body and "All settings accepted" in body
     assert 'id="setuppush"' in body
     assert "setTimeout(pollSetup" not in body and body.count("setTimeout(() => { setupTimer = null") == 1
+
+
+def test_guard_logs_zip_is_ingress_only(layout, tmp_path):
+    import io
+    import zipfile
+    from sac_controller import guard_logs
+    layout.bdx_dir.mkdir(parents=True)
+    (layout.bdx_dir / "00001-syslog-flintstone.bin").write_bytes(b"syslog line\n")
+    c = Controller(layout, options_loader=lambda: Options("192.168.1.20", "info"),
+                   generate_pki=lambda lay, h: fake_identity(lay), stage=lambda lay: None,
+                   read_tunnel=lambda: "", api_health=lambda: None, detect_host=lambda: None)
+    for ingress, expected in ((True, 200), (False, 403)):
+        srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
+                          ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset(),
+                          guard_logs=lambda: guard_logs.build_zip(layout))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/controller/v1/guard-logs.zip"
+            try:
+                with urllib.request.urlopen(url, timeout=10) as resp:
+                    status, ctype, body = resp.status, resp.headers["Content-Type"], resp.read()
+                    disp = resp.headers["Content-Disposition"]
+            except urllib.error.HTTPError as err:
+                status, ctype, body, disp = err.code, "", b"", ""
+            assert status == expected
+            if ingress:
+                assert ctype == "application/zip" and "guard-logs.zip" in disp
+                assert zipfile.ZipFile(io.BytesIO(body)).read("00001-syslog-flintstone.bin") == b"syslog line\n"
+        finally:
+            srv.shutdown()
+            srv.server_close()

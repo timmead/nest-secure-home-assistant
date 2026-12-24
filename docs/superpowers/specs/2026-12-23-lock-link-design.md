@@ -101,7 +101,7 @@ An event counts only if all of these hold: it is `zwave_js_notification`, its `d
 
 A job left by an app restart resumes from step 2. The result of the last job is kept for the page.
 
-**Confirmed disarmed** means the gateway reports an active, confirmed Guard connection, field 1 is exactly 1, and one of:
+**Confirmed disarmed** means the gateway reports an active, confirmed Guard connection, field 1 is exactly 1, the Guard has been heard from since the last arm command sent through the app, and one of:
 - before sending: the Guard was last heard from within 120 seconds; if not, a disarm is sent anyway;
 - after sending: the Guard accepted the command, or its state was updated after the send.
 
@@ -111,7 +111,7 @@ A job left by an app restart resumes from step 2. The result of the last job is 
 |---|---|
 | Counter unchanged since before the unlock | Send |
 | Counter rose, and the app saw the arming before the unlock | Send |
-| Counter rose after the unlock while the Guard was connected, or an arm command went through the app after the unlock | Cancel |
+| Counter rose after the unlock while the Guard was connected, or someone armed through the app after the unlock, even if the Guard was already armed | Cancel |
 | Counter changed, and the app cannot tell whether that was before or after the unlock | Hold back: cancel and tell the user |
 | No counter saved from before the unlock | Hold back: cancel and tell the user |
 | Guard reconnecting, or its counter not readable yet | Keep the job and wait |

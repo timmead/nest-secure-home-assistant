@@ -55,7 +55,9 @@ class App:
         self.gateway = SimGateway(layout.state_dir, layout.accounts_dir, exit_delay_s=60, counter=7)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.token = read_token(layout.token_file)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # shutdown() waits for the next poll: upstream's default 0.5 s would be most of this file.
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02},
+                         daemon=True).start()
 
     def start_gateway(self):
         self.gateway.seed()
@@ -227,7 +229,7 @@ def test_failed_arms_do_not_count(app, detail):
     assert app.disarm(unlock_at, baseline=8)["outcome"] == "disarmed"
 
 
-@pytest.mark.parametrize("how", ["silent", "timeout"])
+@pytest.mark.parametrize("how", ["silent", "timeout", "something_new"])
 def test_unanswered_arms_count(app, monkeypatch, how):
     app.gateway.keypad_arm(2)
     unlock_at = time.time()
@@ -235,7 +237,7 @@ def test_unanswered_arms_count(app, monkeypatch, how):
         app.gateway.set_silent(True)
         short_timeout(monkeypatch, app.api)
     else:
-        app.gateway.fail_arm_commands("timeout")
+        app.gateway.fail_arm_commands(how)
     assert app.app_arm()[0] == 502
     app.gateway.set_silent(False)
     app.gateway.fail_arm_commands(None)
@@ -284,6 +286,7 @@ def test_command_is_removed_when_the_dispatch_raises(make_app, monkeypatch):
     status, answer = call(app.base + "/sac/v1/lock-disarm", "POST", app.token,
                           {"unlock_at": time.time(), "baseline_counter": 8})
     assert (status, answer) == (500, {"error": "OSError"})
+    assert not app.ctx._cmd_lock.locked()
     assert not app.layout.command_file.exists()
 
 
@@ -330,18 +333,144 @@ def test_refused_service_user_falls_back_to_owner(app, monkeypatch):
     assert actors == [SERVICE_ID, OWNER_ID]
 
 
-def test_refused_while_already_off_is_disarmed(app, monkeypatch):
+@pytest.mark.parametrize("keypad", [None, 3], ids=["really off", "armed at the keypad"])
+def test_refused_with_old_state_is_not_disarmed(app, monkeypatch, keypad):
     app.set_users(OWNER, SERVICE)
     actors = spy_actors(monkeypatch, app.api)
     old = datetime.fromtimestamp(time.time() - 200, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    state = json.loads(app.layout.state_file.read_text())
+    state = json.loads(app.layout.state_file.read_text())  # mode 1
     state.update(subscribed_at_utc=old, last_notify_utc=old)
-    app.layout.state_file.write_text(json.dumps(state))
+    if keypad:
+        app.gateway.keypad_arm(keypad)
+    app.layout.state_file.write_text(json.dumps(state))  # nothing heard for 200 s
     app.gateway.fail_arm_commands("command_rejected")
-    answer = app.disarm()
-    assert answer["outcome"] == "disarmed" and answer["attempt_at"] is not None
-    app.disarm()
+    for _ in range(2):
+        answer = app.disarm()
+        assert answer["outcome"] == "rejected" and answer["attempt_at"] is not None
+        assert answer["state"]["mode"] == 1
+        assert answer["state"]["heard_at"] < time.time() - 190
     assert actors == [SERVICE_ID, OWNER_ID]
+    app.gateway.fail_arm_commands(None)
+    if not keypad:
+        app.gateway.set_guard()  # the Guard is heard from
+        answer = app.disarm()
+        assert answer["outcome"] == "disarmed" and answer["attempt_at"] is None
+        assert actors == [SERVICE_ID, OWNER_ID]
+
+
+@pytest.mark.parametrize("arm_first, outcome, sent", [(True, "disarmed", [3, 1]),
+                                                       (False, "armed_again", [3])],
+                         ids=["armed before the unlock", "armed after the unlock"])
+def test_app_arm_not_reported_yet(app, arm_first, outcome, sent):
+    old_state = app.layout.state_file.read_bytes()  # mode 1
+    unlock_at = time.time()
+    assert app.app_arm()[0] == 200
+    app.layout.state_file.write_bytes(old_state)  # the Guard's report has not arrived yet
+    if arm_first:
+        unlock_at = time.time()
+    assert app.disarm(unlock_at)["outcome"] == outcome
+    assert app.gateway.sent == sent
+
+
+def test_arm_already_applied_counts(app):
+    app.gateway.keypad_arm(3)
+    unlock_at = time.time()
+    status, answer = app.app_arm()
+    assert status == 200 and answer["outcome"] == "ALREADY_APPLIED"
+    assert app.disarm(unlock_at, baseline=8)["outcome"] == "armed_again"
+    assert app.gateway.sent == []
+
+
+def test_disarm_already_applied_does_not_count(app):
+    unlock_at = time.time()
+    status, answer = call(app.base + "/api/v1/command/disarm", "POST", app.token, {"pin": "5566"})
+    assert status == 200 and answer["outcome"] == "ALREADY_APPLIED"
+    assert app.disarm(unlock_at)["outcome"] == "disarmed"
+    assert app.gateway.sent == []
+
+
+def test_busy_lock_waits(app, monkeypatch):
+    app.gateway.keypad_arm(3)
+    monkeypatch.setattr(lock_disarm, "LOCK_WAIT_S", 0.1)
+    with app.ctx._cmd_lock:
+        answer = app.disarm(baseline=8)
+    assert answer == {"outcome": "waiting", "attempt_at": None,
+                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None}}
+    assert app.gateway.sent == []
+    assert app.disarm(baseline=8)["outcome"] == "disarmed"
+
+
+class SignallingLock:
+    """The command lock, telling when somebody has started to take it."""
+
+    def __init__(self, lock):
+        self.lock, self.wanted = lock, threading.Event()
+
+    def acquire(self, *args, **kwargs):
+        self.wanted.set()
+        return self.lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self.lock.release()
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+def test_now_is_read_inside_the_lock(app, monkeypatch):
+    app.gateway.keypad_arm(3)
+    unlock_at = time.time() + 1  # after the Guard was last heard from: blind retries only
+    now = [unlock_at + 59]
+    held = app.ctx._cmd_lock
+    gate = SignallingLock(held)
+    monkeypatch.setattr(app.ctx, "_cmd_lock", gate)
+    answers = []
+    held.acquire()
+    waiting = threading.Thread(target=lambda: answers.append(lock_disarm.attempt(
+        app.api, app.ctx, app.layout, Request(unlock_at, 8), app.api.sac_arm_watch,
+        clock=lambda: now[0])))
+    waiting.start()
+    assert gate.wanted.wait(5)
+    now[0] = unlock_at + 61  # the minute of blind retries ends while it waits
+    held.release()
+    waiting.join(timeout=5)
+    assert [a["outcome"] for a in answers] == ["waiting"]
+    assert app.gateway.sent == []
+
+
+def test_attempt_at_is_just_before_the_send(app, monkeypatch):
+    app.gateway.keypad_arm(3)
+    unlock_at = time.time()
+    now = [unlock_at + 10]
+    real = app.api.dispatch_guard_command
+
+    def slow(*args, **kwargs):
+        now[0] += 5
+        return real(*args, **kwargs)
+
+    slow.__wrapped__ = real
+    monkeypatch.setattr(app.api, "dispatch_guard_command", slow)
+    answer = lock_disarm.attempt(app.api, app.ctx, app.layout, Request(unlock_at, 8),
+                                 app.api.sac_arm_watch, clock=lambda: now[0])
+    assert answer["outcome"] == "disarmed" and answer["attempt_at"] == unlock_at + 10
+
+
+def test_unknown_failure_gives_no_answer(app):
+    app.gateway.keypad_arm(3)
+    app.gateway.fail_arm_commands("something_new")
+    answer = app.disarm(baseline=8)
+    assert answer["outcome"] == "no_answer" and answer["attempt_at"] is not None
+
+
+def test_leftover_command_is_removed_at_start(make_app, tmp_path):
+    command_file = Layout(tmp_path / "app").command_file
+    command_file.parent.mkdir(parents=True)
+    command_file.write_text("{}")
+    make_app()
+    assert not command_file.exists()
 
 
 def read_fabricated(layout, subscription, fields):
@@ -540,6 +669,7 @@ def test_client_reads_the_arm_state_and_disarms(app):
     {"ready": True, "mode": 1, "counter": True}, {"ready": False, "mode": "1"},
     {"ready": True, "mode": 1, "counter": 2, "heard_at": "now"},
     {"ready": True, "mode": 1, "counter": 2, "heard_at": float("nan")},
+    {"ready": True, "mode": 1, "counter": 2, "heard_at": 10 ** 400},
 ])
 def test_client_treats_a_malformed_arm_state_as_not_ready(monkeypatch, answer):
     client = GuardApi("http://127.0.0.1:9", lambda: "t")

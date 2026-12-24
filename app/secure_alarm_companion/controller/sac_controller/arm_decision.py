@@ -43,7 +43,9 @@ def decide(state: ArmState, req: Request, *, last_app_arm_at: float | None, now:
     if not state.ready:
         return Action.WAIT
     if (state.mode == DISARMED_MODE and state.heard_at is not None
-            and 0 <= now - state.heard_at <= CONFIRM_WITHIN_S):
+            and 0 <= now - state.heard_at <= CONFIRM_WITHIN_S
+            # A state from before the last arm through the app says nothing about it.
+            and (last_app_arm_at is None or state.heard_at > last_app_arm_at)):
         return Action.DISARMED
     if last_app_arm_at is not None and last_app_arm_at > req.unlock_at:
         return Action.ARMED_AGAIN

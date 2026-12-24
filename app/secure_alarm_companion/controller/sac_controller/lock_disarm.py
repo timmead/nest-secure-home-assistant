@@ -17,13 +17,14 @@ from .paths import Layout
 ARM_PROFILE = "0x235a0303"
 # Upstream's arm args start {1: mode}; this is how they start when the mode is disarmed.
 DISARM_ARGS_PREFIX = "15240101"
+# How long to wait for another command; a later send could outlive the caller's patience.
+LOCK_WAIT_S = 10.0
 SERVICE_USER = "Home Assistant"
 DEFAULT_USER_ID = "18b4300000000001"  # upstream's own default
 
 REFUSED = "command_rejected"  # the Guard said no
 UNCOLLECTED = "gateway_command_timeout"  # upstream gave up; the command file may still be there
-UNANSWERED = ("timeout", UNCOLLECTED)  # it may still have reached the Guard
-# The gateway's other failures: the command never left it.
+# The command never left the gateway. Any other failure may have reached the Guard.
 NOT_SENT = ("guard_not_connected", "command_in_flight", "send_failed", "build_failed",
             "invalid_command_json", "detect_not_connected")
 
@@ -94,9 +95,14 @@ class ArmWatch:
             return
         if str(kwargs.get("args_tlv_hex")).startswith(DISARM_ARGS_PREFIX):
             return
-        key = str(args[0] if args else kwargs.get("command_file"))
+        self.note_arm(args[0] if args else kwargs.get("command_file"), started)
+
+    def note_arm(self, command_file: Any, at: float | None = None) -> None:
+        """Somebody asked for the alarm to be on, at this time (now if not given)."""
+        at = self._clock() if at is None else at
+        key = str(command_file)
         with self._lock:
-            self._last[key] = max(started, self._last.get(key, started))
+            self._last[key] = max(at, self._last.get(key, at))
 
     def last_arm_at(self, command_file: Any) -> float | None:
         with self._lock:
@@ -156,34 +162,42 @@ def _answer(outcome: str, attempt_at: float | None, state: ArmState) -> dict:
 def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
             clock: Callable[[], float] = time.time) -> dict:
     """Decide once and, if the unlock may still disarm, send one disarm."""
-    with ctx._cmd_lock:
-        state = read_arm_state(api, layout)
-        action = decide(state, req, last_app_arm_at=arms.last_arm_at(ctx.command_file), now=clock())
-        if action is not Action.SEND:
-            return _answer(action.value, None, state)
-        # ctx is one server's: once the Guard refuses the service user, use the owner.
-        user_id, is_service = _actor(api, ctx, skip_service=getattr(ctx, "sac_use_owner", False))
-        args_hex = api._build_arm_command_args_hex(DISARMED_MODE, user_id)
-        attempt_at = clock()
-        try:
-            res = api.dispatch_guard_command(
-                ctx.command_file, ctx.command_result_file, profile_id=ARM_PROFILE,
-                command_type=1, schema_version=5, args_tlv_hex=args_hex)
-        except BaseException:
-            # A gateway that was stuck would send a left-over disarm later.
-            ctx.command_file.unlink(missing_ok=True)
-            raise
-        if res.get("ok") is True:
-            return _answer(Action.DISARMED.value, attempt_at, state)
-        detail = res.get("detail")
-        if detail == UNCOLLECTED:
-            ctx.command_file.unlink(missing_ok=True)
-        if detail in UNANSWERED:
-            return _answer("no_answer", attempt_at, state)
-        if detail != REFUSED:
-            return _answer(Action.WAIT.value, None, state)
-        if is_service:
-            ctx.sac_use_owner = True
-        state = read_arm_state(api, layout)
-        outcome = Action.DISARMED.value if state.mode == DISARMED_MODE else "rejected"
-        return _answer(outcome, attempt_at, state)
+    if not ctx._cmd_lock.acquire(timeout=LOCK_WAIT_S):
+        return _answer(Action.WAIT.value, None, ArmState(ready=False))
+    try:
+        return _attempt_locked(api, ctx, layout, req, arms, clock)
+    finally:
+        ctx._cmd_lock.release()
+
+
+def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
+                    clock: Callable[[], float]) -> dict:
+    state = read_arm_state(api, layout)
+    action = decide(state, req, last_app_arm_at=arms.last_arm_at(ctx.command_file), now=clock())
+    if action is not Action.SEND:
+        return _answer(action.value, None, state)
+    # ctx is one server's: once the Guard refuses the service user, use the owner.
+    user_id, is_service = _actor(api, ctx, skip_service=getattr(ctx, "sac_use_owner", False))
+    args_hex = api._build_arm_command_args_hex(DISARMED_MODE, user_id)
+    attempt_at = clock()
+    try:
+        res = api.dispatch_guard_command(
+            ctx.command_file, ctx.command_result_file, profile_id=ARM_PROFILE,
+            command_type=1, schema_version=5, args_tlv_hex=args_hex)
+    except BaseException:
+        # A gateway that was stuck would send a left-over disarm later.
+        ctx.command_file.unlink(missing_ok=True)
+        raise
+    if res.get("ok") is True:
+        return _answer(Action.DISARMED.value, attempt_at, state)
+    detail = res.get("detail")
+    if detail == UNCOLLECTED:
+        ctx.command_file.unlink(missing_ok=True)
+    if detail in NOT_SENT:
+        return _answer(Action.WAIT.value, None, state)
+    if detail != REFUSED:
+        return _answer("no_answer", attempt_at, state)
+    if is_service:
+        ctx.sac_use_owner = True
+    # Not "disarmed", whatever the state says: it may be older than this attempt.
+    return _answer("rejected", attempt_at, state)

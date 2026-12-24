@@ -43,6 +43,14 @@ def test_old_disarmed_state_is_not_confirmed(heard_at, counter, expected):
     assert run(ArmState(True, 1, counter, heard_at=heard_at), now=1030.0) is expected
 
 
+@pytest.mark.parametrize("heard_at", [1009.0, 1010.0])  # before the arm, and at the same time
+def test_app_arm_not_reported_yet_is_not_confirmed(heard_at):
+    state = ArmState(True, 1, 7, heard_at=heard_at)
+    assert run(state, last_app_arm_at=1010.0) is Action.ARMED_AGAIN
+    # An arm from before the unlock does not stop the disarm, but the state predates it.
+    assert run(ArmState(True, 1, 7, heard_at=998.0), last_app_arm_at=999.0) is Action.SEND
+
+
 @pytest.mark.parametrize("req", [REQ, Request(UNLOCK, None)])
 def test_app_arm_after_unlock(req):
     assert run(req=req, last_app_arm_at=UNLOCK + 1) is Action.ARMED_AGAIN

@@ -97,6 +97,8 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
         homekit_enabled=False,
     )
     configure_context(ctx)
+    # Left by a process stopped during an attempt; the gateway would still send it.
+    layout.command_file.unlink(missing_ok=True)
     base = api.make_handler(ctx)
 
     class Handler(base):  # type: ignore[misc, valid-type]
@@ -175,6 +177,13 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
                 return
             self._send_json(HTTPStatus.OK, result)
+
+        def _send_json(self, code, payload) -> None:
+            # Upstream answers an arm for a mode that is already on without sending it.
+            if (urlparse(self.path).path == "/api/v1/command/arm" and isinstance(payload, dict)
+                    and payload.get("outcome") == "ALREADY_APPLIED"):
+                arms.note_arm(ctx.command_file)
+            super()._send_json(code, payload)
 
         def log_message(self, format: str, *args) -> None:  # noqa: A002
             # The controller polls the arm state every second.

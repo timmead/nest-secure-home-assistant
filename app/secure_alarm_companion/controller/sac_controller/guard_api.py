@@ -20,7 +20,7 @@ from .arm_decision import ArmState, Request
 log = logging.getLogger("sac.guard_api")
 SUPERVISOR_INFO_URL = "http://supervisor/info"
 SYNC_TIMEOUT_S = 120.0
-LOCK_DISARM_TIMEOUT_S = 25.0  # up to 9 s for the command lock, then 9 s for the Guard
+LOCK_DISARM_TIMEOUT_S = 25.0  # up to 10 s for the command lock, then 9 s for the Guard
 
 
 class GuardApiError(Exception):
@@ -87,7 +87,10 @@ def _parse_arm_state(body: Any) -> ArmState:
         return ArmState(ready=False)
     ready, mode, counter, heard_at = (body.get(k) for k in ("ready", "mode", "counter", "heard_at"))
     ints_ok = all(v is None or type(v) is int for v in (mode, counter))
-    heard_ok = heard_at is None or (type(heard_at) in (int, float) and math.isfinite(heard_at))
+    try:
+        heard_ok = heard_at is None or (type(heard_at) in (int, float) and math.isfinite(heard_at))
+    except OverflowError:  # an integer too large for a float
+        heard_ok = False
     if type(ready) is not bool or not ints_ok or not heard_ok or (ready and None in (mode, counter)):
         return ArmState(ready=False)
     return ArmState(ready=ready, mode=mode, counter=counter, heard_at=heard_at)

@@ -151,7 +151,7 @@ An unlock is lost if Home Assistant or Z-Wave JS was down when it happened. The 
 
 ### Telling the user
 
-- If a job is unfinished 20 seconds after the unlock, send: "Front Door Lock was unlocked, but the Guard isn't disarmed yet. Still trying. Use the Guard's keypad if you're there."
+- If a job is unfinished 20 seconds after the unlock, and the app has worked on it for 10 seconds, send: "Front Door Lock was unlocked, but the Guard isn't disarmed yet. Still trying. Use the Guard's keypad if you're there."
 - If it expires, send: "The Guard could not be disarmed after Front Door Lock was unlocked."
 - If it is cancelled because the order is unknown, send: "Front Door Lock was unlocked, but the Guard may have been armed since, so it was left armed." If it is cancelled because the Guard was clearly armed again, send nothing, unless a "still trying" message is showing; then replace it with "The Guard was armed again, so it was left armed."
 - If a job that caused a notification later succeeds, replace the notification with "The Guard is now disarmed."

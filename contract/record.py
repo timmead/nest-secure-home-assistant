@@ -115,6 +115,12 @@ def record_all(out_dir: Path) -> list[str]:
                             {"name": "Alex", "pin": "246810", "role": "Family"})
             captured["create_user.json"] = created
             captured["users_two.json"] = _call(sim, "GET", "/api/v1/users")
+            # Last: a lockout blocks every later disarm. The 5th wrong passcode
+            # in the window is the one that locks (retry_after is the full 900 s).
+            for _ in range(4):
+                _call(sim, "POST", "/api/v1/command/disarm", {"pin": "0000"})
+            captured["disarm_pin_locked_out.json"] = _call(
+                sim, "POST", "/api/v1/command/disarm", {"pin": "0000"})
         finally:
             sim.stop()
     for name, payload in captured.items():

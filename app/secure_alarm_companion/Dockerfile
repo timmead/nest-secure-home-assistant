@@ -38,7 +38,7 @@ RUN . /build/upstream.lock \
        done
 
 # 3. Apply upstream's patches and add its sources, then our build fix
-# (ADR 0002, amd64 build: compile MockTunnelServer.cpp into
+# (docs/decisions/0002-amd64-build.md: compile MockTunnelServer.cpp into
 # mock_device). Both touch Makefile.am, so bootstrap runs once, after both.
 COPY app/secure_alarm_companion/patches/ /build/sac-patches/
 RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEnrollment.cpp \

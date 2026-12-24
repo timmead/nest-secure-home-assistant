@@ -84,7 +84,7 @@ def test_dropped_patches_are_gone():
     assert not (PATCHES / "0002-sqlite-3.37-unixepoch.patch").exists()
     assert not (PATCHES / "0003-direct-access-token-connect.patch").exists()
     dockerfile = DOCKERFILE.read_text()
-    for gone in ("0002-", "0003-", "WeaveTLV.py"):
+    for gone in ("0002-sqlite", "0003-direct", "WeaveTLV.py"):
         assert gone not in dockerfile, gone
 
 

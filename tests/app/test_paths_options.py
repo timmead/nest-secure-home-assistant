@@ -69,3 +69,7 @@ def test_unreadable_options_use_defaults(tmp_path, monkeypatch, caplog):
     assert opts == Options(advertise_host="", log_level="info")
     assert advertise_host_problem(opts.advertise_host) is not None
     assert "cannot read" in caplog.text
+
+
+def test_tunnel_log_path(layout):
+    assert layout.tunnel_log == layout.state_dir / "sac-tunnel.log"

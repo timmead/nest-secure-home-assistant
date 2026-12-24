@@ -19,7 +19,9 @@ PATHS = {
 }
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
-COMMAND_TIMEOUT = aiohttp.ClientTimeout(total=20)  # upstream waits up to 9 s for the Guard
+# upstream waits up to 9 s; the app may wait 20 s for a reconnect, 3 s more, and resend once
+# (41 s), and a panic queued behind that waits 9 s more (50 s).
+COMMAND_TIMEOUT = aiohttp.ClientTimeout(total=60)
 # Upstream sends a keepalive comment every 15 s; ten missed (150 s) means the stream is dead.
 STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=150)
 

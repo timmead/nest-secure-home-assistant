@@ -30,3 +30,26 @@ def test_newest_regular_bin_files_only(layout, tmp_path):
     assert names(guard_logs.build_zip(layout, limit=3)) == [
         "00002-syslog-flintstone.bin", "00003-syslog-flintstone.bin", "00004-syslog-flintstone.bin"]
     assert "zz-link.bin" not in names(guard_logs.build_zip(layout))
+
+
+def test_zip_includes_tunnel_logs(layout):
+    layout.bdx_dir.mkdir(parents=True)
+    (layout.bdx_dir / "00001-syslog.bin").write_bytes(b"g")
+    layout.tunnel_log.write_text("a")
+    (layout.tunnel_log.parent / "sac-tunnel.log.1").write_text("b")
+    assert names(guard_logs.build_zip(layout)) == [
+        "00001-syslog.bin", "sac-tunnel.log", "sac-tunnel.log.1"]
+
+
+def test_zip_skips_symlinked_tunnel_log(layout, tmp_path):
+    layout.state_dir.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside.log"
+    outside.write_text("secret")
+    layout.tunnel_log.symlink_to(outside)
+    assert names(guard_logs.build_zip(layout)) == []
+
+
+def test_zip_without_tunnel_logs(layout):
+    layout.bdx_dir.mkdir(parents=True)
+    (layout.bdx_dir / "00001-syslog.bin").write_bytes(b"g")
+    assert names(guard_logs.build_zip(layout)) == ["00001-syslog.bin"]

@@ -57,7 +57,7 @@ def test_unprovisioned_snapshot(layout, tmp_path):
     assert snap["state"] == "UNPROVISIONED"
     assert snap["guard_node_id"] is None and snap["fabric_id"] is None
     assert "advertise_host" in snap["problems"][0]
-    assert snap["version"] == "0.4.0"
+    assert snap["version"] == "0.4.1"
 
 
 def test_provision_then_tunnel_grace(layout, tmp_path):

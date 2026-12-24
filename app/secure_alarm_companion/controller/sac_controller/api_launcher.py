@@ -16,7 +16,7 @@ from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import diag, provisioning
+from . import command_retry, diag, provisioning
 from .paths import Layout
 
 DEFAULT_UPSTREAM_DIR = Path("/opt/sac/upstream/owner-service")
@@ -50,6 +50,9 @@ def _child_result(rc: int, output: str) -> dict:
 
 BLOCKED_PREFIXES = ("/ghome/", "/api/v1/ghome/", "/api/v1/setup/", "/api/v1/homekit/")
 BLOCKED_PATHS = ("/", "/setup", "/api/v1/ghome", "/api/v1/pairing-qr")
+# Counted for command_retry: a request on one of these, even one answered without
+# reaching the Guard (ALREADY_APPLIED), cancels a pending resend of an earlier command.
+COMMAND_PATHS = ("/api/v1/command/arm", "/api/v1/command/disarm", "/api/v1/command/panic")
 
 
 def _is_blocked(path: str) -> bool:
@@ -79,6 +82,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                  fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
     diag.install(api)
+    command_retry.install(api)
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
         settings_file=layout.settings_file,
@@ -144,9 +148,12 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 super().do_GET()
 
         def do_POST(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            if path in COMMAND_PATHS:
+                command_retry.command_requests.bump()  # before upstream's ALREADY_APPLIED check
             if self._reject_blocked():
                 return
-            if urlparse(self.path).path == FABRIC_SECRET_PATH:
+            if path == FABRIC_SECRET_PATH:
                 self._sync_fabric_secret()
                 return
             super().do_POST()

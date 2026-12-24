@@ -13,6 +13,10 @@ def test_stream_timeout_outlasts_keepalive():
     assert api.STREAM_TIMEOUT.sock_read >= 150
 
 
+def test_command_timeout_covers_one_resend():
+    assert api.COMMAND_TIMEOUT.total >= 60  # 9 + 20 + 3 + 9 s, plus a panic queued behind it (9 s)
+
+
 def test_sse_parser_frames_split_across_chunks():
     p = SseParser()
     assert p.feed(b'event: state\ndata: {"a"') == []

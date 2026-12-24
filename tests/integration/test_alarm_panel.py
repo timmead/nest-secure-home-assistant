@@ -65,6 +65,21 @@ async def test_arm_and_disarm(hass, sim):
     await wait_for(hass, lambda: hass.states.get(ENTITY).state == AlarmControlPanelState.DISARMED)
 
 
+async def test_wrong_passcodes_lock_out_with_a_clear_message(hass, sim):
+    await setup(hass, sim, options={"codeless_disarm": False})
+    await call(hass, "alarm_arm_home")
+    await wait_for(hass, lambda: hass.states.get(ENTITY).state == AlarmControlPanelState.ARMED_HOME)
+    for _ in range(4):
+        with pytest.raises(ServiceValidationError) as err:
+            await call(hass, "alarm_disarm", code="0000")
+        assert err.value.translation_key == "invalid_pin"
+    # Upstream answers the 5th wrong passcode with the lockout itself, and stays locked after.
+    for _ in range(2):
+        with pytest.raises(ServiceValidationError) as err:
+            await call(hass, "alarm_disarm", code="0000")
+        assert err.value.translation_key == "pin_locked_out"
+
+
 async def test_alarm_states_and_offline(hass, sim):
     await setup(hass, sim)
     await sim.control(hass, "/sim/guard", alarm=2)

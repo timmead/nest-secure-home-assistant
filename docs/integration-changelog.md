@@ -2,6 +2,11 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.1.3
+
+- Changed: after five wrong passcodes in 15 minutes, disarming from Home Assistant is locked for 15 minutes. Home Assistant now says so ("Too many wrong passcodes...") instead of showing a generic error. The keypad on the Guard still works.
+- Changed: the integration now waits up to 150 seconds without any sign of life from the app before it treats the live connection as lost and reconnects. It was 45 seconds, which could cause needless reconnects.
+
 ## 0.1.2
 
 - Fixed: arming the Guard at its keypad did not show in Home Assistant, which kept showing Disarmed. The Guard reports armed in its arm mode, while the separate arm state it reports stayed at its disarmed value. The alarm panel now follows the arm mode, and uses the arm state only to show the exit delay.

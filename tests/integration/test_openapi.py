@@ -26,6 +26,7 @@ FIXTURES = [
     ("users.json", "UsersResponse"), ("users_two.json", "UsersResponse"),
     ("create_user.json", "UserResponse"), ("arm_result.json", "CommandResult"),
     ("disarm_invalid_pin.json", "CommandError"),
+    ("disarm_pin_locked_out.json", "CommandError"),
 ]
 
 

@@ -14,7 +14,7 @@ from .entity import GuardEntity, async_add_devices
 from .mapping import panel_state
 
 PIN_OUTCOMES = {"INVALID_PIN": "invalid_pin", "PASSCODE_DISABLED": "passcode_disabled",
-                "OUTSIDE_SCHEDULE": "outside_schedule"}
+                "OUTSIDE_SCHEDULE": "outside_schedule", "PIN_LOCKED_OUT": "pin_locked_out"}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry,

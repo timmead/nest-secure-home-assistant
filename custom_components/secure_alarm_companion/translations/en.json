@@ -55,6 +55,9 @@
     }
   },
   "exceptions": {
+    "pin_locked_out": {
+      "message": "Too many wrong passcodes. Disarming from Home Assistant is locked for 15 minutes; the keypad still works."
+    },
     "invalid_pin": {
       "message": "Incorrect passcode."
     },

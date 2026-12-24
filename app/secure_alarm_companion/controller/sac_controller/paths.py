@@ -67,6 +67,11 @@ class Layout:
         return self.state_dir / "guard-command-result.json"
 
     @property
+    def tunnel_log(self) -> Path:
+        """The gateway's own connection log (SAC_TUNNEL_LOG); rotates to <name>.1."""
+        return self.state_dir / "sac-tunnel.log"
+
+    @property
     def certs_dir(self) -> Path:
         return self.owner_root / "gateway" / "certs"
 

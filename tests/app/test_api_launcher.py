@@ -86,3 +86,34 @@ def test_diagnostics_wrap_the_upstream_module(running):
     api = sys.modules["wyse_guard_api"]
     assert hasattr(api.dispatch_guard_command, "__wrapped__")
     assert hasattr(api.guard_alarm.read_status, "__wrapped__")
+
+
+def test_user_changes_need_no_master_passcode(running):
+    base, _, token = running
+    status, body = call(base + "/api/v1/users", "POST", token,
+                        {"name": "Owner", "pin": "123456", "role": "Owner"})
+    assert status == 201, body
+    status, body = call(base + "/api/v1/users", "POST", token,
+                        {"name": "Alex", "pin": "246810", "role": "Family"})
+    assert status == 201, body
+    uid = body["user"]["id"]
+    status, body = call(f"{base}/api/v1/users/{uid}", "PUT", token, {"name": "Alexa"})
+    assert status == 200, body
+    status, body = call(f"{base}/api/v1/users/{uid}", "DELETE", token)
+    assert status == 200, body
+
+
+def test_new_upstream_routes_are_blocked(running):
+    base, _, token = running
+    for tok in (None, token):
+        for method, path in (("GET", "/"), ("GET", "/setup"), ("GET", "/api/v1/setup/state"),
+                             ("POST", "/api/v1/setup/scan"), ("GET", "/api/v1/homekit/status"),
+                             ("POST", "/api/v1/pairing-qr")):
+            status, _ = call(base + path, method, tok, {} if method == "POST" else None)
+            assert status == 404, (method, path, tok is not None)
+    assert call(base + "/api/v1/health")[0] == 200
+
+
+def test_homekit_is_off(running):
+    _, ctx, _ = running
+    assert ctx.homekit.enabled is False

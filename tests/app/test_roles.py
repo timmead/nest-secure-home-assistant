@@ -141,3 +141,8 @@ def test_other_roles_leave_the_settings_file_alone(layout, monkeypatch):
     layout.gateway_settings_file.write_text("{}")
     exec_role.main(["pairing"])
     assert layout.gateway_settings_file.exists()
+
+
+def test_guard_api_env_pins_sse_keepalive(layout):
+    _, env = roles.guard_api_command(layout)
+    assert env["NSR_SSE_KEEPALIVE_SEC"] == "15"

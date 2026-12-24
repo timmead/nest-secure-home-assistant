@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.6
+
+- New: the app page has a Diagnostics section that downloads the Guard's own
+  logs, which the Guard uploads to the app, as a zip of the newest 20 files.
+  They are the best chance of learning why the Guard refuses arm and disarm
+  commands from Home Assistant: on this Guard's firmware (1.0.1) it calls
+  them malformed in every form the app has tried so far.
+
 ## 0.3.5
 
 - Arming and disarming from Home Assistant: the Guard called the command

@@ -15,7 +15,7 @@ import urllib.request
 from functools import partial
 from pathlib import Path
 
-from . import discovery, host_address, staging
+from . import discovery, guard_logs, host_address, staging
 from .controller import Controller
 from .enrolment import Enrolment
 from .finish_setup import FinishSetup, _read_json
@@ -89,7 +89,8 @@ def main() -> int:
                             layout, read_settings=partial(_read_json, layout.settings_file),
                             read_state=partial(_read_json, layout.state_file)))
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
-                         enrolment=Enrolment(layout), setup=setup)
+                         enrolment=Enrolment(layout), setup=setup,
+                         guard_logs=partial(guard_logs.build_zip, layout))
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
     if supervisor_token:

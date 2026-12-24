@@ -1,3 +1,3 @@
 """Secure Alarm Companion controller."""
 
-__version__ = "0.3.6"
+__version__ = "0.3.7"

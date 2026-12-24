@@ -64,15 +64,27 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def check_counter(counter: int | None) -> None:
+    """The arming counter is a signed 8-bit TLV int; the simulator uses 0..127."""
+    if counter is not None and (type(counter) is not int or not 0 <= counter <= 127):
+        raise ValueError(f"counter must be 0..127, got {counter!r}")
+
+
 def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = None, *,
-                   alarm: int = 1, online: bool = True, ac_present: bool = True) -> dict:
-    """Guard WDM state file content with the given arm, alarm, power and online state."""
+                   alarm: int = 1, online: bool = True, ac_present: bool = True,
+                   counter: int | None = None) -> dict:
+    """Guard WDM state file content with the given arm, alarm, power and online state.
+
+    counter is the arming counter (field 2 of 0x235a0303); None leaves it out.
+    """
+    check_counter(counter)
     now = utc_now()
     for marker in (_ARM_DISARMED, _ALARM_FIELD, _AC_PRESENT):
         assert GUARD_NOTIFY_HEX.count(marker) == 1, marker
     ac_hex = _AC_PRESENT if ac_present else "350a2005002006011818"  # field 5: 1 present, 0 absent
+    counter_hex = "" if counter is None else f"2002{counter:02x}"
     notify = (GUARD_NOTIFY_HEX
-              .replace(_ARM_DISARMED, f"2001{mode:02x}2003{state:02x}")
+              .replace(_ARM_DISARMED, f"2001{mode:02x}{counter_hex}2003{state:02x}")
               .replace(_ALARM_FIELD, f"350a2001{alarm:02x}20041e1818")
               .replace(_AC_PRESENT, ac_hex))
     return {

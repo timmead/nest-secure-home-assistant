@@ -5,7 +5,11 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
+import pytest
+
+from contract.simulator import fixtures, sim_gateway
 from contract.simulator.fixtures import DETECT_NODE_ID, GUARD_NODE_ID, OWNER_PIN
+from contract.simulator.harness import load_upstream_api
 
 from .conftest import api
 
@@ -290,3 +294,112 @@ def test_arm_sends_actor_method_5(sim):
     wait_for_status(sim, lambda s: s["arm_state"] == "ARMED")
     actor = sim.gateway._actor
     assert actor is not None and actor[0] == 5
+
+
+def make_gateway(tmp_path, **kwargs):
+    state_dir, accounts_dir = tmp_path / "state", tmp_path / "accounts"
+    state_dir.mkdir()
+    accounts_dir.mkdir()
+    gateway = sim_gateway.SimGateway(state_dir, accounts_dir, exit_delay_s=0.1, **kwargs)
+    gateway.seed()
+    gateway.start()
+    return gateway
+
+
+@pytest.fixture
+def gateway_with_counter(tmp_path):
+    gateway = make_gateway(tmp_path, counter=7)
+    yield gateway
+    gateway.stop()
+
+
+def arm_fields(gateway):
+    status = load_upstream_api().guard_alarm.read_status(gateway.state_file)
+    return status["security"]["0x235a0303"]["fields"]
+
+
+def send_arm(gateway, mode, timeout_s=5.0):
+    upstream = load_upstream_api()
+    return upstream.dispatch_guard_command(
+        gateway.command_file, gateway.result_file, profile_id="0x235a0303", command_type=1,
+        schema_version=5, args_tlv_hex=upstream._build_arm_command_args_hex(mode, GUARD_NODE_ID),
+        timeout_s=timeout_s)
+
+
+def test_counter_is_absent_by_default():
+    assert fixtures.guard_snapshot()["initial_notifys"][0]["hex"] == fixtures.GUARD_NOTIFY_HEX
+
+
+def test_counter_rises_once_per_mode_change(gateway_with_counter):
+    assert arm_fields(gateway_with_counter)["field_2"] == 7
+    gateway_with_counter.keypad_arm(3)
+    assert arm_fields(gateway_with_counter)["field_2"] == 8
+    _until(lambda: arm_fields(gateway_with_counter)["field_3"] == 3)  # the exit delay ends
+    assert arm_fields(gateway_with_counter)["field_2"] == 8
+    gateway_with_counter.keypad_arm(1)
+    assert arm_fields(gateway_with_counter)["field_2"] == 9
+    assert gateway_with_counter.sent == []
+
+
+def test_app_commands_move_the_counter_only_on_a_mode_change(gateway_with_counter):
+    for mode, counter in ((2, 8), (2, 8), (1, 9)):
+        assert send_arm(gateway_with_counter, mode)["ok"] is True
+        assert arm_fields(gateway_with_counter)["field_2"] == counter
+    assert gateway_with_counter.sent == [2, 2, 1]
+
+
+def test_silent_guard_takes_commands_without_answering(gateway_with_counter):
+    gateway_with_counter.set_silent(True)
+    res = send_arm(gateway_with_counter, mode=1, timeout_s=0.5)
+    assert res["detail"] == "gateway_command_timeout"
+    assert gateway_with_counter.sent == [1]
+    assert not gateway_with_counter.command_file.exists()
+
+
+def test_silent_guard_does_not_act_on_commands(gateway_with_counter):
+    gateway_with_counter.set_silent(True)
+    send_arm(gateway_with_counter, mode=2, timeout_s=0.5)
+    gateway_with_counter.set_silent(False)
+    assert arm_fields(gateway_with_counter)["field_1"] == 1
+    assert arm_fields(gateway_with_counter)["field_2"] == 7
+
+
+def test_nothing_writes_the_state_file_while_silent(gateway_with_counter):
+    gateway = gateway_with_counter
+    gateway.set_silent(True)
+    before = gateway.state_file.stat().st_mtime_ns
+    gateway.keypad_arm(3)
+    gateway.set_guard(alarm=2)
+    gateway.provision()
+    _until(lambda: gateway._state == 3)  # the exit delay ends unheard
+    gateway._last_write -= sim_gateway.KEEPALIVE_S + 1  # a keepalive is now due
+    time.sleep(0.2)
+    assert gateway.state_file.stat().st_mtime_ns == before
+    gateway.set_silent(False)
+    fields = arm_fields(gateway)
+    assert (fields["field_1"], fields["field_2"], fields["field_3"]) == (3, 8, 3)
+
+
+def test_keypad_arm_without_a_counter(tmp_path):
+    gateway = make_gateway(tmp_path)
+    try:
+        gateway.keypad_arm(2)
+        assert arm_fields(gateway)["field_1"] == 2
+        assert "field_2" not in arm_fields(gateway)
+    finally:
+        gateway.stop()
+
+
+def test_simulator_rejects_bad_counter_mode_and_silent_values(tmp_path, gateway_with_counter):
+    for counter in (-1, 128, True, "7"):
+        with pytest.raises(ValueError):
+            fixtures.guard_snapshot(counter=counter)
+        with pytest.raises(ValueError):
+            sim_gateway.SimGateway(tmp_path, tmp_path, counter=counter)
+    for mode in (0, 4, True, "3", None):
+        with pytest.raises(ValueError):
+            gateway_with_counter.keypad_arm(mode)
+    for silent in (None, 1, "false"):
+        with pytest.raises(ValueError):
+            gateway_with_counter.set_silent(silent)
+    assert arm_fields(gateway_with_counter)["field_2"] == 7

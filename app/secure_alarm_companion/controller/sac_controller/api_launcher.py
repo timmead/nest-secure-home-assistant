@@ -16,7 +16,7 @@ from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import diag, provisioning
+from . import command_retry, diag, provisioning
 from .paths import Layout
 
 DEFAULT_UPSTREAM_DIR = Path("/opt/sac/upstream/owner-service")
@@ -79,6 +79,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                  fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
     diag.install(api)
+    command_retry.install(api)
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
         settings_file=layout.settings_file,

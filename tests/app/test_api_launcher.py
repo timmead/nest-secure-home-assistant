@@ -86,6 +86,7 @@ def test_diagnostics_wrap_the_upstream_module(running):
     api = sys.modules["wyse_guard_api"]
     assert hasattr(api.dispatch_guard_command, "__wrapped__")
     assert hasattr(api.guard_alarm.read_status, "__wrapped__")
+    assert getattr(api.dispatch_guard_command, "__sac_retry__", False) is True
 
 
 def test_user_changes_need_no_master_passcode(running):

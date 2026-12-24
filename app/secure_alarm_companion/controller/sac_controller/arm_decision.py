@@ -43,7 +43,7 @@ def decide(state: ArmState, req: Request, *, last_app_arm_at: float | None, now:
     if not state.ready:
         return Action.WAIT
     if (state.mode == DISARMED_MODE and state.heard_at is not None
-            and now - state.heard_at <= CONFIRM_WITHIN_S):
+            and 0 <= now - state.heard_at <= CONFIRM_WITHIN_S):
         return Action.DISARMED
     if last_app_arm_at is not None and last_app_arm_at > req.unlock_at:
         return Action.ARMED_AGAIN
@@ -57,6 +57,8 @@ def decide(state: ArmState, req: Request, *, last_app_arm_at: float | None, now:
         if req.baseline_heard_at is not None and req.baseline_heard_at >= req.unlock_at:
             return Action.ARMED_AGAIN
         return Action.ORDER_UNKNOWN
+    if now < req.unlock_at:  # the clock was set back: no age can be trusted
+        return Action.WAIT
     if now - req.unlock_at < BLIND_RETRY_S:
         return Action.SEND
     if state.heard_at is not None and state.heard_at > max(req.unlock_at, req.last_unanswered_at or 0):

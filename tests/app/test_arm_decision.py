@@ -114,3 +114,21 @@ def test_no_blind_retry_after_a_minute(heard_at, unanswered, now):
 
 def test_missing_counter_never_sends():
     assert run(ArmState(True, 3, None, heard_at=UNLOCK + 1)) is Action.WAIT
+
+
+@pytest.mark.parametrize("counter,expected", [(7, Action.WAIT), (8, Action.WAIT)])
+def test_heard_in_the_future_is_not_confirmed(counter, expected):
+    # The clock went back: the state is from "after" now, so its age is unknown.
+    state = ArmState(True, 1, counter, heard_at=900.0)
+    assert run(state, now=400.0) is expected
+
+
+@pytest.mark.parametrize("heard_at,unanswered,now,expected", [
+    (None, None, UNLOCK - 0.001, Action.WAIT),
+    (None, None, UNLOCK - 600, Action.WAIT),
+    (UNLOCK + 80, UNLOCK + 70, UNLOCK - 600, Action.WAIT),  # heard since both, clock behind
+    (None, None, UNLOCK, Action.SEND),
+])
+def test_clock_set_back_waits(heard_at, unanswered, now, expected):
+    req = Request(UNLOCK, 7, last_unanswered_at=unanswered)
+    assert run(ArmState(True, 3, 7, heard_at=heard_at), req, now=now) is expected

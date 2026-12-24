@@ -10,12 +10,24 @@ from .sim_gateway import SimGateway
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM_API = REPO_ROOT / ".upstream/server/owner-service/wyse_guard_api.py"
+CONTROLLER_DIR = REPO_ROOT / "app/secure_alarm_companion/controller"
+
+
+def _install_app_wrappers(module) -> None:
+    """Wrap the module as the app does (sac_controller.diag), so the simulator
+    sends commands exactly as the app would, whatever loaded the module first."""
+    if str(CONTROLLER_DIR) not in sys.path:
+        sys.path.insert(0, str(CONTROLLER_DIR))
+    from sac_controller import diag
+    diag.install(module, lambda line: None)
 
 
 def load_upstream_api():
     """Import upstream's API module from .upstream/ (once per process)."""
     if "wyse_guard_api" in sys.modules:
-        return sys.modules["wyse_guard_api"]
+        module = sys.modules["wyse_guard_api"]
+        _install_app_wrappers(module)  # idempotent
+        return module
     if not UPSTREAM_API.is_file():
         raise RuntimeError("Upstream not fetched. Run scripts/fetch-upstream.sh first.")
     spec = importlib.util.spec_from_file_location("wyse_guard_api", UPSTREAM_API)
@@ -26,6 +38,7 @@ def load_upstream_api():
     except BaseException:
         sys.modules.pop("wyse_guard_api", None)
         raise
+    _install_app_wrappers(module)
     return module
 
 

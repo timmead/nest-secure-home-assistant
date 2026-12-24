@@ -33,8 +33,8 @@ CORE_STAGES: tuple[tuple[str, str], ...] = (
     ("passcodes", "00001401,0000001d,00000e01,00000d02"),
 )
 CORE_TRAITS = CORE_STAGES[-1][1]
-# On the real Guard, sending the first eight of these together with part 2 made it
-# restart its subscription instead of answering, so each one goes on its own.
+# On the real Guard, sending these together with part 2 made it restart its
+# subscription instead of answering, so each one goes on its own.
 OPTIONAL_STAGES: tuple[tuple[str, str], ...] = (
     ("time_zone", "00001103"),
     ("arm_settings", "235a0304"),
@@ -43,11 +43,14 @@ OPTIONAL_STAGES: tuple[tuple[str, str], ...] = (
     ("intrusion", "235a0212"),  # the gateway sends it as part 2, after the core traits
     ("detects", "00001301"),
     ("nest_tags", "00000e0f"),
-    ("assistant", "235a0802"),
     ("security_030c", "235a030c"),
     ("location", "235a2103"),  # only sent once the Guard or a Detect has a room set
     ("chimes", "235a0250"),  # one per paired Detect
 )
+# Never sent. 0x235a0802 is the Guard's built-in Google Assistant: the gateway
+# would only ever send it switched off, Assistant cannot work without Google's
+# servers, and on the real Guard it made the Guard restart its connection.
+NEVER_SENT: tuple[str, ...] = ("235a0802",)
 STAGES: tuple[tuple[str, str], ...] = CORE_STAGES + tuple(
     (name, f"{CORE_TRAITS},{trait}") for name, trait in OPTIONAL_STAGES)
 ACK_OK = ("0x00000000", "0x0000")

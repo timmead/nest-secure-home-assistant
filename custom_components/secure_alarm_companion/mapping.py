@@ -14,13 +14,14 @@ def panel_state(status: dict[str, Any]) -> AlarmControlPanelState | None:
         return AlarmControlPanelState.TRIGGERED
     if combined == "PREALARMING":    # entry delay
         return AlarmControlPanelState.PENDING
+    # The arm mode decides armed or not. A real Guard (firmware 1.0.1) kept the
+    # "arm state" field at its DISARMED value while armed, so that field only
+    # adds the exit delay when it says ARMING.
     mode, arm = status.get("arm_mode"), status.get("arm_state")
-    if mode == "DISARMED" or arm == "DISARMED":
+    if mode == "DISARMED":
         return AlarmControlPanelState.DISARMED
+    if mode not in (ARM_HOME, ARM_AWAY):
+        return None
     if arm == "ARMING":              # exit delay
         return AlarmControlPanelState.ARMING
-    if mode == ARM_HOME:
-        return AlarmControlPanelState.ARMED_HOME
-    if mode == ARM_AWAY:
-        return AlarmControlPanelState.ARMED_AWAY
-    return None
+    return AlarmControlPanelState.ARMED_HOME if mode == ARM_HOME else AlarmControlPanelState.ARMED_AWAY

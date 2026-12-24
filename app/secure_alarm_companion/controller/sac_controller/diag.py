@@ -14,6 +14,8 @@ import sys
 import threading
 from typing import Any, Callable
 
+from . import command_compat
+
 SECURITY_TRAITS = ("0x235a0301", "0x235a0303", "0x235a0305", "0x235a0307")
 RESULT_KEYS = ("ok", "detail", "status_profile", "status_code", "resp_profile", "resp_msg_type", "resp_hex")
 
@@ -28,7 +30,9 @@ def wrap_dispatch(dispatch: Callable[..., dict], write: Callable[[str], None] = 
         res = dispatch(*args, **kwargs)
         shown = {k: res.get(k) for k in RESULT_KEYS if isinstance(res, dict) and k in res}
         write(f"[sac-api] guard command profile={kwargs.get('profile_id')} "
-              f"type={kwargs.get('command_type')} result={json.dumps(shown, sort_keys=True)}")
+              f"type={kwargs.get('command_type')} ver={kwargs.get('schema_version')} "
+              f"args_len={len(str(kwargs.get('args_tlv_hex') or '')) // 2} "
+              f"result={json.dumps(shown, sort_keys=True)}")
         return res
 
     logged.__wrapped__ = dispatch  # type: ignore[attr-defined]
@@ -73,7 +77,9 @@ class SecurityWatch:
 def install(api: Any, write: Callable[[str], None] = _stderr) -> None:
     """Wrap the loaded upstream API module once (idempotent)."""
     if not hasattr(api.dispatch_guard_command, "__wrapped__"):
-        api.dispatch_guard_command = wrap_dispatch(api.dispatch_guard_command, write)
+        # Every form an arm command is tried in gets logged.
+        logged = wrap_dispatch(api.dispatch_guard_command, write)
+        api.dispatch_guard_command = command_compat.wrap(logged, write)
     ga = api.guard_alarm
     if not hasattr(ga.read_status, "__wrapped__"):
         ga.read_status = SecurityWatch(write).wrap(ga.read_status)

@@ -11,9 +11,9 @@ def test_dispatch_logs_the_answer_but_not_the_arguments():
     assert wrapped("cmd", "res", profile_id="0x235a0303", command_type=1,
                    schema_version=5, args_tlv_hex="15240102350224010430020a0200c752400000b4181818") is res
     assert len(lines) == 1
-    assert "profile=0x235a0303 type=1" in lines[0]
+    assert "profile=0x235a0303 type=1 ver=5 args_len=23" in lines[0]
     assert '"status_code": "0x0010"' in lines[0] and '"resp_hex": "00000000100018"' in lines[0]
-    assert "args" not in lines[0] and "c752" not in lines[0]
+    assert "15240102" not in lines[0] and "c752" not in lines[0]  # never the arguments
 
 
 def status(arm_state):

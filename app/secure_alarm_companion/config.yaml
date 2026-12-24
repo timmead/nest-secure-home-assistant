@@ -1,5 +1,5 @@
 name: Secure Alarm Companion
-version: "0.3.4"
+version: "0.3.5"
 slug: secure_alarm_companion
 description: Local service for Nest Secure alarm hardware (Guard, Detect, Tag). Not affiliated with Google.
 url: https://github.com/timmead/nest-secure-home-assistant

@@ -53,6 +53,10 @@ The Guard's IP address must not change after enrolment (reserve it in your route
 
 The Guard uploads its own log files to the app from time to time. The gateway keeps them under `owner-service-v2/state/bdx/` in the app's data. The app page's *Diagnostics* section downloads the newest 20 as a zip. They come from the Guard itself and may include your network details, so look before sharing them.
 
+## Wrong passcodes
+
+After 5 wrong passcodes in 15 minutes, disarming from Home Assistant is locked for 15 minutes (the app answers 429 `PIN_LOCKED_OUT`). The Guard's keypad is not affected and still works.
+
 ## Backups
 
 Backups contain the service's private keys and the Guard passcodes. Store them as carefully as a password.

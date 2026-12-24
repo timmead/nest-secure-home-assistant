@@ -282,3 +282,11 @@ def test_cli_with_control_port(tmp_path):
     finally:
         proc.terminate()
         assert proc.wait(10) == 0  # SIGTERM is a clean exit
+
+
+def test_arm_sends_actor_method_5(sim):
+    code, _ = api(sim, "POST", "/api/v1/command/arm", {"mode": "HOME_AND_GUARDING"})
+    assert code == 200
+    wait_for_status(sim, lambda s: s["arm_state"] == "ARMED")
+    actor = sim.gateway._actor
+    assert actor is not None and actor[0] == 5

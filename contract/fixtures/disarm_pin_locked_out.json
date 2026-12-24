@@ -1,0 +1,6 @@
+{
+  "error": "Too many incorrect passcode attempts. Try again in 15 minute(s).",
+  "ok": false,
+  "outcome": "PIN_LOCKED_OUT",
+  "retry_after": 900
+}

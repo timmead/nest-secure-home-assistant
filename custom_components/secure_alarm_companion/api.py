@@ -20,8 +20,8 @@ PATHS = {
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
 COMMAND_TIMEOUT = aiohttp.ClientTimeout(total=20)  # upstream waits up to 9 s for the Guard
-# Upstream sends a keepalive comment every 15 s; three missed means the stream is dead.
-STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=45)
+# Upstream sends a keepalive comment every 15 s; ten missed (150 s) means the stream is dead.
+STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=150)
 
 
 class SacError(Exception):

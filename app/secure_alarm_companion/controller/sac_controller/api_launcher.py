@@ -48,8 +48,21 @@ def _child_result(rc: int, output: str) -> dict:
     return {"ok": False, "error": f"The fabric-secret process exited with code {rc} without a result"}
 
 
+BLOCKED_PREFIXES = ("/ghome/", "/api/v1/ghome/", "/api/v1/setup/", "/api/v1/homekit/")
+BLOCKED_PATHS = ("/", "/setup", "/api/v1/ghome", "/api/v1/pairing-qr")
+
+
 def _is_blocked(path: str) -> bool:
-    return path.startswith("/ghome/") or path == "/api/v1/ghome" or path.startswith("/api/v1/ghome/")
+    return path in BLOCKED_PATHS or path.startswith(BLOCKED_PREFIXES)
+
+
+def _always_allow(supplied_pin, users):
+    return True, HTTPStatus.OK, {}
+
+
+def configure_context(ctx) -> None:
+    """Turn the Master Passcode gate off (the user chose to). Idempotent."""
+    ctx.verify_master_pin = _always_allow
 
 
 def load_upstream_api(upstream_dir: Path):
@@ -77,7 +90,9 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
         command_file=layout.command_file,
         command_result_file=layout.command_result_file,
         ghome_enabled=False,
+        homekit_enabled=False,
     )
+    configure_context(ctx)
     base = api.make_handler(ctx)
 
     class Handler(base):  # type: ignore[misc, valid-type]

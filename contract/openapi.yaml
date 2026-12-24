@@ -25,9 +25,12 @@ paths:
         text/event-stream. Frames "event: state|arm_change" carry a Status;
         "event: alarm" carries {level, source, prealarm_duration_sec, arm_mode};
         ": keepalive" comments every 15 s. No frame is sent until a Guard exists.
+      parameters:
+        - {name: mode, in: query, required: false, schema: {enum: [full, monitor]}}
       responses:
         "200": {description: Event stream}
   /api/v1/users:
+    description: "The app accepts these without `auth_pin`; bare upstream requires the Master Passcode."
     get:
       responses:
         "200": {description: Users, content: {application/json: {schema: {$ref: "#/components/schemas/UsersResponse"}}}}
@@ -46,6 +49,7 @@ paths:
         "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/UserResponse"}}}}
         "400": {description: Invalid, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/v1/users/{user_id}:
+    description: "The app accepts these without `auth_pin`; bare upstream requires the Master Passcode."
     parameters:
       - {name: user_id, in: path, required: true, schema: {type: string}}
     put:
@@ -91,6 +95,7 @@ paths:
         "200": {description: Accepted, content: {application/json: {schema: {$ref: "#/components/schemas/CommandResult"}}}}
         "400": {description: No passcode}
         "403": {description: Passcode refused, content: {application/json: {schema: {$ref: "#/components/schemas/CommandError"}}}}
+        "429": {description: "Too many wrong passcodes (5 in 15 minutes); outcome PIN_LOCKED_OUT", content: {application/json: {schema: {$ref: "#/components/schemas/CommandError"}}}}
         "502": {description: Guard did not accept}
   /api/v1/command/panic:
     post:
@@ -100,6 +105,7 @@ paths:
             schema: {type: object, required: [action], properties: {action: {enum: [TRIGGER, END]}, pin: {type: string}}}
       responses:
         "200": {description: Accepted, content: {application/json: {schema: {$ref: "#/components/schemas/CommandResult"}}}}
+        "429": {description: "Too many wrong passcodes (5 in 15 minutes); outcome PIN_LOCKED_OUT", content: {application/json: {schema: {$ref: "#/components/schemas/CommandError"}}}}
   /controller/v1/state:
     get:
       description: Served by the controller on controller_port (discovery), to ingress or the bearer token.
@@ -197,8 +203,9 @@ components:
       required: [ok, outcome, error]
       properties:
         ok: {const: false}
-        outcome: {enum: [INVALID_PIN, PASSCODE_DISABLED, OUTSIDE_SCHEDULE, PIN_REQUIRED, FAILED, BLOCKED_BY_ISSUES]}
+        outcome: {enum: [INVALID_PIN, PASSCODE_DISABLED, OUTSIDE_SCHEDULE, PIN_REQUIRED, FAILED, BLOCKED_BY_ISSUES, PIN_LOCKED_OUT]}
         error: {type: string}
+        retry_after: {type: integer, description: "Seconds until the lockout ends (PIN_LOCKED_OUT only)"}
     ControllerState:
       type: object
       required: [state, problems, version]

@@ -1,10 +1,16 @@
 import aiohttp
 import pytest
 
+from custom_components.secure_alarm_companion import api
+
 from custom_components.secure_alarm_companion.api import (
     SacAuthError, SacClient, SacCommandError, SacConnectionError, SseParser)
 
 from .conftest import OWNER_PIN
+
+
+def test_stream_timeout_outlasts_keepalive():
+    assert api.STREAM_TIMEOUT.sock_read >= 150
 
 
 def test_sse_parser_frames_split_across_chunks():

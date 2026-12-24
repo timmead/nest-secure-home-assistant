@@ -14,8 +14,6 @@ import sys
 import threading
 from typing import Any, Callable
 
-from . import command_compat
-
 SECURITY_TRAITS = ("0x235a0301", "0x235a0303", "0x235a0305", "0x235a0307")
 RESULT_KEYS = ("ok", "detail", "status_profile", "status_code", "resp_profile", "resp_msg_type", "resp_hex")
 
@@ -77,9 +75,7 @@ class SecurityWatch:
 def install(api: Any, write: Callable[[str], None] = _stderr) -> None:
     """Wrap the loaded upstream API module once (idempotent)."""
     if not hasattr(api.dispatch_guard_command, "__wrapped__"):
-        # Every form an arm command is tried in gets logged.
-        logged = wrap_dispatch(api.dispatch_guard_command, write)
-        api.dispatch_guard_command = command_compat.wrap(logged, write)
+        api.dispatch_guard_command = wrap_dispatch(api.dispatch_guard_command, write)
     ga = api.guard_alarm
     if not hasattr(ga.read_status, "__wrapped__"):
         ga.read_status = SecurityWatch(write).wrap(ga.read_status)

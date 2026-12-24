@@ -22,6 +22,13 @@ def _install_app_wrappers(module) -> None:
     diag.install(module, lambda line: None)
 
 
+def _configure_like_app(ctx) -> None:
+    if str(CONTROLLER_DIR) not in sys.path:
+        sys.path.insert(0, str(CONTROLLER_DIR))
+    from sac_controller import api_launcher
+    api_launcher.configure_context(ctx)
+
+
 def load_upstream_api():
     """Import upstream's API module from .upstream/ (once per process)."""
     if "wyse_guard_api" in sys.modules:
@@ -73,7 +80,9 @@ class Simulator:
             command_file=self._gateway.command_file,
             command_result_file=self._gateway.result_file,
             ghome_enabled=False,
+            homekit_enabled=False,
         )
+        _configure_like_app(self._ctx)
         self._server = api.QuietThreadingHTTPServer(
             ("127.0.0.1", self._port), api.make_handler(self._ctx)
         )

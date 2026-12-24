@@ -30,10 +30,12 @@ import guard_ble_provision as g  # noqa: E402
 
 ATTEMPTS = 3
 WRITE_FIRST = os.environ.get("SAC_BLE_ORDER", "write-first") != "upstream"
-# BTP rules upstream's framer skips (set SAC_BLE_BTP=upstream to disable):
+# BTP rules (set SAC_BLE_BTP=upstream to disable). Upstream's framer now does
+# the first and takes the Guard's fragment size as is; ours keeps the cap:
 #  - the Guard's capabilities response is its packet seq 0 and must be acked
 #    by the central's first packet;
-#  - the response carries the negotiated fragment size, which caps every write.
+#  - the response carries the negotiated fragment size, which caps every write,
+#    never above the framer's default of 120.
 BTP_FIX = os.environ.get("SAC_BLE_BTP", "fixed") != "upstream"
 TRACE = os.environ.get("SAC_BLE_TRACE", "1") != "0"
 
@@ -56,11 +58,12 @@ def _describe(pkt: bytes) -> str:
 
 class FixedFramer(g.WoBleFramer):
     def handle_rx_packet(self, val: bytes):
+        cap = self.max_frag
         result = super().handle_rx_packet(val)
         if result[0] == "ready" and BTP_FIX:
             frag = struct.unpack_from("<H", val, 3)[0]
             if frag >= 20:
-                self.max_frag = min(self.max_frag, frag)
+                self.max_frag = min(cap, frag)
             self.rx_last_seq = 0
             self.has_unacked_rx = True
             if TRACE:

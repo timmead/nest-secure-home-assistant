@@ -73,5 +73,5 @@ def guard_api_command(layout: Layout) -> tuple[list[str], dict[str, str]]:
     argv = [*setpriv_prefix(net_admin=False), "--", PYTHON, "-m", "sac_controller.api_launcher",
             "--host", "0.0.0.0", "--port", "8420"]
     env = {**BASE_ENV, "PYTHONPATH": CONTROLLER_DIR, "SAC_DATA_ROOT": str(layout.root),
-           "PYTHONDONTWRITEBYTECODE": "1"}
+           "PYTHONDONTWRITEBYTECODE": "1", "NSR_SSE_KEEPALIVE_SEC": "15"}
     return argv, env

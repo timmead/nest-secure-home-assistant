@@ -55,7 +55,7 @@ STAGES: tuple[tuple[str, str], ...] = CORE_STAGES + tuple(
     (name, f"{CORE_TRAITS},{trait}") for name, trait in OPTIONAL_STAGES)
 ACK_OK = ("0x00000000", "0x0000")
 LIVE_WAIT_S = 300
-ACK_WAIT_S = 75  # the gateway waits up to 30 s per part; a stage can have two parts
+ACK_WAIT_S = 150  # 30 s per part; location and chimes span 1 + ceil(detects/4) parts
 LOST_GRACE_S = 20
 RECOVER_WAIT_S = 600
 POLL_S = 2

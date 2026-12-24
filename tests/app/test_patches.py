@@ -10,7 +10,6 @@ import pytest
 
 from tests.app.conftest import ROOT, UPSTREAM_SERVER
 
-PATCH = ROOT / "app/secure_alarm_companion/patches/0002-sqlite-3.37-unixepoch.patch"
 SOURCE = UPSTREAM_SERVER / "patches/GuardEnrollment.cpp"
 SCHEMA = """CREATE TABLE enrollment (
     node TEXT PRIMARY KEY NOT NULL, fabric TEXT NOT NULL, service TEXT NOT NULL,
@@ -21,15 +20,12 @@ TOKEN = b"a" * 64
 
 
 @pytest.fixture
-def patched(tmp_path):
+def source():
+    """Upstream's own GuardEnrollment.cpp, which now carries the SQLite 3.37 fix
+    our dropped patch 0002 used to add."""
     if not SOURCE.is_file():
         pytest.skip("upstream not fetched")
-    target = tmp_path / "openweave-src/src/test-apps/GuardEnrollment.cpp"
-    target.parent.mkdir(parents=True)
-    shutil.copy(SOURCE, target)
-    subprocess.run(["git", "apply", "--unsafe-paths", "--directory=.", str(PATCH)],
-                   cwd=tmp_path, check=True, capture_output=True)
-    return target.read_text()
+    return SOURCE.read_text()
 
 
 def bind_sql(source: str) -> str:
@@ -48,48 +44,48 @@ def run_bind(sql: str, *, expires_at: int, bound_at=None) -> tuple[int, object]:
     return changed, db.execute("SELECT bound_at FROM enrollment").fetchone()[0]
 
 
-def test_patch_removes_unixepoch(patched):
-    assert "unixepoch" in SOURCE.read_text()  # the upstream bug this patch exists for
-    assert "unixepoch" not in patched
+def test_upstream_bind_sql_has_no_unixepoch(source):
+    assert "unixepoch()" not in bind_sql(source)
 
 
-def test_bind_sql_binds_an_unexpired_token(patched):
+def test_bind_sql_binds_an_unexpired_token(source):
     now = int(time.time())
-    changed, bound_at = run_bind(bind_sql(patched), expires_at=now + 600)
+    changed, bound_at = run_bind(bind_sql(source), expires_at=now + 600)
     assert changed == 1 and abs(bound_at - now) <= 2
 
 
-def test_bind_sql_refuses_an_expired_token(patched):
-    changed, bound_at = run_bind(bind_sql(patched), expires_at=int(time.time()) - 1)
+def test_bind_sql_refuses_an_expired_token(source):
+    changed, bound_at = run_bind(bind_sql(source), expires_at=int(time.time()) - 1)
     assert changed == 0 and bound_at is None
 
 
-def test_bind_sql_retry_keeps_the_first_timestamp(patched):
-    changed, bound_at = run_bind(bind_sql(patched), expires_at=0, bound_at=1700000000)
+def test_bind_sql_retry_keeps_the_first_timestamp(source):
+    changed, bound_at = run_bind(bind_sql(source), expires_at=0, bound_at=1700000000)
     assert changed == 1 and bound_at == 1700000000
 
 
-PATCH_0003 = ROOT / "app/secure_alarm_companion/patches/0003-direct-access-token-connect.patch"
 UPSTREAM_ENROLLMENT = UPSTREAM_SERVER / "enrollment"
+PATCHES = ROOT / "app/secure_alarm_companion/patches"
+DOCKERFILE = ROOT / "app/secure_alarm_companion/Dockerfile"
 
 
-def test_upstream_calls_the_direct_access_token_connect_that_0003_adds():
-    """guard_alarm.py (fabric secret) calls a method upstream's openweave patch
-    never defines; patch 0003 adds it, applied after upstream's patch."""
+def test_upstream_openweave_patch_adds_direct_access_token_connect():
+    """guard_alarm.py (fabric secret) calls ConnectDirectWithAccessToken, which
+    upstream's openweave patch now adds itself (our dropped patch 0003 did)."""
     if not (UPSTREAM_ENROLLMENT / "guard_alarm.py").is_file():
         pytest.skip("upstream not fetched")
     upstream_patch = (UPSTREAM_SERVER / "patches/openweave-core.patch").read_text()
+    assert "ConnectDirectWithAccessToken" in upstream_patch
+    assert "nl_Weave_DeviceManager_ConnectDirect_AccessToken" in upstream_patch
     assert "ConnectDirectWithAccessToken" in (UPSTREAM_ENROLLMENT / "guard_alarm.py").read_text()
-    assert "def ConnectDirectWithAccessToken" not in upstream_patch
-    ours = PATCH_0003.read_text()
-    assert "+    def ConnectDirectWithAccessToken(self, deviceId, deviceAddr, accessToken):" in ours
-    assert "+WEAVE_ERROR nl_Weave_DeviceManager_ConnectDirect_AccessToken(" in ours
-    # Never falls back to an unauthenticated session.
-    assert "!mUseAccessToken || accessToken == NULL || accessTokenLen == 0" in ours
-    dockerfile = (ROOT / "app/secure_alarm_companion/Dockerfile").read_text()
-    assert (dockerfile.index("openweave-core.patch")
-            < dockerfile.index("0003-direct-access-token-connect.patch")
-            < dockerfile.index("./bootstrap"))
+
+
+def test_dropped_patches_are_gone():
+    assert not (PATCHES / "0002-sqlite-3.37-unixepoch.patch").exists()
+    assert not (PATCHES / "0003-direct-access-token-connect.patch").exists()
+    dockerfile = DOCKERFILE.read_text()
+    for gone in ("0002-sqlite", "0003-direct", "WeaveTLV.py"):
+        assert gone not in dockerfile, gone
 
 
 PATCH_0001 = ROOT / "app/secure_alarm_companion/patches/0001-listen-address.patch"
@@ -150,9 +146,23 @@ def test_0004_applied_in_dockerfile():
     dockerfile = (ROOT / "app/secure_alarm_companion/Dockerfile").read_text()
     assert "0004-safe-settings-push.patch" in dockerfile
     assert (dockerfile.index("0001-listen-address.patch")
-            < dockerfile.index("0002-sqlite-3.37-unixepoch.patch")
             < dockerfile.index("0004-safe-settings-push.patch")
             < dockerfile.index("/build/openweave-src/configure"))
+
+
+def test_0004_never_notifies_before_subscribe_response(owner_patched):
+    src = owner_patched
+    assert "settings initial notify sent" not in src
+    assert "HandleWdmInboundSubNotifyAck" not in src
+
+
+def test_0004_push_walks_all_parts(owner_patched):
+    src = owner_patched
+    ack = src[src.index("static void HandleWdmSettingsPushAck"):]
+    ack = ack[:ack.index("\n}\n")]
+    assert "GetServiceSettingsPartCount(" in ack     # N parts, not 2
+    assert "pushEc->ResponseTimeout = 30000U;" in src
+    assert '"update-p%d"' in src and '"update-p%d-timeout"' in src
 
 
 HARNESS = r"""

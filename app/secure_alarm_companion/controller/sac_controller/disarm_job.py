@@ -34,6 +34,7 @@ ERROR_WAIT_S = 1.0
 
 FINISHED = ("disarmed", "armed_again", "order_unknown")
 UNCHANGED = ("waiting", "rejected")  # nothing was left unanswered
+ARMED_MODES = (2, 3)
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,14 @@ def _classify(answer: Any, ended: float) -> tuple[str, Optional[float]]:
     return "no_answer", ended
 
 
+def _switched_off(answer: Any) -> bool:
+    """Whether this attempt switched off an armed Guard, rather than finding it off."""
+    if not isinstance(answer, dict) or not _is_number(answer.get("attempt_at")):
+        return False
+    state = answer.get("state")
+    return isinstance(state, dict) and state.get("mode") in ARMED_MODES
+
+
 class DisarmJobs:
     """Thread-safe, but only one thread may call step()."""
 
@@ -132,6 +141,7 @@ class DisarmJobs:
         self._last: Optional[dict] = saved["last"]
         self._handled: list = saved["handled"][-KEEP_HANDLED:]
         self._message: Optional[dict] = saved["message"]
+        self._activity: Optional[dict] = None  # not saved: written late, its time would be wrong
         self._unsaved = False
         self._drops = 0  # tells a dropped job from a replaced one
         now = clock()
@@ -200,6 +210,12 @@ class DisarmJobs:
             failed = self._unsaved
         if failed:
             self._wake.set()
+
+    def take_activity(self) -> Optional[dict]:
+        """The lock behind a disarm that the app has just made; only once."""
+        with self._lock:
+            activity, self._activity = self._activity, None
+        return activity
 
     # --- the worker -----------------------------------------------------------
 
@@ -273,7 +289,7 @@ class DisarmJobs:
                 # Only a disarm sent after a newer unlock also answers that one.
                 if (current is not None and drops == self._drops
                         and outcome == "disarmed" and started >= current["at"]):
-                    self._finish(outcome, ended)
+                    self._finish(outcome, ended, switched_off=_switched_off(answer))
                 elif changed:
                     self._save()
                 return 0 if self._job is not None else self._idle()
@@ -283,7 +299,7 @@ class DisarmJobs:
                     log.info("%s: not disarmed yet: %s%s", current["lock_name"], outcome,
                              f" ({error})" if error else "")
             if outcome in FINISHED:
-                self._finish(outcome, ended)
+                self._finish(outcome, ended, switched_off=_switched_off(answer))
                 return self._idle()
             self._started, self._ended = started, ended
             self._next_at = ended + (STEP_S if ended - current["at"] < BLIND_RETRY_S
@@ -329,8 +345,10 @@ class DisarmJobs:
     def _tell(self, kind: str, lock_name: str) -> None:
         self._message = {"id": uuid.uuid4().hex, "kind": kind, "lock_name": lock_name}
 
-    def _finish(self, outcome: str, now: float) -> None:
+    def _finish(self, outcome: str, now: float, *, switched_off: bool = False) -> None:
         job = self._job
+        if outcome == "disarmed" and switched_off:
+            self._activity = {"lock_name": job["lock_name"], "slot": job["slot"]}
         self._last = {"lock_name": job["lock_name"], "slot": job["slot"], "at": job["at"],
                       "outcome": outcome, "elapsed_s": max(0.0, now - job["at"])}
         # Good or harmless news is only worth telling after "still trying".

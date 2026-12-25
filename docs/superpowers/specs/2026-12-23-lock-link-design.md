@@ -186,11 +186,12 @@ An unlock is lost if Home Assistant or Z-Wave JS was down when it happened. The 
 - If a lock is unticked while "still trying" is showing, replace it with "Front Door Lock no longer disarms the Guard, so the app stopped trying."
 - Messages always go to Home Assistant's notification list. The page has one optional choice of phone, taken from the `notify.mobile_app_*` actions.
 - If Home Assistant is unreachable the message waits; it never delays the disarm.
+- **Activity entry (0.5.1, asked for by the user after the first test):** when the Guard accepts a disarm and it was armed before, the app calls `logbook.log` on the Guard's alarm entity: "disarmed by Front Door Lock (code slot 1)", without the slot if it is unknown. It is tried once and not saved, because Home Assistant stamps the entry with the time it arrives. There is no entry when nothing was sent, when the alarm was already off, or when an attempt went unanswered and the Guard was later found off: something else may have disarmed it.
 - The page shows "Not listening" with the reason while the connection is down.
 
 ### Security
 
-- The app becomes an administrator of Home Assistant. It uses this only to read registries, subscribe to `zwave_js_notification`, read the logbook and send notifications. DOCS.md and the changelog say so.
+- The app becomes an administrator of Home Assistant. It uses this only to read registries, subscribe to `zwave_js_notification`, read the logbook, send notifications and write the activity entry. DOCS.md and the changelog say so.
 - Anyone with a working lock code can disarm the alarm. That is the purpose, and the page says it.
 - Changing links goes through the ingress page, which only Home Assistant administrators can open.
 

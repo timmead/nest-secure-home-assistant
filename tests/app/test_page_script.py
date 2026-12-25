@@ -134,8 +134,14 @@ const poll = async () => { await pollLocks(); await flush(); };
 const settle = async () => { await flush(); await flush(); };
 const LISTENING = "Listening for unlocks";
 const UNKNOWN = "Status unknown: this page can't reach the app";
-const run = (scenario) => (async () => { await settle(); await scenario(); })()
-  .catch((err) => { console.error(err); process.exit(1); });
+// A scenario that waits for something that never happens lets node run out of work and
+// exit, so only one that finishes passes.
+const run = (scenario) => {
+  process.exitCode = 1;
+  return (async () => { await settle(); await scenario(); })()
+    .then(() => { process.exitCode = 0; },
+          (err) => { console.error(err); process.exit(1); });
+};
 """
 
 SCENARIO = r"""
@@ -160,6 +166,13 @@ run(async () => {
   assert.strictEqual(text("lockjob"), "");
   assert.match(text("locklast"), /^Last: \d{1,2}.\d\d.*Front, code slot 0: disarmed in 1\.4 s$/);
   assert(!text("locklast").includes(new Date().toLocaleDateString([], { month: "short" })));
+
+  // an unchanged list is not moved: moving a row takes the focus from it
+  let moved = 0;
+  const list = elements.locklist, replace = list.replaceChildren;
+  list.replaceChildren = (...c) => { moved += 1; replace.apply(list, c); };
+  await poll();
+  assert.strictEqual(moved, 0);
 
   // a focused control is left alone; everything else keeps up
   document.activeElement = box(0);

@@ -70,7 +70,7 @@ All parts are in the app. The integration does not change.
 - The list comes from Home Assistant's entity and device registries: every enabled entity in the `lock` domain, with its name and area.
 - A lock can be ticked if its integration is `zwave_js`. Others show "Keypad unlocks from this type of lock aren't supported yet".
 - A link stores the device ID and last known name in `sac/lock-links.json`. If the device disappears, the link stays and the page shows "Not found in Home Assistant", with the option to untick it.
-- Nothing is linked by default. An unlock from before a lock was ticked never disarms, and unticking a lock drops its pending disarm. If two linked locks were unlocked while the Guard was unreachable, the job belongs to the later one, and unticking that lock drops it for both.
+- Nothing is linked by default. An unlock found in the logbook from before a lock was ticked never disarms, and unticking a lock drops its pending disarm. If two linked locks were unlocked while the Guard was unreachable, the job belongs to the later one, and unticking that lock drops it for both.
 
 ```
 Locks that disarm the Guard

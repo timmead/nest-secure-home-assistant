@@ -101,7 +101,7 @@ def load_guard_ip(layout: Layout) -> str | None:
     try:
         raw = json.loads(layout.guard_file.read_text(encoding="utf-8"))
         return str(ipaddress.IPv4Address(raw["guard_ip"]))
-    except (FileNotFoundError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 

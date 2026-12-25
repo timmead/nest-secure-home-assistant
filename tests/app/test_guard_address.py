@@ -10,6 +10,11 @@ HOST = "192.168.1.42"
 REC = Provisioning(NODE, "0011223344556677", HOST)
 
 
+@pytest.fixture(autouse=True)
+def _reset_ignored_memo():
+    guard_address._ignored_logged.clear()
+
+
 def write_addr(layout, node_id=NODE, lan_addr="192.168.1.159"):
     layout.guard_addr_file.parent.mkdir(parents=True, exist_ok=True)
     layout.guard_addr_file.write_text(json.dumps(
@@ -98,3 +103,21 @@ def test_adopt_logs_and_survives_a_failed_save(layout, caplog, monkeypatch):
     monkeypatch.setattr(provisioning, "save_guard_ip", boom)
     assert guard_address.adopt(layout, REC) is False
     assert "disk full" in caplog.text
+
+
+def test_rejected_address_is_logged_once(layout, caplog):
+    caplog.set_level("INFO")
+    write_addr(layout, lan_addr="172.30.32.1")
+    assert guard_address.learned(layout, node_id=NODE, host=HOST) is None
+    assert guard_address.learned(layout, node_id=NODE, host=HOST) is None
+    lines = [r.getMessage() for r in caplog.records if "Guard address ignored" in r.getMessage()]
+    assert lines == ["Guard address ignored: 172.30.32.1 (outside this host's subnet)"]
+
+
+def test_missing_or_corrupt_file_logs_nothing(layout, caplog):
+    caplog.set_level("INFO")
+    guard_address.learned(layout, node_id=NODE, host=HOST)
+    layout.guard_addr_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.guard_addr_file.write_text("{")
+    guard_address.learned(layout, node_id=NODE, host=HOST)
+    assert "ignored" not in caplog.text

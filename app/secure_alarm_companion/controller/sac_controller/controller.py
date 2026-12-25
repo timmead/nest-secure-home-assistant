@@ -113,10 +113,7 @@ class Controller:
                 record, corrupt = None, _corrupt_message(err)
             staged = staging.is_staged(self._layout)
             if record is not None:
-                guard_address.adopt(self._layout, record)
                 self._write_env(record)
-            guard_ip = provisioning.load_guard_ip(self._layout) if record else None
-            guard_ip_source = provisioning.load_guard_source(self._layout) if record else None
             if record is not None and self._provisioned_at is None:
                 self._provisioned_at = self._clock()  # provisioned before this boot
             check_tunnel = (record is not None and staged and self._provisioned_at is not None
@@ -127,6 +124,11 @@ class Controller:
             if record is not None and connected and not self._layout.enrolled_file.exists():
                 provisioning.mark_enrolled(self._layout)
                 log.info("guard connected; state is ENROLLED")
+            if record is not None and self._layout.enrolled_file.exists():
+                if guard_address.adopt(self._layout, record):
+                    self._write_env(record)
+            guard_ip = provisioning.load_guard_ip(self._layout) if record else None
+            guard_ip_source = provisioning.load_guard_source(self._layout) if record else None
             if corrupt is not None:
                 state, problems = State.FAULT, [corrupt]
             else:

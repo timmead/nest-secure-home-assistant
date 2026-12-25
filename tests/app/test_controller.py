@@ -315,6 +315,7 @@ def _provisioned_with_state(layout, tmp_path, lan_addr="192.168.1.160"):
 
 def test_refresh_adopts_the_learned_guard_address(layout, tmp_path):
     c = _provisioned_with_state(layout, tmp_path)
+    provisioning.mark_enrolled(layout)
     snap = c.refresh()
     assert snap["guard_ip"] == "192.168.1.160" and snap["guard_ip_source"] == "tunnel"
     assert "NSR_GUARD_IP=192.168.1.160\n" in layout.nsr_env_file.read_text()
@@ -328,6 +329,35 @@ def test_unprovisioned_snapshot_has_no_guard_ip(layout, tmp_path):
 
 def test_refresh_keeps_the_stored_address_on_a_corrupt_state_file(layout, tmp_path):
     c = _provisioned_with_state(layout, tmp_path)
+    provisioning.mark_enrolled(layout)
     layout.guard_addr_file.write_text('{"node_id": "18b4')
     snap = c.refresh()
     assert snap["guard_ip"] == "192.168.1.159" and snap["guard_ip_source"] == "enrol"
+
+
+def test_refresh_adopts_only_after_enrolment(layout, tmp_path):
+    c = _provisioned_with_state(layout, tmp_path)
+    snap = c.refresh()
+    assert snap["guard_ip"] == "192.168.1.159" and snap["guard_ip_source"] == "enrol"
+    provisioning.mark_enrolled(layout)
+    snap = c.refresh()
+    assert snap["guard_ip"] == "192.168.1.160" and snap["guard_ip_source"] == "tunnel"
+
+
+def test_refresh_adopts_on_the_refresh_that_first_sees_the_guard(layout, tmp_path):
+    c, *_ = make(layout, tmp_path, health=lambda: {"guard_connected": True})
+    c.provision("18B430000000A001", "11223344556677")
+    provisioning.save_guard_ip(layout, "192.168.1.159")
+    layout.guard_addr_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.guard_addr_file.write_text(
+        '{"node_id":"18b430000000a001","lan_addr":"192.168.1.160","at_utc":"x"}\n')
+    assert c.refresh()["guard_ip"] == "192.168.1.160"
+    assert "NSR_GUARD_IP=192.168.1.160\n" in layout.nsr_env_file.read_text()
+
+
+def test_refresh_survives_an_unreadable_guard_file(layout, tmp_path):
+    c = _provisioned_with_state(layout, tmp_path)
+    layout.guard_file.unlink()
+    layout.guard_file.mkdir()
+    snap = c.refresh()
+    assert snap["guard_ip"] is None and snap["guard_ip_source"] is None

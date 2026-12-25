@@ -92,3 +92,9 @@ def test_save_guard_ip_rejects_an_unknown_source(layout):
     import pytest
     with pytest.raises(ValueError):
         provisioning.save_guard_ip(layout, "192.168.1.159", source="bogus")
+
+
+def test_guard_file_that_is_a_directory_reads_as_none(layout):
+    layout.guard_file.mkdir(parents=True)
+    assert provisioning.load_guard_ip(layout) is None
+    assert provisioning.load_guard_source(layout) is None

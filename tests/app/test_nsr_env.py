@@ -77,3 +77,18 @@ def test_failed_write_cleans_up_temp(layout, monkeypatch):
         pass
     assert [p.name for p in layout.nsr_env_file.parent.iterdir()
             if p.name.startswith(".nsr.env.")] == []
+
+
+def test_guard_source_defaults_to_enrol_for_a_0_4_1_file(layout):
+    assert provisioning.load_guard_source(layout) is None
+    layout.guard_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.guard_file.write_text('{"guard_ip": "192.168.1.159"}')
+    assert provisioning.load_guard_source(layout) == "enrol"
+    provisioning.save_guard_ip(layout, "192.168.1.159", source="tunnel")
+    assert provisioning.load_guard_source(layout) == "tunnel"
+
+
+def test_save_guard_ip_rejects_an_unknown_source(layout):
+    import pytest
+    with pytest.raises(ValueError):
+        provisioning.save_guard_ip(layout, "192.168.1.159", source="bogus")

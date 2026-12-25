@@ -33,7 +33,7 @@ def _load(path: Path) -> list[dict]:
             raise ValueError("unexpected shape")
     except FileNotFoundError:
         return []
-    except (OSError, ValueError) as err:
+    except (OSError, ValueError, RecursionError) as err:
         log.warning("cannot read the arming history: %s", type(err).__name__)
         return []
     return data[-KEEP:]

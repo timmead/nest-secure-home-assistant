@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sac_controller import main
+from sac_controller import lock_disarm, main
 from sac_controller.arm_decision import ArmState
 from sac_controller.arm_history import ArmHistory
 from sac_controller.guard_api import GuardApi, GuardApiError
@@ -257,6 +257,69 @@ def test_a_job_saved_before_a_restart_finishes_after_it(start, monkeypatch):
     assert app.state()["mode"] == 1
 
 
+@pytest.fixture
+def answers(monkeypatch):
+    """The outcome of each attempt that the Guard API has answered."""
+    real, outcomes = lock_disarm.attempt, []
+
+    def spy(*args, **kwargs):
+        answer = real(*args, **kwargs)
+        outcomes.append(answer["outcome"])
+        return answer
+
+    monkeypatch.setattr(lock_disarm, "attempt", spy)
+    return outcomes
+
+
+def stop_all(app, run):
+    """The lock link and the Guard API stop; the report they leave was heard 30 s ago."""
+    run.stop()
+    app.gateway.set_silent(True)
+    app.date_report(30)
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["unlocked while down", "unlocked after"])
+def test_armed_while_the_whole_app_was_down_is_never_taken_for_off(start, answers, live):
+    app, run = start.app, start()
+    run.tick()
+    seen(app, 7)  # off
+    stop_all(app, run)
+    app.gateway.keypad_arm(3)
+    unlock = [] if live else logbook_unlock()
+    app.restart()
+    again = start(logbook=unlock)
+    if live:
+        again.socket.event()
+    wait_for(lambda: answers)
+    assert answers[0] == "waiting"
+    assert again.job() is not None and again.link.status()["last"] is None
+    app.gateway.set_silent(False)  # the Guard subscribes again
+    assert again.outcome() == "order_unknown"
+    assert app.gateway.sent == [] and app.state()["mode"] == 3
+    wait_for(lambda: again.messages)
+    assert "left armed" in again.messages[0]
+
+
+@pytest.mark.parametrize("reconnected", [False, True],
+                         ids=["unlocked before the reconnect", "unlocked after it"])
+def test_unlock_after_the_whole_app_restarted(start, answers, reconnected):
+    app, run = start.app, start()
+    armed_away(app, run)
+    stop_all(app, run)
+    app.restart()
+    again = start()
+    if reconnected:
+        app.gateway.set_silent(False)
+        assert app.state()["ready"] is True
+    again.socket.event()
+    if not reconnected:
+        wait_for(lambda: answers)
+        assert answers[0] == "waiting" and app.gateway.sent == []
+        app.gateway.set_silent(False)
+    assert again.outcome() == "disarmed"
+    assert app.gateway.sent == [1] and app.state()["mode"] == 1
+
+
 def test_manual_unlock_does_nothing(start):
     app, run = start.app, start()
     armed_away(app, run)
@@ -264,6 +327,30 @@ def test_manual_unlock_does_nothing(start):
     assert run.job() is None and run.link.status()["last"] is None
     assert not app.layout.pending_disarm_file.exists()
     assert app.gateway.sent == [] and app.state()["mode"] == 3
+
+
+def test_a_fault_in_the_lock_link_does_not_stop_the_app(tmp_path, monkeypatch, caplog):
+    class Served(Exception):
+        pass
+
+    def broken(*args, **kwargs):
+        raise ValueError("private detail")
+
+    def make_server(*args, **kwargs):
+        served.append(kwargs["lock_link"])
+        raise Served  # far enough
+
+    served = []
+    monkeypatch.setenv("SAC_OPTIONS_FILE", str(tmp_path / "options.json"))
+    monkeypatch.setenv("SAC_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("SUPERVISOR_TOKEN", TOKEN)
+    monkeypatch.setattr(main, "start_lock_link", broken)
+    monkeypatch.setattr(main, "make_server", make_server)
+    with pytest.raises(Served):
+        main.main()
+    assert served == [None]
+    assert "cannot start the lock link: ValueError" in caplog.text
+    assert "private" not in caplog.text
 
 
 # --- the loop that watches the arm state ---------------------------------------

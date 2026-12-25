@@ -1,6 +1,6 @@
 # Lock link: a keypad unlock disarms the Guard
 
-Date: 2026-12-23. Status: approved 2026-12-23; the retry and missing-counter rules were corrected while planning, the same day. Updated 2026-12-24 for the arm resend of app 0.4.1: see "Arms through the app that arrive late".
+Date: 2026-12-23. Status: approved 2026-12-23; the retry and missing-counter rules were corrected while planning, the same day. Updated 2026-12-24 for the arm resend of app 0.4.1: see "Arms through the app that arrive late". Updated the same day after the final review: a Guard report from before a restart is not believed, and jobs more than 24 hours old are dropped.
 Replaces the "Disarm when a lock is unlocked by code" blueprint in §6.6 of the [main design](2026-11-29-nest-secure-home-assistant-design.md).
 
 ## Why
@@ -99,11 +99,13 @@ An event counts only if all of these hold: it is `zwave_js_notification`, its `d
    - **Cancelled:** the Guard was armed after the unlock, or the app cannot rule that out.
    - **Expired:** 15 minutes have passed since the unlock.
 
-A job left by an app restart resumes from step 2, treating the moment of the restart as an unanswered attempt. The result of the last job is kept for the page.
+A job left by an app restart resumes from step 2, treating the moment of the restart as an unanswered attempt. A job whose unlock is more than 24 hours old when the app starts, as after restoring a backup, is dropped without a message. The result of the last job is kept for the page.
 
 **Confirmed disarmed** means the gateway reports an active, confirmed Guard connection, field 1 is exactly 1, the Guard has been heard from since the last arm command sent through the app, and one of:
 - before sending: the Guard was last heard from within 120 seconds; if not, a disarm is sent anyway;
 - after sending: the Guard accepted the command, or its state was updated after the send.
+
+**A report from before a restart does not count.** The gateway rewrites its state file only when the Guard subscribes again, so after a restart the file still holds the last report from before it, and says confirmed. When the Guard API starts, it remembers which report is in the file, by its three times as written: last notify, last keepalive and subscribed. While the file still holds exactly that report, or has no time in it, the state counts as not readable yet, both for the decision and in `GET /sac/v1/arm-state`. So the job waits, and nothing is sent, also in the first minute after an unlock. The times are not compared with the time of the start, because a clock set back after boot would then block every disarm. The cost: if only the Guard API restarted, or the Guard reported just before the start, the job waits for the next report, up to about 2 minutes.
 
 For 60 seconds after an older arm that got no answer, only the Guard accepting a disarm counts. See "Arms through the app that arrive late".
 
@@ -117,11 +119,11 @@ For 60 seconds after an older arm that got no answer, only the Guard accepting a
 | Counter changed, and the app cannot tell whether that was before or after the unlock | Hold back: cancel and tell the user |
 | Counter changed, and an arm asked for through the app before the unlock was sent in the last 60 seconds | Hold back: cancel and tell the user |
 | No counter saved from before the unlock | Hold back: cancel and tell the user |
-| Guard reconnecting, or its counter not readable yet | Keep the job and wait |
+| Guard reconnecting, its counter not readable yet, or no new report since the Guard API started | Keep the job and wait |
 
 "Rose" means "is different", because a Guard restart may reset the counter. A change that leaves field 1 at 1 is a disarm and finishes the job once the Guard is confirmed disarmed.
 
-**When the Guard is silent**, the app retries blindly for the first minute after the unlock only. After that it sends only when the Guard has been heard from since both the unlock and the last unanswered attempt, so its counter has been read again. Otherwise a retry could reach a returning Guard before the app learns it was armed at the keypad. The first minute keeps a small risk: a disarm sent up to a minute after the unlock can take effect about 30 seconds later, so it could switch off an alarm set at the keypad within about a minute and a half of the unlock, if the Guard has not reported that arm yet.
+**When the Guard is silent**, the app retries blindly for the first minute after the unlock only, and not before the first new report after a restart. After that it sends only when the Guard has been heard from since both the unlock and the last unanswered attempt, so its counter has been read again. Otherwise a retry could reach a returning Guard before the app learns it was armed at the keypad. The first minute keeps a small risk: a disarm sent up to a minute after the unlock can take effect about 30 seconds later, so it could switch off an alarm set at the keypad within about a minute and a half of the unlock, if the Guard has not reported that arm yet.
 
 **If the host's clock is set back,** the app does not count anything stamped in the future as recent: it sends nothing until the clock has passed the time of the unlock, and does not treat a future "last heard" time as confirmation. Two small risks remain: a clock set back to a time still later than the unlock makes the first minute of blind retries last longer; and an unlock found only in the logbook, after the clock has been set back and has caught up again, may be put in the wrong order.
 
@@ -194,9 +196,9 @@ An unlock is lost if Home Assistant or Z-Wave JS was down when it happened. The 
 
 ## Testing
 
-- **Unit:** event matching (manual, wrong device, wrong type), job rules with a fake clock, restart in the middle of a job, stale and missing Guard data, every row of the armed-after-unlock table, notification timing.
+- **Unit:** event matching (manual, wrong device, wrong type), job rules with a fake clock, restart in the middle of a job, a job from an old backup, stale and missing Guard data, every row of the armed-after-unlock table, notification timing.
 - **Fake Home Assistant websocket:** sign-in, reconnect, catch-up without handling an unlock twice, a refused logbook command.
-- **Simulator:** armed Home and Away to disarmed; Guard silently offline then back; armed at the keypad during the outage; PIN lockout active while the lock link still works; an older arm that is stuck, queued or waiting to be resent.
+- **Simulator:** armed Home and Away to disarmed; Guard silently offline then back; armed at the keypad during the outage, or while the whole app was down; PIN lockout active while the lock link still works; an older arm that is stuck, queued or waiting to be resent.
 - **Real Guard and lock**, before release:
   1. The Guard accepts the disarm from the chosen user.
   2. Fields 2 and 7 through arm Home, arm Away, the end of the exit delay, and disarm, noting how far field 7 is from Home Assistant's clock. If the end of the exit delay raises field 2, an unlock during the exit delay would be cancelled wrongly, and the rule must change.

@@ -51,12 +51,21 @@ The Guard's IP address must not change after enrolment (reserve it in your route
 
 ## Locks that disarm the Guard
 
+**This is new in 0.5.0. Test it with your own lock and Guard before you rely on it:** arm the Guard, unlock with a code, and check at the Guard that the alarm is off.
+
 Unlocking a door with a keypad code can disarm the Guard, whether it is armed Home or Away. On the app page, once the Guard is enrolled, tick the lock under *Locks that disarm the Guard*. No lock is ticked at first. Only locks connected through Home Assistant's Z-Wave JS integration work for now; other locks are listed but cannot be ticked.
 
 - **What does not disarm:** unlocking from inside, with a key or from Home Assistant.
 - **Who can disarm:** anyone with a working code for a ticked lock can disarm the alarm. They do not need a Guard passcode, and the lockout after wrong passcodes does not stop them.
 
-**If the Guard does not answer,** the app keeps trying for 15 minutes after the unlock, also across a restart of the app. If the Guard is still not disarmed after about 20 seconds, you get a message, and another one when it is disarmed or the app stops trying. You can get the first message although the Guard is already off, if an arm sent from Home Assistant shortly before got no answer: the app then waits until it is sure. Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
+**If the Guard does not answer,** the app keeps trying for 15 minutes after the unlock, also across a restart of the app. If the Guard is still not disarmed after about 20 seconds, you get a message, and another one when it is disarmed or the app stops trying. After a restart, the app sends nothing until it has heard from the Guard again.
+
+You can get these messages although the alarm was already off:
+
+- "Still trying", and 15 minutes after the unlock "could not be disarmed", if the Guard is out of contact: the app cannot see that it is off;
+- "Still trying", if the app has just restarted and has not heard from the Guard yet, or if an arm sent from Home Assistant shortly before got no answer: the app waits until it is sure.
+
+Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
 
 **The Guard is left armed when:**
 

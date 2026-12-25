@@ -141,7 +141,11 @@ def main() -> int:
                         push_factory=lambda: SettingsPush(
                             layout, read_settings=partial(_read_json, layout.settings_file),
                             read_state=partial(_read_json, layout.state_file)))
-    lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
+    try:
+        lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
+    except Exception as err:  # the rest of the app works without it
+        log.error("cannot start the lock link: %s", type(err).__name__)
+        lock_link = None
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
                          enrolment=Enrolment(layout), setup=setup,
                          guard_logs=partial(guard_logs.build_zip, layout), lock_link=lock_link)

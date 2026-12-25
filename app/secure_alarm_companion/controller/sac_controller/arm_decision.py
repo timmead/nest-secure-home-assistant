@@ -17,7 +17,7 @@ LATE_ARM_S = 60  # how long after its send an arm may still take effect
 
 @dataclass(frozen=True)
 class ArmState:
-    ready: bool  # subscription confirmed, mode and counter both ints
+    ready: bool  # confirmed, not from before the API started, mode and counter both ints
     mode: int | None = None
     counter: int | None = None
     heard_at: float | None = None  # newest of notify, keepalive, subscribed

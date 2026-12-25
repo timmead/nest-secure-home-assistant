@@ -5,11 +5,13 @@ other command can change the Guard between the decision and the send.
 """
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import command_retry
@@ -19,6 +21,8 @@ from .paths import Layout
 ARM_PROFILE = "0x235a0303"
 # Upstream's arm args start {1: mode}; this is how they start when the mode is disarmed.
 DISARM_ARGS_PREFIX = "15240101"
+# The times in the state file that show when the Guard was last heard from.
+HEARD_KEYS = ("last_notify_utc", "last_keepalive_utc", "subscribed_at_utc")
 # How long to wait for another command; a later send could outlive the caller's patience.
 LOCK_WAIT_S = 10.0
 SERVICE_USER = "Home Assistant"
@@ -38,22 +42,36 @@ def _int_or_none(value: Any) -> int | None:
     return value if type(value) is int else None
 
 
-def read_arm_state(api: Any, layout: Layout) -> ArmState:
-    """Mode, counter and last-heard time, all from one read of the state file."""
+def report_times(state_file: Path) -> tuple | None:
+    """The raw times of the report in the state file, to know it again; None if unreadable."""
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return tuple(state.get(key) for key in HEARD_KEYS) if isinstance(state, dict) else None
+
+
+def read_arm_state(api: Any, layout: Layout, old_report: tuple | None) -> ArmState:
+    """Mode, counter and last-heard time, all from one read of the state file.
+
+    old_report is what report_times() gave when this server started. The gateway writes the
+    file again only when the Guard subscribes, so until then it may be out of date. It is not
+    compared with a start time: after the clock is set back, no report would count.
+    """
     try:
         status = api.guard_alarm.read_status(layout.state_file, allow_stale=True)
     except (RuntimeError, OSError, ValueError):
         return ArmState(ready=False)
     fields = (status["security"].get(ARM_PROFILE) or {}).get("fields") or {}
     mode, counter = _int_or_none(fields.get("field_1")), _int_or_none(fields.get("field_2"))
+    times = tuple(status["subscription"].get(key) for key in HEARD_KEYS)
     heard = []
-    for key in ("last_notify_utc", "last_keepalive_utc", "subscribed_at_utc"):
-        value = status["subscription"].get(key)
+    for value in times:
         parsed = api.guard_alarm._parse_utc_timestamp(value) if isinstance(value, str) else None
         if parsed is not None:
             heard.append(parsed.timestamp())
-    return ArmState(ready=mode is not None and counter is not None, mode=mode, counter=counter,
-                    heard_at=max(heard, default=None))
+    ready = mode is not None and counter is not None and bool(heard) and times != old_report
+    return ArmState(ready=ready, mode=mode, counter=counter, heard_at=max(heard, default=None))
 
 
 class _ArmRequest:
@@ -237,7 +255,7 @@ def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
 
 def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
                     clock: Callable[[], float]) -> dict:
-    state = read_arm_state(api, layout)
+    state = read_arm_state(api, layout, ctx.sac_old_report)
     asked_at, sent_at = arms.last_arm(ctx.command_file)
     action = decide(state, req, arm_asked_at=asked_at, arm_sent_at=sent_at,
                     unanswered_arm=arms.unanswered_arm(ctx.command_file), now=clock())

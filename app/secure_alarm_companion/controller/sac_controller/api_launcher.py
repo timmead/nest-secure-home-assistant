@@ -103,6 +103,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                  fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
     arms = install_wrappers(api)
+    old_report = lock_disarm.report_times(layout.state_file)
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
         settings_file=layout.settings_file,
@@ -117,6 +118,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
         homekit_enabled=False,
     )
     configure_context(ctx)
+    ctx.sac_old_report = old_report
     # Left by a process stopped during an attempt; the gateway would still send it.
     layout.command_file.unlink(missing_ok=True)
     base = api.make_handler(ctx)
@@ -177,7 +179,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
             if not self._local_caller():
                 return
             try:
-                state = lock_disarm.read_arm_state(api, layout)
+                state = lock_disarm.read_arm_state(api, layout, ctx.sac_old_report)
             except Exception as exc:  # the type only, as for the fabric secret
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
                 return

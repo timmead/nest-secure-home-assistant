@@ -123,7 +123,7 @@ GOOD = {"at": 1, "counter": 7, "heard_at": None}
 
 
 @pytest.mark.parametrize("content", [
-    b"", b"{not json", b"\xff\xfe", b"{}", b"null", b"[1]", b'[{"at": 1}]',
+    b"", b"{not json", pytest.param(b"[" * 1_000_000, id="deep-nesting"), b"\xff\xfe", b"{}", b"null", b"[1]", b'[{"at": 1}]',
     *[json.dumps([GOOD, {**GOOD, key: value}]).encode() for key, value in (
         ("counter", "7"), ("counter", True), ("counter", 7.0), ("counter", None),
         ("at", "1"), ("at", None), ("at", True), ("heard_at", "1"), ("heard_at", False))],

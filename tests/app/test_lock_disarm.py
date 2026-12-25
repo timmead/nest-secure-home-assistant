@@ -28,6 +28,9 @@ SERVICE = {"dict_key": 2, "name": "Home Assistant", "role": "Service", "pin": "7
            "user_id": SERVICE_ID}
 
 
+REPORT_TIMES = ("last_notify_utc", "last_keepalive_utc", "subscribed_at_utc")
+
+
 def call(url, method="GET", token=None, body=None, raw=None):
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
     req = urllib.request.Request(url, data=data, method=method)
@@ -49,13 +52,16 @@ class App:
     def __init__(self, layout):
         init_data(layout)
         self.layout = layout
-        self.server, self.ctx = build_server(layout, host="127.0.0.1", port=0,
+        self.gateway = SimGateway(layout.state_dir, layout.accounts_dir, exit_delay_s=60, counter=7)
+        self.serve()
+
+    def serve(self):
+        self.server, self.ctx = build_server(self.layout, host="127.0.0.1", port=0,
                                              upstream_dir=UPSTREAM_SERVER / "owner-service",
                                              enrollment_dir=UPSTREAM_SERVER / "enrollment")
         self.api = sys.modules["wyse_guard_api"]
-        self.gateway = SimGateway(layout.state_dir, layout.accounts_dir, exit_delay_s=60, counter=7)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.token = read_token(layout.token_file)
+        self.token = read_token(self.layout.token_file)
         # shutdown() waits for the next poll: upstream's default 0.5 s would be most of this file.
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02},
                          daemon=True).start()
@@ -65,10 +71,25 @@ class App:
         self.gateway.start()
         return self
 
-    def close(self):
+    def stop_serving(self):
         self.ctx.stop()
         self.server.shutdown()
         self.server.server_close()
+
+    def restart(self):
+        """The Guard API stops and starts again over the same files."""
+        self.stop_serving()
+        self.serve()
+
+    def date_report(self, seconds_ago, keys=REPORT_TIMES):
+        """Move the report's times: the simulator's have whole seconds only."""
+        at = datetime.fromtimestamp(time.time() - seconds_ago, timezone.utc)
+        state = json.loads(self.layout.state_file.read_text())
+        state.update(dict.fromkeys(keys, at.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        self.layout.state_file.write_text(json.dumps(state))
+
+    def close(self):
+        self.stop_serving()
         if self.gateway._thread.is_alive():
             self.gateway.stop()
 
@@ -684,6 +705,71 @@ def test_leftover_command_is_removed_at_start(make_app, tmp_path):
     assert not command_file.exists()
 
 
+def restarted(app):
+    """The API starts again and finds a report that says off, heard 30 s ago."""
+    app.date_report(30)
+    app.restart()
+
+
+def test_a_report_from_before_a_restart_is_not_believed(app):
+    restarted(app)
+    assert app.state()["ready"] is False
+    answer = app.disarm()
+    assert (answer["outcome"], answer["attempt_at"]) == ("waiting", None)
+    assert answer["state"]["ready"] is False and app.gateway.sent == []
+    app.gateway.set_guard()  # the Guard is heard from
+    assert app.state()["ready"] is True
+    assert app.disarm()["outcome"] == "disarmed" and app.gateway.sent == []
+
+
+@pytest.mark.parametrize("key", REPORT_TIMES)
+def test_any_new_time_makes_a_new_report_also_an_earlier_one(app, key):
+    restarted(app)
+    app.date_report(3600, [key])  # the host's clock was set back
+    assert app.state()["ready"] is True
+
+
+def test_another_server_does_not_change_which_report_is_old(make_app):
+    one = make_app("one").start_gateway()
+    restarted(one)
+    two = make_app("two").start_gateway()
+    assert (one.state()["ready"], two.state()["ready"]) == (False, True)
+
+
+def test_a_half_written_file_does_not_make_the_old_report_new(app):
+    restarted(app)
+    report = app.layout.state_file.read_bytes()
+    for content in (report[:len(report) // 2], report):
+        app.layout.state_file.write_bytes(content)
+        assert app.state()["ready"] is False
+        assert app.disarm()["outcome"] == "waiting"
+
+
+@pytest.mark.parametrize("content", [
+    None, b"", b'{"last_notify_utc": "20', b"[]", b"\xff\xfe",
+    pytest.param(b"[" * 1_000_000, id="deep-nesting"), "directory"])
+def test_an_unreadable_report_at_the_start_does_not_stop_the_api(app, content):
+    path = app.layout.state_file
+    path.unlink()
+    if content == "directory":
+        path.mkdir()
+    elif content is not None:
+        path.write_bytes(content)
+    app.restart()
+    if content == "directory":
+        path.rmdir()
+    app.gateway.set_guard()
+    assert app.state()["ready"] is True
+
+
+def test_a_report_without_a_time_is_not_believed(app):
+    state = json.loads(app.layout.state_file.read_text())
+    state.update(dict.fromkeys(REPORT_TIMES))
+    app.layout.state_file.write_text(json.dumps(state))
+    assert app.state() == {"ready": False, "mode": 1, "counter": 7, "heard_at": None}
+    assert app.disarm()["outcome"] == "waiting"
+
+
 def read_fabricated(layout, subscription, fields):
     calls = []
 
@@ -695,7 +781,7 @@ def read_fabricated(layout, subscription, fields):
     real = pytest.importorskip("guard_alarm")
     api = types.SimpleNamespace(guard_alarm=types.SimpleNamespace(
         read_status=read_status, _parse_utc_timestamp=real._parse_utc_timestamp))
-    state = lock_disarm.read_arm_state(api, layout)
+    state = lock_disarm.read_arm_state(api, layout, None)
     assert calls == [(layout.state_file, {"allow_stale": True})]
     return state
 
@@ -726,7 +812,7 @@ def test_unreadable_state_is_not_ready(layout, error):
         raise error("no")
 
     api = types.SimpleNamespace(guard_alarm=types.SimpleNamespace(read_status=read_status))
-    assert lock_disarm.read_arm_state(api, layout) == ArmState(ready=False)
+    assert lock_disarm.read_arm_state(api, layout, None) == ArmState(ready=False)
 
 
 def test_needs_token_and_loopback(app, monkeypatch):

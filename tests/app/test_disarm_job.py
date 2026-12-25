@@ -300,6 +300,31 @@ def test_expires_after_15_minutes(rig, restart):
     assert rig.jobs.snapshot()["last"]["elapsed_s"] == 900
 
 
+@pytest.mark.parametrize("message, kept", [(None, None), ("still_trying", None),
+                                           ("order_unknown", "order_unknown")])
+def test_a_job_from_an_old_backup_is_dropped_without_a_message(rig, message, kept):
+    saved = {**GOOD, "job": {**GOOD_JOB, "warned": message == "still_trying"},
+             "message": message and {**GOOD_MESSAGE, "kind": message}}
+    rig.path.parent.mkdir(parents=True)
+    rig.path.write_text(json.dumps(saved))
+    rig.clock.t = T0 + 24 * 3600 + 1
+    snap = rig.restart().snapshot()
+    assert snap["job"] is None and snap["last"] == GOOD_LAST
+    assert (snap["message"] or {}).get("kind") == kept
+    assert rig.jobs.step() is None and rig.api.requests == []
+    assert rig.outcome() == GOOD_LAST["outcome"]
+    assert rig.saved()["job"] is None  # also if the clock is set back later
+    assert rig.unlock(at=T0) is False  # still handled
+
+
+def test_a_job_24_hours_old_expires_with_a_message(rig):
+    rig.unlock()
+    rig.clock.t = T0 + 24 * 3600
+    rig.restart()
+    assert rig.jobs.step() is None
+    assert rig.outcome() == "expired" and rig.take_message() == "expired"
+
+
 def test_disarmed_from_an_attempt_started_before_expiry_counts(rig):
     def slow():
         rig.clock.t += 9

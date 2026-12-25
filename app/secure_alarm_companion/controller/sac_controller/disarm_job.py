@@ -23,6 +23,7 @@ from .settings_push import _write_atomic
 log = logging.getLogger("sac.disarm_job")
 
 EXPIRE_S = 900  # after an unlock, nothing more is sent
+FORGET_S = 24 * 3600  # at the start, an older job is dropped: a restored backup
 STEP_S = 1.0  # between attempts at first, and between looks at the Guard later
 SLOW_RETRY_S = 5.0
 WARN_AFTER_S = 20  # after an unlock, when the user hears that it is not disarmed yet
@@ -134,6 +135,8 @@ class DisarmJobs:
         self._unsaved = False
         self._drops = 0  # tells a dropped job from a replaced one
         now = clock()
+        if self._job is not None and now - self._job["at"] > FORGET_S:
+            self._forget()
         if self._job is not None:  # the process may have died during an attempt
             unanswered = self._job["last_unanswered_at"]
             self._job["last_unanswered_at"] = now if unanswered is None else max(unanswered, now)
@@ -296,6 +299,14 @@ class DisarmJobs:
             return None
 
     # --- with the lock held ---------------------------------------------------
+
+    def _forget(self) -> None:
+        """Drop an old job without a message, one still waiting to be sent included."""
+        log.info("%s: a disarm from over 24 h ago is dropped", self._job["lock_name"])
+        self._job = None
+        if self._message is not None and self._message["kind"] == "still_trying":
+            self._message = None
+        self._save()
 
     def _take_on(self, now: float) -> None:
         """Start the timing of a new or loaded job."""

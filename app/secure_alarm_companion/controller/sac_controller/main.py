@@ -95,11 +95,11 @@ def start_lock_link(layout: Layout, supervisor_token: Optional[str], api: GuardA
     store = LinkStore(layout.lock_links_file)
     history = ArmHistory(layout.arm_history_file)
     jobs = DisarmJobs(layout.pending_disarm_file, history, api, clock=clock)
-    notifier = Notifier(jobs, store, send or partial(call_service, supervisor_token))
     # The client and the lock link call each other; nothing does until the threads run.
     client = HaClient(supervisor_token, connect=connect, sleep=sleep,
                       on_event=lambda event: link.on_event(event),
                       on_connected=lambda: link.on_connected())
+    notifier = Notifier(jobs, store, send or partial(call_service, supervisor_token), client.call)
     link = LockLink(store, jobs, call=client.call, status=client.status, clock=clock)
     for name, target in (
             ("lock-ha", client.run_forever),

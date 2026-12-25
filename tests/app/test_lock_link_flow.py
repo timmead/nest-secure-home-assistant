@@ -37,7 +37,10 @@ class HomeSocket(FakeSocket):
         answers = {
             "config/entity_registry/list": [{"entity_id": "lock.front_door", "platform": "zwave_js",
                                              "device_id": DEVICE, "name": LOCK,
-                                             "disabled_by": None}],
+                                             "disabled_by": None},
+                                            {"entity_id": "alarm_control_panel.guard",
+                                             "platform": "secure_alarm_companion",
+                                             "device_id": None, "disabled_by": None}],
             "config/device_registry/list": [], "config/area_registry/list": [],
             "get_services": {"notify": {"mobile_app_phone": {}}},
             "logbook/get_events": self.logbook}
@@ -88,6 +91,7 @@ class Running:
         self.app, self.stopping = app, threading.Event()
         self.socket = HomeSocket(list(logbook))
         self.messages = []
+        self.notify_rounds = 0
         api = GuardApi(app.base, lambda: app.token)
         before = set(threading.enumerate())
         self.link = main.start_lock_link(
@@ -106,6 +110,8 @@ class Running:
         return time.time()
 
     def sleep(self, seconds):
+        if threading.current_thread().name == "lock-notify":
+            self.notify_rounds += 1
         self.stopping.wait(min(seconds, 0.05))
         self._check()
 
@@ -202,6 +208,19 @@ def test_unlock_disarms(start, serve):
     assert start.app.gateway.sent == [1] and start.app.state()["mode"] == 1
     last = call(base + "/controller/v1/lock-links")[1]["last"]
     assert (last["lock_name"], last["slot"], last["outcome"]) == (LOCK, 2, "disarmed")
+    wait_for(lambda: run.messages)
+    assert run.messages == [f"disarmed by {LOCK} (code slot 2)"]
+
+
+def test_unlock_with_the_alarm_off_writes_no_activity(start):
+    app, run = start.app, start()
+    run.tick()
+    seen(app, 7)
+    run.socket.event()
+    assert run.outcome() == "disarmed"
+    rounds = run.notify_rounds
+    wait_for(lambda: run.notify_rounds >= rounds + 2)  # one whole round since the outcome
+    assert run.messages == [] and app.gateway.sent == []
 
 
 def test_unlock_during_an_outage(start, monkeypatch):
@@ -225,6 +244,8 @@ def test_unlock_while_the_app_was_down(start):
     assert again.outcome() == "disarmed"
     assert app.gateway.sent == [1]
     assert again.link.status()["last"]["slot"] is None  # the logbook has none
+    wait_for(lambda: again.messages)
+    assert again.messages == [f"disarmed by {LOCK}"]
 
 
 def test_armed_again_by_keypad_while_down_stays_armed(start):

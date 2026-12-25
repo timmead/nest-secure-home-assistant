@@ -648,6 +648,55 @@ def test_messages_drop_keeps_an_older_message(rig):
     assert rig.saved()["message"] == older
 
 
+# --- the Activity entry -----------------------------------------------------
+
+def accepted(mode=3, attempt_at=T0):
+    return {"outcome": "disarmed", "attempt_at": attempt_at,
+            "state": {"ready": True, "mode": mode, "counter": 7, "heard_at": T0}}
+
+
+@pytest.mark.parametrize("mode", [2, 3])
+def test_activity_after_the_app_disarmed_an_armed_guard(rig, mode):
+    rig.api.script = [accepted(mode)]
+    rig.unlock()
+    assert rig.jobs.take_activity() is None
+    rig.jobs.step()
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2}
+    assert rig.jobs.take_activity() is None  # once
+
+
+@pytest.mark.parametrize("result", [
+    accepted(mode=1),                  # it was already off
+    accepted(attempt_at=None),         # found disarmed, nothing sent
+    accepted(mode=None),
+    {"outcome": "disarmed", "attempt_at": T0},
+    {"outcome": "disarmed", "attempt_at": T0, "state": "odd"},
+    {**accepted(), "outcome": "armed_again"},
+    {**accepted(), "outcome": "order_unknown"},
+])
+def test_no_activity_unless_the_app_disarmed_it(rig, result):
+    rig.api.script = [result]
+    rig.unlock()
+    rig.jobs.step()
+    assert rig.outcome() == result["outcome"]
+    assert rig.jobs.take_activity() is None
+
+
+@pytest.mark.parametrize("during", [
+    lambda rig: rig.unlock(device="back", name="Back Door", slot=5),
+    lambda rig: rig.unlock(at=T0 + 3, slot=5),
+    lambda rig: rig.jobs.drop("front"),
+], ids=["another lock", "a later code", "unticked"])
+def test_activity_names_the_unlock_that_was_sent_for(rig, during):
+    def accept():
+        during(rig)
+        return accepted()
+    rig.unlock(at=T0 - 5)
+    rig.api.script = [accept]
+    rig.jobs.step()
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2}
+
+
 # --- saving and loading -----------------------------------------------------
 
 class Disk:

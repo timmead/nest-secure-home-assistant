@@ -34,6 +34,7 @@ ERROR_WAIT_S = 1.0
 
 FINISHED = ("disarmed", "armed_again", "order_unknown")
 UNCHANGED = ("waiting", "rejected")  # nothing was left unanswered
+ARMED_MODES = (2, 3)
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,14 @@ def _classify(answer: Any, ended: float) -> tuple[str, Optional[float]]:
     return "no_answer", ended
 
 
+def _switched_off(answer: Any) -> bool:
+    """Whether this attempt switched off an armed Guard, rather than finding it off."""
+    if not isinstance(answer, dict) or not _is_number(answer.get("attempt_at")):
+        return False
+    state = answer.get("state")
+    return isinstance(state, dict) and state.get("mode") in ARMED_MODES
+
+
 class DisarmJobs:
     """Thread-safe, but only one thread may call step()."""
 
@@ -132,6 +141,7 @@ class DisarmJobs:
         self._last: Optional[dict] = saved["last"]
         self._handled: list = saved["handled"][-KEEP_HANDLED:]
         self._message: Optional[dict] = saved["message"]
+        self._activity: Optional[dict] = None  # not saved: written late, its time would be wrong
         self._unsaved = False
         self._drops = 0  # tells a dropped job from a replaced one
         now = clock()
@@ -201,6 +211,12 @@ class DisarmJobs:
         if failed:
             self._wake.set()
 
+    def take_activity(self) -> Optional[dict]:
+        """The lock behind a disarm that the app has just made; only once."""
+        with self._lock:
+            activity, self._activity = self._activity, None
+        return activity
+
     # --- the worker -----------------------------------------------------------
 
     def run_forever(self) -> None:
@@ -261,6 +277,9 @@ class DisarmJobs:
         ended = self._clock()
         outcome, unanswered_at = _classify(answer, ended)
         with self._lock:
+            # The unlock this was sent for, even if the job was replaced or dropped meanwhile.
+            if outcome == "disarmed" and _switched_off(answer):
+                self._activity = {"lock_name": job["lock_name"], "slot": job["slot"]}
             current = self._job
             changed = False
             # About what was sent, so it counts for whichever job is pending now.

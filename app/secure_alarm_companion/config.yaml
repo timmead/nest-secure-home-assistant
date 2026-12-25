@@ -1,5 +1,5 @@
 name: Secure Alarm Companion
-version: "0.4.1"
+version: "0.5.0"
 slug: secure_alarm_companion
 description: Local service for Nest Secure alarm hardware (Guard, Detect, Tag). Not affiliated with Google.
 url: https://github.com/timmead/nest-secure-home-assistant
@@ -18,6 +18,7 @@ panel_admin: true
 discovery:
   - secure_alarm_companion
 hassio_api: true
+homeassistant_api: true
 watchdog: http://[HOST]:[PORT:8420]/api/v1/health
 backup: cold
 privileged:

@@ -9,13 +9,18 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import math
 import urllib.error
 import urllib.request
+from dataclasses import asdict
 from typing import Any, Callable, Optional
+
+from .arm_decision import ArmState, Request
 
 log = logging.getLogger("sac.guard_api")
 SUPERVISOR_INFO_URL = "http://supervisor/info"
 SYNC_TIMEOUT_S = 120.0
+LOCK_DISARM_TIMEOUT_S = 25.0  # up to 10 s for the command lock, then 9 s for the Guard
 
 
 class GuardApiError(Exception):
@@ -67,6 +72,28 @@ class GuardApi:
     def status(self) -> dict:
         result = self._call("GET", "/api/v1/status")
         return result if isinstance(result, dict) else {}
+
+    def arm_state(self) -> ArmState:
+        return _parse_arm_state(self._call("GET", "/sac/v1/arm-state"))
+
+    def lock_disarm(self, req: Request) -> dict:
+        result = self._call("POST", "/sac/v1/lock-disarm", asdict(req), timeout=LOCK_DISARM_TIMEOUT_S)
+        return result if isinstance(result, dict) else {}
+
+
+def _parse_arm_state(body: Any) -> ArmState:
+    """An answer that is not exactly an ArmState counts as not ready."""
+    if not isinstance(body, dict):
+        return ArmState(ready=False)
+    ready, mode, counter, heard_at = (body.get(k) for k in ("ready", "mode", "counter", "heard_at"))
+    ints_ok = all(v is None or type(v) is int for v in (mode, counter))
+    try:
+        heard_ok = heard_at is None or (type(heard_at) in (int, float) and math.isfinite(heard_at))
+    except OverflowError:  # an integer too large for a float
+        heard_ok = False
+    if type(ready) is not bool or not ints_ok or not heard_ok or (ready and None in (mode, counter)):
+        return ArmState(ready=False)
+    return ArmState(ready=ready, mode=mode, counter=counter, heard_at=heard_at)
 
 
 def fetch_timezone(supervisor_token: Optional[str], *, url: str = SUPERVISOR_INFO_URL,

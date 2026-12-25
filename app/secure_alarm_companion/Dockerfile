@@ -115,8 +115,9 @@ ARG BUILD_ARCH=amd64
 ENV DEBIAN_FRONTEND=noninteractive
 # libssl3: OpenWeave links the system libcrypto (ADR 0004).
 # python3-six: openweave/WeaveDeviceMgr.py imports it.
+# python3-websocket: the connection to Home Assistant (sac_controller/ha_client.py).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six openssl tzdata \
+    libstdc++6 libsqlite3-0 libssl3 iproute2 python3 python3-six python3-websocket openssl tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=s6 /s6root/ /
 RUN groupadd --system --gid 990 sac \

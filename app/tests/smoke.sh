@@ -11,6 +11,7 @@ docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
   if ! grep -aq "sac_push_traits" /usr/local/bin/owner-service-v2; then echo "owner-service-v2 lacks patch 0004"; exit 1; fi
   test -f /usr/share/zoneinfo/Australia/Sydney
   python3 -c "from zoneinfo import ZoneInfo; ZoneInfo(\"Europe/London\")"
+  python3 -c "import websocket"
   test -f /opt/nest-guard-enrollment/openweave/_WeaveDeviceMgr.so
   test -f /opt/nest-guard-enrollment/guard_alarm.py
   test -f /opt/nest-guard-enrollment/detect_enroll.py

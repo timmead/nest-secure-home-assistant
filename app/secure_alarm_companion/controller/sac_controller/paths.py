@@ -97,6 +97,18 @@ class Layout:
         return self.sac_dir / "guard.json"
 
     @property
+    def arm_history_file(self) -> Path:
+        return self.sac_dir / "arm-history.json"
+
+    @property
+    def pending_disarm_file(self) -> Path:
+        return self.sac_dir / "pending-disarm.json"
+
+    @property
+    def lock_links_file(self) -> Path:
+        return self.sac_dir / "lock-links.json"
+
+    @property
     def gateway_settings_file(self) -> Path:
         # The settings the gateway pushes; written by settings_push, removed after each stage.
         return self.sac_dir / "gateway-settings.json"

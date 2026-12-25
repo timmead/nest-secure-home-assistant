@@ -12,11 +12,13 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import asdict
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any, Callable
 from urllib.parse import urlparse
 
-from . import command_retry, diag, provisioning
+from . import command_retry, diag, lock_disarm, provisioning
 from .paths import Layout
 
 DEFAULT_UPSTREAM_DIR = Path("/opt/sac/upstream/owner-service")
@@ -24,6 +26,8 @@ DEFAULT_ENROLLMENT_DIR = Path("/opt/nest-guard-enrollment")
 
 FABRIC_SECRET_PATH = "/sac/v1/fabric-secret/sync"
 FABRIC_SECRET_TIMEOUT_S = 90.0
+ARM_STATE_PATH = "/sac/v1/arm-state"
+LOCK_DISARM_PATH = "/sac/v1/lock-disarm"
 
 
 def subprocess_fabric_secret(guard_ip: str, node_id: str) -> tuple[int, str]:
@@ -50,9 +54,10 @@ def _child_result(rc: int, output: str) -> dict:
 
 BLOCKED_PREFIXES = ("/ghome/", "/api/v1/ghome/", "/api/v1/setup/", "/api/v1/homekit/")
 BLOCKED_PATHS = ("/", "/setup", "/api/v1/ghome", "/api/v1/pairing-qr")
+ARM_PATH = "/api/v1/command/arm"
 # Counted for command_retry: a request on one of these, even one answered without
 # reaching the Guard (ALREADY_APPLIED), cancels a pending resend of an earlier command.
-COMMAND_PATHS = ("/api/v1/command/arm", "/api/v1/command/disarm", "/api/v1/command/panic")
+COMMAND_PATHS = (ARM_PATH, "/api/v1/command/disarm", "/api/v1/command/panic")
 
 
 def _is_blocked(path: str) -> bool:
@@ -78,11 +83,27 @@ def load_upstream_api(upstream_dir: Path):
     return wyse_guard_api
 
 
+def install_wrappers(api: Any, write: Callable[[str], None] = diag._stderr) -> lock_disarm.ArmWatch:
+    """Wrap the loaded upstream API module once; later calls return the same watch.
+
+    From the inside: diag logs each send, the watch times each send, command_retry sends
+    again. A lock disarm goes through sac_dispatch_once, so it is never sent again.
+    """
+    arms = getattr(api, "sac_arm_watch", None)
+    if arms is None:
+        diag.install(api, write)
+        arms = lock_disarm.ArmWatch()
+        api.dispatch_guard_command = api.sac_dispatch_once = arms.wrap(api.dispatch_guard_command)
+        command_retry.install(api, write=write)
+        api.sac_arm_watch = arms
+    return arms
+
+
 def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, enrollment_dir: Path,
                  fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
-    diag.install(api)
-    command_retry.install(api)
+    arms = install_wrappers(api)
+    old_report = lock_disarm.report_times(layout.state_file)
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
         settings_file=layout.settings_file,
@@ -97,6 +118,9 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
         homekit_enabled=False,
     )
     configure_context(ctx)
+    ctx.sac_old_report = old_report
+    # Left by a process stopped during an attempt; the gateway would still send it.
+    layout.command_file.unlink(missing_ok=True)
     base = api.make_handler(ctx)
 
     class Handler(base):  # type: ignore[misc, valid-type]
@@ -143,9 +167,60 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 return
             self._send_json(HTTPStatus.OK, {"ok": True, "fabric_secret_configured": True})
 
+        def _local_caller(self) -> bool:
+            """For routes only this container may call: loopback, then the token."""
+            self.close_connection = True  # a refused request's body is never read
+            if self.client_address[0] != "127.0.0.1":
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Local calls only"})
+                return False
+            return self._require_auth()
+
+        def _arm_state(self) -> None:
+            if not self._local_caller():
+                return
+            try:
+                state = lock_disarm.read_arm_state(api, layout, ctx.sac_old_report)
+            except Exception as exc:  # the type only, as for the fabric secret
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
+                return
+            self._send_json(HTTPStatus.OK, asdict(state))
+
+        def _lock_disarm(self) -> None:
+            if not self._local_caller():
+                return
+            try:
+                try:
+                    req = lock_disarm.parse_request(self._read_json_body())
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid lock-disarm request"})
+                    return
+                result = lock_disarm.attempt(api, ctx, layout, req, arms)
+            except Exception as exc:  # users hold PINs: never the message
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": type(exc).__name__})
+                return
+            self._send_json(HTTPStatus.OK, result)
+
+        def _send_json(self, code, payload) -> None:
+            # Upstream answers an arm for a mode that is already on without sending it.
+            if (urlparse(self.path).path == ARM_PATH and isinstance(payload, dict)
+                    and payload.get("outcome") == "ALREADY_APPLIED"):
+                arms.note_arm(ctx.command_file)
+            super()._send_json(code, payload)
+
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            # The controller polls the arm state every second.
+            if (self.command == "GET" and urlparse(self.path).path == ARM_STATE_PATH
+                    and len(args) >= 2 and str(args[1]) == "200"):
+                return
+            super().log_message(format, *args)
+
         def do_GET(self) -> None:  # noqa: N802
-            if not self._reject_blocked():
-                super().do_GET()
+            if self._reject_blocked():
+                return
+            if urlparse(self.path).path == ARM_STATE_PATH:
+                self._arm_state()
+                return
+            super().do_GET()
 
         def do_POST(self) -> None:  # noqa: N802
             path = urlparse(self.path).path
@@ -155,6 +230,13 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 return
             if path == FABRIC_SECRET_PATH:
                 self._sync_fabric_secret()
+                return
+            if path == LOCK_DISARM_PATH:
+                self._lock_disarm()
+                return
+            if path == ARM_PATH:
+                with arms.request(ctx.command_file):
+                    super().do_POST()
                 return
             super().do_POST()
 

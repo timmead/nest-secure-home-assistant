@@ -1,0 +1,753 @@
+import json
+import logging
+import stat
+import threading
+from datetime import datetime, timezone
+
+import pytest
+
+from sac_controller import lock_links
+from sac_controller.controller import InvalidRequest, ProvisionError
+from sac_controller.disarm_job import Unlock
+from sac_controller.ha_client import HaError
+from sac_controller.lock_links import (Link, LinkStore, LockLink, catch_up, list_locks,
+                                       list_phones, match_unlock)
+from tests.app.test_ha_client import Clock, in_thread, wait_for
+from tests.app.test_lock_disarm import SignallingLock
+
+FIRED = "2026-12-24T01:20:23.836832+00:00"
+AT = datetime(2026, 12, 24, 1, 20, 23, 836832, tzinfo=timezone.utc).timestamp()
+LINKS = {"front": Link("Front Door Lock", AT - 3600)}
+
+
+def event(data=None, **changes):
+    built = {"event_type": "zwave_js_notification",
+             "data": {"domain": "zwave_js", "node_id": 30, "device_id": "front",
+                      "command_class": 113, "command_class_name": "Notification", "type": 6,
+                      "event": 6, "label": "Access Control",
+                      "event_label": "Keypad unlock operation", "parameters": {"userId": 2}},
+             "origin": "LOCAL", "time_fired": FIRED}
+    built["data"].update(data or {})
+    built.update(changes)
+    return built
+
+
+def test_match_unlock():
+    assert match_unlock(event(), LINKS) == Unlock("front", "Front Door Lock", AT, 2)
+
+
+@pytest.mark.parametrize("fired", ["2026-12-24T01:20:23.836832Z",
+                                   "2026-12-24T02:20:23.836832+01:00"])
+def test_match_unlock_reads_other_zones(fired):
+    assert match_unlock(event(time_fired=fired), LINKS).at == AT
+
+
+@pytest.mark.parametrize("data", [
+    {"device_id": "garage"}, {"device_id": None}, {"device_id": ["front"]},
+    {"event": 2}, {"event": 5}, {"type": 7}, {"command_class": 98},
+    {"event": "6"}, {"event": 6.0}, {"type": "6"}, {"type": 6.0},
+    {"command_class": "113"}, {"command_class": 113.0},
+])
+def test_other_events_do_not_match(data):
+    assert match_unlock(event(data), LINKS) is None
+
+
+@pytest.mark.parametrize("missing", ["device_id", "command_class", "type", "event"])
+def test_an_event_missing_a_field_does_not_match(missing):
+    built = event()
+    del built["data"][missing]
+    assert match_unlock(built, LINKS) is None
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], "text", {}, event(data=None, event_type="zwave_js_value_notification"),
+    event(event_type=None), {"event_type": "zwave_js_notification"},
+    {"event_type": "zwave_js_notification", "data": [1], "time_fired": FIRED},
+])
+def test_bad_shapes_do_not_match(bad):
+    assert match_unlock(bad, LINKS) is None
+
+
+@pytest.mark.parametrize("fired", [None, 5, "", "yesterday", "2026-12-24T01:20:23"])
+def test_unusable_time_is_warned_about(fired, caplog):
+    assert match_unlock(event(time_fired=fired), LINKS) is None
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+@pytest.mark.parametrize("linked_at", [AT, AT + 3600])
+def test_a_live_unlock_counts_whatever_the_clock_said_at_linking(linked_at):
+    assert match_unlock(event(), {"front": Link("Front", linked_at)}).at == AT
+
+
+@pytest.mark.parametrize("parameters", [
+    None, {}, {"userId": "2"}, {"userId": 2.0}, {"userId": True}, [2],
+])
+def test_missing_slot_still_matches(parameters):
+    assert match_unlock(event({"parameters": parameters}), LINKS).slot is None
+
+
+def entity(entity_id, device_id="d1", platform="zwave_js", **extra):
+    return {"entity_id": entity_id, "platform": platform, "device_id": device_id,
+            "area_id": None, "name": None, "original_name": None, "disabled_by": None, **extra}
+
+
+def device(device_id, **extra):
+    return {"id": device_id, "area_id": None, "name_by_user": None, "name": None,
+            "disabled_by": None, **extra}
+
+
+def registries(entities, devices=(), areas=()):
+    answers = {"config/entity_registry/list": list(entities),
+               "config/device_registry/list": list(devices),
+               "config/area_registry/list": list(areas)}
+    return lambda type, **fields: answers[type]
+
+
+def test_list_locks():
+    call = registries(
+        [entity("lock.front", "d1", name="Front", area_id="hall", original_name="x"),
+         entity("lock.matter", "d2", platform="matter"),
+         entity("lock.off", "d3", disabled_by="user"),
+         entity("lock.virtual", None, platform="template", original_name="Virtual"),
+         entity("lock.bare", "d4", name="", original_name=""),
+         entity("lock.model", "d5", name="", original_name="ignored"),
+         entity("light.front", "d6"),
+         entity("lock.orig", "d7", original_name="Original"),
+         "junk", {"platform": "zwave_js"}],
+        [device("d1", name_by_user="ignored", area_id="garage"),
+         device("d2", name="ignored", name_by_user="Back", area_id="garage"),
+         device("d4", name="", name_by_user=""), device("d5", name="Model"),
+         device("d7", area_id="gone")],
+        [{"area_id": "hall", "name": "Entry Hall"}, {"area_id": "garage", "name": "Garage"}])
+    links = {"d1": Link("Old name", 1.0), "lost": Link("Attic", 2.0)}
+
+    def row(device_id, name, area=None, supported=True, linked=False, found=True):
+        return {"device_id": device_id, "name": name, "area": area, "supported": supported,
+                "linked": linked, "found": found}
+
+    assert list_locks(call, links) == [
+        row("lost", "Attic", supported=False, linked=True, found=False),
+        row("d2", "Back", "Garage", supported=False),
+        row("d1", "Front", "Entry Hall", linked=True),
+        row("d5", "Model"),
+        row("d7", "Original"),
+        row(None, "Virtual", supported=False),
+        row("d4", "lock.bare"),
+    ]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_one_row_per_device_prefers_zwave(order):
+    entities = [entity("lock.cloud", platform="cloud", name="Cloud"),
+                entity("lock.zwave", name="Zwave")][::order]
+    assert [r["name"] for r in list_locks(registries(entities), {})] == ["Zwave"]
+    entities = [entity("lock.a", platform="a", name="A"),
+                entity("lock.b", platform="b", name="B")][::order]
+    assert [r["name"] for r in list_locks(registries(entities), {})] == [entities[0]["name"]]
+
+
+def test_list_locks_lets_errors_through():
+    def fail(type, **fields):
+        raise HaError("timeout")
+
+    with pytest.raises(HaError):
+        list_locks(fail, {})
+    with pytest.raises(HaError):  # not a list: keep the last one rather than show none
+        list_locks(lambda type, **fields: None, {})
+
+
+def test_an_area_row_without_an_id_names_nothing():
+    call = registries([entity("lock.front", name="Front")], [device("d1")],
+                      [{"name": "Stray"}, {"area_id": "", "name": "Empty"}])
+    assert list_locks(call, {})[0]["area"] is None
+
+
+def test_list_phones():
+    services = {"notify": {"mobile_app_zed": {}, "persistent_notification": {},
+                           "mobile_app_abe": {}}, "light": {"turn_on": {}}}
+    assert list_phones(lambda type: services) == ["mobile_app_abe", "mobile_app_zed"]
+    assert list_phones(lambda type: {}) == []
+    with pytest.raises(HaError):
+        list_phones(lambda type: None)
+
+
+NOW = AT + 60
+
+
+def entry(when=AT, label="Keypad unlock operation", domain="zwave_js"):
+    return {"when": when, "name": "Front Door Lock", "domain": domain,
+            "message": f"fired Notification CC 'notification' event 'Access Control': '{label}'"}
+
+
+class Logbook:
+    def __init__(self, **answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, type, **fields):
+        self.calls.append((type, fields))
+        answer = self.answers.get(fields["device_ids"][0], [])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def test_catch_up_asks_per_device_for_15_minutes():
+    call = Logbook(front=[entry()], back=[entry(AT - 1)])
+    links = {**LINKS, "back": Link("Back", 0.0)}
+    assert catch_up(call, links, NOW) == (
+        [Unlock("back", "Back", AT - 1, None), Unlock("front", "Front Door Lock", AT, None)], True)
+    start = datetime.fromtimestamp(NOW - 900, timezone.utc).isoformat()
+    assert call.calls == [
+        ("logbook/get_events", {"start_time": start, "device_ids": ["front"]}),
+        ("logbook/get_events", {"start_time": start, "device_ids": ["back"]})]
+
+
+def test_catch_up_with_no_links_asks_nothing():
+    call = Logbook()
+    assert catch_up(call, {}, NOW) == ([], True)
+    assert not call.calls
+
+
+def test_catch_up_matches_exact_label():
+    skipped = [entry(label="Manual unlock operation"), entry(label="Keypad lock operation"),
+               entry(label="Not a Keypad unlock operation"), entry(domain="lock"),
+               entry(domain=None), entry(when=None), entry(when="1"), entry(when=True),
+               entry(when=float("nan")), entry(when=10**400), None, "text", {},
+               {"when": AT, "domain": "zwave_js", "message": 5},
+               {"when": AT, "domain": "zwave_js", "state": "unlocked"}]
+    found, complete = catch_up(Logbook(front=skipped + [entry()]), LINKS, NOW)
+    assert found == [Unlock("front", "Front Door Lock", AT, None)] and complete
+
+
+def test_catch_up_ignores_unlocks_before_linking():
+    links = {"front": Link("Front", AT)}
+    call = Logbook(front=[entry(AT - 1), entry(AT), entry(AT + 1)])
+    assert [u.at for u in catch_up(call, links, NOW)[0]] == [AT + 1]
+
+
+def test_catch_up_leaves_out_unlocks_later_than_now():
+    call = Logbook(front=[entry(NOW), entry(NOW + 1)])
+    assert [u.at for u in catch_up(call, LINKS, NOW)[0]] == [NOW]
+
+
+@pytest.mark.parametrize("answer", [HaError("unknown_command"), ValueError("code 1234"),
+                                    {"message": "code 1234"}, None])
+def test_catch_up_failure_is_logged_not_raised(answer, caplog):
+    call = Logbook(front=answer, back=[entry()])
+    links = {**LINKS, "back": Link("Back", 0.0)}
+    assert catch_up(call, links, NOW) == ([Unlock("back", "Back", AT, None)], False)
+    assert len(call.calls) == 2
+    assert caplog.records and "1234" not in caplog.text
+    if isinstance(answer, HaError):
+        assert answer.code in caplog.text
+
+
+def test_links_survive_a_restart(tmp_path):
+    path = tmp_path / "sac" / "lock-links.json"
+    store = LinkStore(path)
+    assert store.links() == {} and store.phone() is None
+    store.set_linked("front", "Front", True, 100.0)
+    store.set_phone("mobile_app_phone")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    again = LinkStore(path)
+    assert again.links() == {"front": Link("Front", 100.0)}
+    assert again.phone() == "mobile_app_phone"
+    again.set_linked("front", "Front", False, 200.0)
+    again.set_phone(None)
+    assert LinkStore(path).links() == {} and LinkStore(path).phone() is None
+
+
+def test_ticking_again_keeps_the_time(tmp_path):
+    store = LinkStore(tmp_path / "links.json")
+    store.set_linked("front", "Front", True, 100.0)
+    store.set_linked("front", "Front door", True, 200.0)
+    assert store.links() == {"front": Link("Front door", 100.0)}
+    store.set_linked("front", "Front door", False, 300.0)
+    store.set_linked("front", "Front door", True, 400.0)
+    assert store.links() == {"front": Link("Front door", 400.0)}
+
+
+def test_links_is_a_copy(tmp_path):
+    store = LinkStore(tmp_path / "links.json")
+    store.links()["x"] = Link("x", 0.0)
+    assert store.links() == {}
+
+
+def test_failed_save_changes_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "links.json"
+    store = LinkStore(path)
+    store.set_linked("front", "Front", True, 100.0)
+    store.set_phone("mobile_app_a")
+
+    def fail(path, text):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(lock_links, "_write_atomic", fail)
+    for change in (lambda: store.set_linked("back", "Back", True, 200.0),
+                   lambda: store.set_linked("front", "Front", False, 200.0),
+                   lambda: store.set_phone("mobile_app_b"), lambda: store.set_phone(None)):
+        with pytest.raises(OSError):
+            change()
+        assert store.links() == {"front": Link("Front", 100.0)}
+        assert store.phone() == "mobile_app_a"
+
+
+def saved(locks=None, phone=None):
+    return json.dumps({"locks": locks or {}, "phone": phone})
+
+
+@pytest.mark.parametrize("text", [
+    "", "not json", "[]", "null", "{}", "[" * 100000,
+    json.dumps({"locks": [], "phone": None}),
+    saved(phone=5), saved({"a": 1}), saved({"a": {"name": "A"}}),
+    saved({"a": {"name": 1, "linked_at": 1}}), saved({"a": {"name": "A", "linked_at": "1"}}),
+    saved({"a": {"name": "A", "linked_at": True}}),
+    '{"locks": {"a": {"name": "A", "linked_at": NaN}}, "phone": null}',
+    saved({"ok": {"name": "A", "linked_at": 1}, "bad": {"name": "B", "linked_at": None}}),
+])
+def test_a_malformed_file_counts_as_empty(tmp_path, text, caplog):
+    path = tmp_path / "links.json"
+    path.write_text(text)
+    store = LinkStore(path)
+    assert store.links() == {} and store.phone() is None
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+def test_an_unreadable_file_counts_as_empty(tmp_path, caplog):
+    path = tmp_path / "links.json"
+    path.mkdir()
+    assert LinkStore(path).links() == {}
+    assert caplog.records
+
+
+def test_concurrent_changes_are_all_kept(tmp_path):
+    path = tmp_path / "links.json"
+    store = LinkStore(path)
+    threads = [threading.Thread(target=store.set_linked, args=(str(n), "L", True, 1.0))
+               for n in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(store.links()) == 20 == len(LinkStore(path).links())
+
+
+# --- LockLink ----------------------------------------------------------------------
+
+
+class Jobs:
+    """Records what LockLink asks of DisarmJobs."""
+
+    def __init__(self, job=None):
+        self.calls, self.job, self.last, self.during = [], job, None, None
+
+    def submit(self, unlock):
+        if self.during:
+            during, self.during = self.during, None
+            during()
+        self.calls.append(("submit", unlock.device_id, unlock.at))
+
+    def drop(self, device_id):
+        self.calls.append(("drop", device_id))
+
+    def snapshot(self):
+        return {"job": self.job, "last": self.last, "message": None}
+
+
+class Home:
+    """Home Assistant as `call` and `status`. An answer that is an exception is raised."""
+
+    def __init__(self):
+        self.calls, self.listening, self.during = [], True, {}
+        self.answers = {
+            "config/entity_registry/list": [entity("lock.front", "front", name="Front Door Lock"),
+                                            entity("lock.matter", "matter", platform="matter",
+                                                   name="Matter Lock")],
+            "config/device_registry/list": [], "config/area_registry/list": [],
+            "get_services": {"notify": {"mobile_app_tims_phone": {}}},
+            "logbook/get_events": []}
+
+    def __call__(self, type, **fields):
+        self.calls.append(type)
+        if type in self.during:
+            self.during.pop(type)()
+        answer = self.answers[type]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def status(self):
+        return (True, None) if self.listening else (False, "Lost the connection")
+
+
+class Linked:
+    """A LockLink with fake parts, a wall clock and a monotonic clock."""
+
+    def __init__(self, tmp_path, *ticked, jobs=None):
+        self.path = tmp_path / "links.json"
+        self.store = LinkStore(self.path)
+        for device_id in ticked:
+            self.store.set_linked(device_id, "Front Door Lock", True, AT - 3600)
+        self.jobs, self.home = jobs or Jobs(), Home()
+        self.wall, self.mono = Clock(), Clock()
+        self.wall.t, self.mono.t = NOW, 100.0
+        self.link = LockLink(self.store, self.jobs, call=self.home, status=self.home.status,
+                             clock=self.wall, monotonic=self.mono)
+
+    def tick(self, device_id="front", linked=True):
+        return self.link.update({"device_id": device_id, "linked": linked})
+
+    def row(self, device_id="front"):
+        return next((r for r in self.link.status()["locks"] if r["device_id"] == device_id), None)
+
+
+def submitted(rig):
+    return [call for call in rig.jobs.calls if call[0] == "submit"]
+
+
+def test_status(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.jobs.job = {"id": "x", "device_id": "front", "lock_name": "Front Door Lock", "at": AT,
+                    "slot": 2, "baseline": 7, "last_unanswered_at": None, "warned": False}
+    rig.jobs.last = {"lock_name": "Front Door Lock", "slot": None, "at": AT,
+                     "outcome": "disarmed", "elapsed_s": 1.4}
+    status = rig.link.status()
+    assert status["listening"] is True and status["reason"] is None
+    assert [(r["name"], r["linked"]) for r in status["locks"]] == [
+        ("Front Door Lock", True), ("Matter Lock", False)]
+    assert status["phones"] == ["mobile_app_tims_phone"] and status["phone"] is None
+    assert status["job"] == {"lock_name": "Front Door Lock", "slot": 2, "at": AT}
+    assert status["last"] == rig.jobs.last
+    json.dumps(status)
+
+
+def test_on_event_submits_a_linked_keypad_unlock(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.link.on_event(event())
+    rig.link.on_event(event({"device_id": "matter"}))
+    rig.link.on_event(event({"event": 1}))
+    assert submitted(rig) == [("submit", "front", AT)]
+    assert rig.home.calls == []
+
+
+def test_tick_and_untick(tmp_path):
+    rig = Linked(tmp_path)
+    answer = rig.tick()
+    assert [r["linked"] for r in answer["locks"]] == [True, False]
+    assert rig.store.links() == {"front": Link("Front Door Lock", NOW)}
+    assert [r["linked"] for r in rig.tick(linked=False)["locks"]] == [False, False]
+    assert rig.store.links() == {} and rig.jobs.calls == [("drop", "front")]
+
+
+def test_untick_during_an_unlock(tmp_path):
+    rig = Linked(tmp_path, "front")
+    lock = rig.link._lock = SignallingLock(rig.link._lock)
+    held, saved_at_drop, threads = [], [], []
+    drop = rig.jobs.drop
+    rig.jobs.drop = lambda device_id: (saved_at_drop.append(LinkStore(rig.path).links()),
+                                       drop(device_id))
+
+    def untick():
+        held.append(lock.lock.locked())  # matching and submitting hold it
+        lock.wanted.clear()
+        threads.append(in_thread(lambda: rig.tick(linked=False)))
+        # It waits for the lock or, if nothing holds it off, finishes.
+        wait_for(lambda: lock.wanted.is_set() or not threads[0].empty())
+
+    rig.jobs.during = untick
+    rig.link.on_event(event())
+    assert isinstance(threads[0].get(timeout=5), dict)
+    assert held == [True]
+    assert rig.jobs.calls == [("submit", "front", AT), ("drop", "front")]
+    assert saved_at_drop == [{}]  # saved first
+    rig.link.on_event(event())
+    assert len(submitted(rig)) == 1
+
+
+@pytest.mark.parametrize("ticked_again", [False, True])
+def test_untick_during_a_catch_up(tmp_path, ticked_again):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["logbook/get_events"] = [entry()]
+    rig.link.status()
+
+    def change():
+        rig.tick(linked=False)
+        if ticked_again:
+            rig.wall.t += 1
+            rig.tick()
+
+    rig.home.during["logbook/get_events"] = change
+    rig.link.on_connected()
+    rig.link.catch_up_step()
+    assert submitted(rig) == []
+
+
+def test_catch_up_submits_what_is_still_linked(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["logbook/get_events"] = [entry()]
+    rig.home.answers["config/entity_registry/list"] = [entity("lock.front", "front", name="New")]
+    rig.home.during["logbook/get_events"] = rig.link.status  # renames the link meanwhile
+    held = []
+    rig.jobs.during = lambda: held.append(rig.link._lock.locked())
+    rig.link.on_connected()
+    rig.link.catch_up_step()
+    assert held == [True]  # so that no untick can come between the recheck and the job
+    assert rig.store.links()["front"].name == "New"
+    assert submitted(rig) == [("submit", "front", AT)]
+
+
+@pytest.mark.parametrize("device_id, dropped", [("front", False), ("gone", True)])
+def test_saved_job_of_an_unticked_lock_is_dropped_at_start(tmp_path, device_id, dropped):
+    rig = Linked(tmp_path, "front", jobs=Jobs({"device_id": device_id}))
+    assert rig.jobs.calls == ([("drop", device_id)] if dropped else [])
+
+
+def test_catch_up_schedule(tmp_path):
+    rig = Linked(tmp_path, "front")
+    assert rig.link.catch_up_step() is None
+    rig.link.on_connected()
+    assert rig.home.calls == []  # it returned at once
+    rig.home.answers["logbook/get_events"] = HaError("unknown_command")
+
+    def run():
+        """The times, after connecting, of each catch-up until the schedule ends."""
+        start, times = rig.mono.t, []
+        while True:
+            before = len(rig.home.calls)
+            delay = rig.link.catch_up_step()
+            if len(rig.home.calls) > before:
+                times.append(rig.mono.t - start)
+            if delay is None:
+                return times
+            rig.mono.t += delay
+
+    assert run() == [0, 10] + list(range(40, 901, 30))
+
+    # A new connection starts over; 10 s later even when the first run was complete.
+    rig.home.answers["logbook/get_events"] = []
+    rig.mono.t += 5000
+    rig.link.on_connected()
+    assert run() == [0, 10]
+
+    # It stops as soon as one is complete.
+    rig.link.on_connected()
+    rig.home.answers["logbook/get_events"] = HaError("timeout")
+    assert rig.link.catch_up_step() == 10
+    rig.mono.t += 10
+    assert rig.link.catch_up_step() == 30
+    rig.mono.t += 12
+    assert rig.link.catch_up_step() == 18  # not due yet
+    rig.home.answers["logbook/get_events"] = []
+    rig.mono.t += 18
+    assert rig.link.catch_up_step() is None
+
+    # A connection made half way through a schedule restarts it.
+    rig.link.on_connected()
+    rig.link.catch_up_step()
+    rig.mono.t += 3
+    rig.link.on_connected()
+    assert run() == [0, 10]
+
+
+def test_a_failing_catch_up_is_tried_again(tmp_path, caplog):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["logbook/get_events"] = [entry()]
+
+    def fail(unlock):
+        raise RuntimeError("private detail")
+
+    rig.jobs.submit = fail
+    rig.link.on_connected()
+    assert rig.link.catch_up_step() == 10
+    assert "RuntimeError" in caplog.text and "private" not in caplog.text
+
+
+def test_catch_up_runs_in_its_own_thread(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["logbook/get_events"] = [entry()]
+    threading.Thread(target=rig.link.catch_up_forever, daemon=True).start()
+    rig.link.on_connected()
+    wait_for(lambda: submitted(rig))
+
+
+def test_a_new_connection_during_a_catch_up_is_not_lost(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.during["logbook/get_events"] = rig.link.on_connected
+    threading.Thread(target=rig.link.catch_up_forever, daemon=True).start()
+    rig.link.on_connected()
+    # Promptly: the clock stands still, so the schedule's own next run is 10 real seconds away.
+    wait_for(lambda: rig.home.calls.count("logbook/get_events") == 2)
+
+
+def test_slow_answers_are_cached_from_when_they_arrived(tmp_path):
+    rig = Linked(tmp_path)
+
+    def slow():
+        rig.mono.t += 40
+
+    rig.home.during["get_services"] = slow
+    rig.link.status()
+    first = len(rig.home.calls)
+    rig.mono.t += 29
+    rig.link.status()
+    assert len(rig.home.calls) == first
+
+
+def test_answers_are_cached_for_30_s(tmp_path):
+    rig = Linked(tmp_path)
+    rig.link.status()
+    first = len(rig.home.calls)
+    rig.mono.t += 29
+    rig.link.status()
+    assert len(rig.home.calls) == first
+    rig.mono.t += 1
+    rig.link.status()
+    assert len(rig.home.calls) == 2 * first
+
+
+def test_one_refresh_at_a_time(tmp_path):
+    rig = Linked(tmp_path, "front")
+    started, release = threading.Event(), threading.Event()
+    rig.home.during["config/entity_registry/list"] = (
+        lambda: (started.set(), release.wait(5)))
+    slow = in_thread(rig.link.status)
+    assert started.wait(5)
+    other = rig.link.status()  # does not wait, and does not call
+    assert other["locks"][0]["found"] is None and rig.home.calls == ["config/entity_registry/list"]
+    release.set()
+    assert slow.get(timeout=5)["locks"][0]["found"] is True
+
+
+def test_status_keeps_the_last_list_while_disconnected(tmp_path):
+    rig = Linked(tmp_path)
+    rig.link.status()
+    calls = len(rig.home.calls)
+    rig.home.listening = False
+    rig.mono.t += 100
+    status = rig.link.status()
+    assert status["listening"] is False and status["reason"] == "Lost the connection"
+    assert [r["linked"] for r in status["locks"]] == [False, False]
+    assert status["phones"] == ["mobile_app_tims_phone"]
+    assert [r["linked"] for r in rig.tick()["locks"]] == [True, False]  # ticks are current
+    assert len(rig.home.calls) == calls
+
+
+def test_status_before_the_first_list(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.listening = False
+    assert rig.link.status()["locks"] == [
+        {"device_id": "front", "name": "Front Door Lock", "area": None, "supported": False,
+         "linked": True, "found": None}]
+    with pytest.raises(InvalidRequest):
+        rig.tick("matter")
+    assert rig.tick(linked=False)["locks"] == []
+    assert rig.home.calls == []
+
+
+def test_a_failure_of_get_services_does_not_hide_the_locks(tmp_path, caplog):
+    rig = Linked(tmp_path)
+    rig.home.answers["get_services"] = HaError("unauthorized")
+    status = rig.link.status()
+    assert len(status["locks"]) == 2 and status["phones"] == []
+    assert "unauthorized" in caplog.text
+
+
+@pytest.mark.parametrize("answer", [HaError("timeout"), None, ValueError("private detail")])
+def test_a_failed_list_keeps_the_last_one(tmp_path, answer, caplog):
+    rig = Linked(tmp_path)
+    rig.link.status()
+    rig.home.answers["config/entity_registry/list"] = answer
+    rig.mono.t += 30
+    assert len(rig.link.status()["locks"]) == 2
+    assert "cannot list the locks" in caplog.text and "private" not in caplog.text
+
+
+def test_a_renamed_lock_updates_its_link(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["config/entity_registry/list"] = [
+        entity("lock.front", "front", name="Back Door"), entity("lock.matter", "matter")]
+    rig.link.status()
+    assert rig.store.links() == {"front": Link("Back Door", AT - 3600)}
+
+
+def test_a_rename_does_not_link_again_a_lock_unticked_meanwhile(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["config/entity_registry/list"] = [entity("lock.front", "front", name="New")]
+    rig.home.during["config/area_registry/list"] = (
+        lambda: rig.store.set_linked("front", "", False, NOW))
+    rig.link.status()
+    assert rig.store.links() == {}
+
+
+def test_an_untick_during_a_rename_waits_for_it(tmp_path, monkeypatch):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["config/entity_registry/list"] = [entity("lock.front", "front", name="New")]
+    lock = rig.link._lock = SignallingLock(rig.link._lock)
+    write, held, threads = lock_links._write_atomic, [], []
+
+    def untick_during_the_save(path, text):
+        if not threads:
+            held.append(lock.lock.locked())
+            lock.wanted.clear()
+            threads.append(in_thread(lambda: rig.tick(linked=False)))
+            wait_for(lambda: lock.wanted.is_set() or not threads[0].empty())
+            assert threads[0].empty()  # it has not finished
+        write(path, text)
+
+    monkeypatch.setattr(lock_links, "_write_atomic", untick_during_the_save)
+    rig.link.status()
+    assert held == [True]
+    assert isinstance(threads[0].get(timeout=5), dict)
+    assert rig.store.links() == {}
+
+
+def test_a_failed_save_of_a_new_name_is_ignored(tmp_path, monkeypatch, caplog):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["config/entity_registry/list"] = [entity("lock.front", "front", name="New")]
+    monkeypatch.setattr(lock_links, "_write_atomic", full_disk)
+    assert rig.row()["name"] == "New"
+    assert rig.store.links()["front"].name == "Front Door Lock"
+    assert "OSError" in caplog.text
+
+
+def full_disk(path, text):
+    raise OSError("private detail")
+
+
+def test_failed_save_is_reported(tmp_path, monkeypatch, caplog):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["config/entity_registry/list"] = [
+        entity("lock.front", "front", name="Front Door Lock"), entity("lock.b", "back")]
+    rig.link.status()
+    monkeypatch.setattr(lock_links, "_write_atomic", full_disk)
+    for body in ({"device_id": "back", "linked": True}, {"device_id": "front", "linked": False},
+                 {"phone": "mobile_app_tims_phone"}):
+        with pytest.raises(ProvisionError) as raised:
+            rig.link.update(body)
+        assert raised.value.status == 500 and "not saved" in str(raised.value)
+        assert "private" not in str(raised.value)
+    assert list(rig.store.links()) == ["front"] and rig.store.phone() is None
+    assert rig.jobs.calls == [] and "private" not in caplog.text
+    rig.tick("back", linked=False)  # not linked: nothing to save
+
+
+def test_the_phone_is_saved(tmp_path):
+    rig = Linked(tmp_path)
+    assert rig.link.update({"phone": "mobile_app_tims_phone"})["phone"] == "mobile_app_tims_phone"
+    with pytest.raises(InvalidRequest):
+        rig.link.update({"phone": "mobile_app_other"})
+    assert rig.link.update({"phone": None})["phone"] is None
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"device_id": "front"}, {"linked": True}, {"device_id": "front", "linked": 1},
+    {"device_id": "front", "linked": "false"}, {"device_id": None, "linked": False},
+    {"device_id": 5, "linked": False}, {"device_id": "front", "linked": False, "x": 1},
+    {"device_id": "front", "linked": False, "phone": None}, {"phone": 5}, {"phone": ["x"]},
+    {"phone": None, "x": 1},
+])
+def test_other_bodies_are_refused(tmp_path, body):
+    rig = Linked(tmp_path, "front")
+    with pytest.raises(InvalidRequest):
+        rig.link.update(body)
+    assert list(rig.store.links()) == ["front"] and rig.jobs.calls == []

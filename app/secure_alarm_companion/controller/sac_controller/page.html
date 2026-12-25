@@ -17,6 +17,8 @@
   .note { color: #6b7280; font-size: 13px; }
   pre { background: #f3f4f6; padding: 8px; overflow-x: auto; font-size: 12px; }
   .code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+  form[hidden], .panel[hidden] { display: none; }
+  #locklist .note { display: block; }
 </style>
 </head>
 <body>
@@ -73,6 +75,18 @@
   <ol id="setupsteps" class="note"></ol>
   <ul id="setuppush" class="note"></ul>
 </div>
+<div id="locks" class="panel" role="group" aria-labelledby="lockstitle" hidden>
+  <strong id="lockstitle">Locks that disarm the Guard</strong>
+  <span class="note">Unlocking with a code disarms the Guard. Unlocking from inside, with a key or from Home Assistant does not.</span>
+  <span class="note">Anyone with a working lock code can disarm the alarm.</span>
+  <div id="locklist"></div>
+  <span id="locknone" class="note"></span>
+  <label>Notify <select id="locknotify"></select></label>
+  <span id="lockstatus"></span>
+  <span id="lockjob"></span>
+  <span id="locklast"></span>
+  <span id="lockerror" class="note"></span>
+</div>
 <div class="panel" role="group" aria-labelledby="diagtitle">
   <strong id="diagtitle">Diagnostics</strong>
   <span class="note">The Guard uploads its own logs to the app. <a href="controller/v1/guard-logs.zip" download="guard-logs.zip">Download the Guard's logs</a> (the newest 20 files, plus the app's connection log, as a zip). They come from the Guard itself and may include your network details, so look before sharing them.</span>
@@ -95,6 +109,10 @@ function render(s) {
   $("version").textContent = s.version; $("provision").hidden = s.state !== "UNPROVISIONED";
   $("enrol").hidden = s.state !== "PROVISIONED";
   $("setup").hidden = s.state !== "ENROLLED";
+  const was = enrolled;
+  enrolled = s.state === "ENROLLED";
+  showLocks();
+  if (enrolled && !was) pollLocks();
 }
 async function load() {
   const r = await fetch("controller/v1/state", { cache: "no-store" });
@@ -213,6 +231,147 @@ $("setupbutton").addEventListener("click", finishSetup);
 for (const id of ["ownername", "ownerpin"]) {
   $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finishSetup(); } });
 }
+let enrolled = false;
+let lockData = null;     // the last status; null until there is one, or if the app has no lock link
+let lockSaving = false;
+let lockSaves = 0;       // so that a reply asked for before a save is ignored
+let lockRows = new Map();
+let lockPoll = null;     // the one poll in flight
+let lockUnknown = false; // a request was lost, and none has succeeded since
+const OUTCOMES = {
+  armed_again: "left armed, because the Guard was armed again after the unlock",
+  order_unknown: "left armed, because the Guard may have been armed since the unlock",
+  expired: "the Guard could not be disarmed",
+};
+const element = (tag, properties) => Object.assign(document.createElement(tag), properties);
+function showLocks() { $("locks").hidden = !(enrolled && lockData); }
+function when(seconds) {
+  const at = new Date(seconds * 1000);
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString()
+    ? time : `${at.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+const slotText = (slot) => slot === null ? "" : `, code slot ${slot}`;
+function lockNote(lock) {
+  if (lock.found === false) return "Not found in Home Assistant";
+  if (lock.found && !lock.supported) return "Keypad unlocks from this type of lock aren't supported yet";
+  return "";  // found is null before the first list: nothing is known
+}
+function makeLockRow() {
+  const box = element("input", { type: "checkbox" });
+  const name = element("span", {});
+  const note = element("span", { className: "note" });
+  const label = element("label", {});
+  label.append(box, name);
+  const row = element("div", {});
+  row.append(label, note);
+  const r = { row, box, name, note, id: null };
+  box.addEventListener("change", () => saveLocks({ device_id: r.id, linked: box.checked }));
+  return r;
+}
+// Not called while a save is in progress. A checkbox has no half-finished edit, so focus
+// does not hold one back.
+function renderLockList() {
+  const rows = new Map();
+  let changed = false, others = 0;
+  for (const lock of lockData.locks) {
+    const key = lock.device_id ?? others++;  // a lock without a device has no ID
+    const r = lockRows.get(key) || makeLockRow();
+    changed ||= !lockRows.has(key);
+    rows.set(key, r);
+    r.id = lock.device_id;
+    r.name.textContent = ` ${lock.name}${lock.area ? ", " + lock.area : ""}`;
+    r.note.textContent = lockNote(lock);
+    r.box.checked = lock.linked;
+    r.box.disabled = !(lock.supported || lock.linked);
+  }
+  const same = !changed && [...lockRows.keys()].join("\n") === [...rows.keys()].join("\n");
+  lockRows = rows;
+  // Moving a row takes the focus from it, so only when the list itself changed.
+  if (!same) $("locklist").replaceChildren(...[...rows.values()].map((r) => r.row));
+}
+// force: after a save the choice is set again, even if it has the focus.
+function renderPhones(force) {
+  const select = $("locknotify");
+  if (!force && document.activeElement === select) return;
+  const phones = [...lockData.phones];
+  if (lockData.phone && !phones.includes(lockData.phone)) phones.push(lockData.phone);
+  const option = (value, textContent) => element("option", { value, textContent });
+  select.replaceChildren(option("", "Home Assistant only"),
+    ...phones.map((p) => option(p, p.replace(/^mobile_app_/, "").replace(/_/g, " "))));
+  select.value = lockData.phone || "";
+  select.disabled = false;
+}
+function renderLockStatus() {
+  $("lockstatus").textContent = lockUnknown ? "Status unknown: this page can't reach the app"
+    : lockData.listening ? "Listening for unlocks" : `Not listening: ${lockData.reason}`;
+}
+function renderLocks(force) {
+  showLocks();
+  if (!lockData) return;
+  renderLockList();
+  renderPhones(force);
+  $("locknone").textContent = lockData.locks.length ? "" : "No locks found yet.";
+  renderLockStatus();
+  const job = lockData.job, last = lockData.last;
+  $("lockjob").textContent = job
+    ? `${job.lock_name} was unlocked at ${when(job.at)}${slotText(job.slot)}: not disarmed yet.` : "";
+  $("locklast").textContent = last
+    ? `Last: ${when(last.at)}  ${last.lock_name}${slotText(last.slot)}: `
+      + (last.outcome === "disarmed" ? `disarmed in ${last.elapsed_s.toFixed(1)} s` : OUTCOMES[last.outcome])
+    : "";
+}
+// A request given up after 10 s, the reading of its body included.
+async function lockRequest(abort, options) {
+  const timer = setTimeout(() => abort.abort(), 10000);
+  try {
+    const r = await fetch("controller/v1/lock-links", { ...options, signal: abort.signal });
+    return { ok: r.ok, status: r.status, body: await r.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function pollLocks() {
+  if (!enrolled || lockSaving || lockPoll) return;
+  const saves = lockSaves, abort = lockPoll = new AbortController();
+  try {
+    const r = await lockRequest(abort, { cache: "no-store" });
+    if (saves !== lockSaves) return;
+    if (!r.ok && r.status !== 404) throw new Error("status " + r.status);
+    lockUnknown = false;
+    lockData = r.ok ? r.body : null;
+    renderLocks(false);
+  } catch (err) {
+    if (saves !== lockSaves) return;  // given up for a save
+    lockUnknown = true;
+    if (lockData) renderLockStatus();
+  } finally {
+    if (lockPoll === abort) lockPoll = null;
+  }
+}
+async function saveLocks(change) {
+  lockSaving = true; lockSaves += 1;
+  if (lockPoll) { lockPoll.abort(); lockPoll = null; }  // its answer would be out of date
+  for (const r of lockRows.values()) r.box.disabled = true;
+  $("locknotify").disabled = true;
+  let lost = false;
+  try {
+    const r = await lockRequest(new AbortController(), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
+    });
+    if (r.ok) { lockData = r.body; lockUnknown = false; }
+    $("lockerror").textContent = r.ok ? "" : r.body.error;
+  } catch (err) {
+    lost = lockUnknown = true;
+    $("lockerror").textContent = "Could not reach the app. Try again.";
+  } finally {
+    lockSaving = false; lockSaves += 1;
+    renderLocks(true);  // what was saved, or back to what was saved before
+    if (lost) pollLocks();  // the save may have reached the app
+  }
+}
+$("locknotify").addEventListener("change", () => saveLocks({ phone: $("locknotify").value || null }));
+setInterval(pollLocks, 5000);
 setInterval(() => { if (!setupTimer && !$("setup").hidden) pollSetup(); }, 5000);
 pollSetup();
 pollEnrol();

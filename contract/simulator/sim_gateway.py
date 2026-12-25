@@ -44,7 +44,9 @@ def _require_bools(**values) -> None:
 
 
 class SimGateway:
-    def __init__(self, state_dir: Path, accounts_dir: Path, exit_delay_s: float = 0.5):
+    def __init__(self, state_dir: Path, accounts_dir: Path, exit_delay_s: float = 0.5,
+                 counter: int | None = None):
+        fixtures.check_counter(counter)
         self.state_file = state_dir / "guard-wdm-state.json"
         self.detects_file = state_dir / "detects-wdm-state.json"
         self.command_file = state_dir / "guard-command.json"
@@ -53,6 +55,10 @@ class SimGateway:
         self.exit_delay_s = exit_delay_s
         self._mode = 1
         self._state = 1
+        self._counter = counter  # rises at each mode change; None models no counter
+        self._silent = False
+        self.sent: list[int] = []  # modes of the arm commands received
+        self._arm_failure: str | None = None
         self._armed_at: float | None = None
         self._actor: tuple[int, bytes] | None = None  # actor of the last arm command
         self._deltas: list[dict] = []
@@ -97,6 +103,27 @@ class SimGateway:
                     self._detect[key] = value
             atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect))
 
+    def set_silent(self, silent: bool) -> None:
+        """A silent Guard takes commands but never answers, and reports nothing."""
+        _require_bools(silent=silent)
+        if silent is None:
+            raise ValueError("silent must be a bool, got None")
+        with self._lock:
+            self._silent = silent
+            self._write_state_locked()  # does nothing while silent
+
+    def fail_arm_commands(self, detail: str | None) -> None:
+        """Answer arm commands with this failure and do not act on them; None stops."""
+        with self._lock:
+            self._arm_failure = detail
+
+    def keypad_arm(self, mode: int) -> None:
+        """Arm or disarm at the Guard's own keypad: no command, so no actor."""
+        if type(mode) is not int or mode not in (1, 2, 3):
+            raise ValueError(f"mode must be 1, 2 or 3, got {mode!r}")
+        with self._lock:
+            self._apply_arm_locked(mode, None)
+
     def start(self) -> None:
         self._thread.start()
 
@@ -104,15 +131,11 @@ class SimGateway:
         self._stop.set()
         self._thread.join(timeout=5)
 
-    def _write_state(self) -> None:
-        with self._lock:
-            self._write_state_locked()
-
     def _write_state_locked(self) -> None:
-        if not self._provisioned:
+        if not self._provisioned or self._silent:
             return
         atomic_write_json(self.state_file, fixtures.guard_snapshot(
-            self._mode, self._state, self._deltas, **self._guard))
+            self._mode, self._state, self._deltas, counter=self._counter, **self._guard))
         self._last_write = time.monotonic()
 
     def _loop(self) -> None:
@@ -120,13 +143,14 @@ class SimGateway:
             try:
                 if self.command_file.exists():
                     self._handle_command()
-                if self._armed_at is not None and time.monotonic() >= self._armed_at:
-                    self._armed_at = None
-                    self._state = 3
-                    self._record_event(self._mode, self._state)
-                    self._write_state()
-                if time.monotonic() - self._last_write > KEEPALIVE_S:
-                    self._write_state()
+                with self._lock:
+                    if self._armed_at is not None and time.monotonic() >= self._armed_at:
+                        self._armed_at = None
+                        self._state = 3
+                        self._record_event(self._mode, self._state)
+                        self._write_state_locked()
+                    if time.monotonic() - self._last_write > KEEPALIVE_S:
+                        self._write_state_locked()
             except Exception as err:  # one bad tick must never end the thread
                 print(f"[sim-gateway] loop error: {err}", flush=True)
 
@@ -136,31 +160,43 @@ class SimGateway:
         except (OSError, ValueError):
             return  # half-written; retry on the next tick
         self.command_file.unlink(missing_ok=True)
-        try:
-            if cmd.get("profile_id") == ARM_PROFILE:
-                args = cmd["args_tlv_hex"]
-                self._actor = parse_arm_actor(args)
-                self._apply_arm(int(args[6:8], 16))
-            result_id = cmd["id"]
-        except (KeyError, TypeError, ValueError, AttributeError) as err:
-            print(f"[sim-gateway] ignoring malformed command: {type(err).__name__}", flush=True)
-            return
-        atomic_write_json(
-            self.result_file,
-            {
-                "id": result_id,
-                "ok": True,
-                "resp_profile": "0x00000000",
-                "resp_msg_type": 0,
-                "status_profile": "0x00000000",
-                "status_code": "0x0000",
-                "resp_hex": "",
-                "detail": "command_accepted",
-                "ts_utc": fixtures.utc_now(),
-            },
-        )
+        with self._lock:  # so nothing is answered once set_silent(True) has returned
+            failure = None
+            try:
+                if cmd.get("profile_id") == ARM_PROFILE:
+                    args = cmd["args_tlv_hex"]
+                    mode = int(args[6:8], 16)
+                    self.sent.append(mode)
+                    failure = self._arm_failure
+                    # A silent Guard never acts on the command, nor does a failed one.
+                    if not self._silent and failure is None:
+                        self._apply_arm_locked(mode, parse_arm_actor(args))
+                result_id = cmd["id"]
+            except (KeyError, TypeError, ValueError, AttributeError) as err:
+                print(f"[sim-gateway] ignoring malformed command: {type(err).__name__}", flush=True)
+                return
+            if self._silent:
+                return
+            atomic_write_json(
+                self.result_file,
+                {
+                    "id": result_id,
+                    "ok": failure is None,
+                    "resp_profile": "0x00000000",
+                    "resp_msg_type": 0,
+                    "status_profile": "0x00000000",
+                    "status_code": "0x0000",
+                    "resp_hex": "",
+                    "detail": failure or "command_accepted",
+                    "ts_utc": fixtures.utc_now(),
+                },
+            )
 
-    def _apply_arm(self, mode: int) -> None:
+    def _apply_arm_locked(self, mode: int, actor: tuple[int, bytes] | None) -> None:
+        if mode != self._mode and self._counter is not None:
+            fixtures.check_counter(self._counter + 1)  # fail before changing anything
+            self._counter += 1
+        self._actor = actor
         self._mode = mode
         if mode == 1:
             self._state = 1
@@ -169,7 +205,7 @@ class SimGateway:
             self._state = 2
             self._armed_at = time.monotonic() + self.exit_delay_s
         self._record_event(self._mode, self._state)
-        self._write_state()
+        self._write_state_locked()
 
     def _record_event(self, mode: int, state: int) -> None:
         """Append a synthetic arm-transition event to the WDM deltas.

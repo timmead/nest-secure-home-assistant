@@ -24,7 +24,7 @@ LOGBOOK_UNLOCK = "'Keypad unlock operation'"
 @dataclass(frozen=True)
 class Link:
     name: str  # the last known one
-    linked_at: float  # no unlock from then or before counts
+    linked_at: float  # the logbook catch-up counts only later unlocks
 
 
 def _load(path: Path) -> tuple[dict[str, Link], Optional[str]]:
@@ -113,8 +113,6 @@ def match_unlock(event: dict, links: dict[str, Link]) -> Optional[Unlock]:
     if at is None:
         log.warning("a keypad unlock of %s has no usable time: ignored", link.name)
         return None
-    if at <= link.linked_at:
-        return None
     parameters = data.get("parameters")
     slot = parameters.get("userId") if isinstance(parameters, dict) else None
     return Unlock(device_id, link.name, at, slot if type(slot) is int else None)
@@ -135,8 +133,9 @@ def list_locks(call: Callable[..., Any], links: dict[str, Link]) -> list[dict]:
     """A row per lock for the page, and one per linked device that has none."""
     entities = _rows(call, "config/entity_registry/list")
     devices = {_text(d.get("id")): d for d in _rows(call, "config/device_registry/list")}
-    areas = {_text(a.get("area_id")): _text(a.get("name"))
-             for a in _rows(call, "config/area_registry/list")}
+    areas = {area_id: _text(a.get("name"))
+             for a in _rows(call, "config/area_registry/list")
+             if (area_id := _text(a.get("area_id")))}
     locks: dict[Any, dict] = {}  # by device, or by entity for a lock without one
     for entity in entities:
         entity_id = _text(entity.get("entity_id"))
@@ -185,7 +184,8 @@ def catch_up(call: Callable[..., Any], links: dict[str, Link],
             if not isinstance(entries, list):
                 raise HaError("unexpected_answer")
         except Exception as err:
-            log.warning("cannot read the logbook for %s: %s", link.name, type(err).__name__)
+            reason = err.code if isinstance(err, HaError) else type(err).__name__
+            log.warning("cannot read the logbook for %s: %s", link.name, reason)
             complete = False
             continue
         for entry in entries:

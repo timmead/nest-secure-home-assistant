@@ -71,9 +71,9 @@ def test_unusable_time_is_warned_about(fired, caplog):
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
 
 
-@pytest.mark.parametrize("linked_at", [AT, AT + 1])
-def test_an_unlock_from_before_linking_does_not_match(linked_at):
-    assert match_unlock(event(), {"front": Link("Front", linked_at)}) is None
+@pytest.mark.parametrize("linked_at", [AT, AT + 3600])
+def test_a_live_unlock_counts_whatever_the_clock_said_at_linking(linked_at):
+    assert match_unlock(event(), {"front": Link("Front", linked_at)}).at == AT
 
 
 @pytest.mark.parametrize("parameters", [
@@ -153,6 +153,12 @@ def test_list_locks_lets_errors_through():
         list_locks(lambda type, **fields: None, {})
 
 
+def test_an_area_row_without_an_id_names_nothing():
+    call = registries([entity("lock.front", name="Front")], [device("d1")],
+                      [{"name": "Stray"}, {"area_id": "", "name": "Empty"}])
+    assert list_locks(call, {})[0]["area"] is None
+
+
 def test_list_phones():
     services = {"notify": {"mobile_app_zed": {}, "persistent_notification": {},
                            "mobile_app_abe": {}}, "light": {"turn_on": {}}}
@@ -229,6 +235,8 @@ def test_catch_up_failure_is_logged_not_raised(answer, caplog):
     assert catch_up(call, links, NOW) == ([Unlock("back", "Back", AT, None)], False)
     assert len(call.calls) == 2
     assert caplog.records and "1234" not in caplog.text
+    if isinstance(answer, HaError):
+        assert answer.code in caplog.text
 
 
 def test_links_survive_a_restart(tmp_path):

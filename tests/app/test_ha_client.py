@@ -34,7 +34,7 @@ class FakeSocket:
     def __init__(self, clock, reply=None, hello=True):
         self.clock, self.reply = clock, reply
         self.inbox, self.sent = queue.Queue(), []
-        self.closed = threading.Event()
+        self.closed, self.aborted = threading.Event(), threading.Event()
         self.pinged_at, self.closed_at = [], None
         self.pongs = True
         if hello:
@@ -81,6 +81,10 @@ class FakeSocket:
             raise item
         return item
 
+    def abort(self):
+        self.aborted.set()
+        self.drop()
+
     def close(self):
         self.closed_at = self.clock()
         self.closed.set()
@@ -103,10 +107,11 @@ class Harness:
 
     def start(self, *plan, on_event=None, on_connected=None, **kwargs):
         self.plan = list(plan)
-        self.client = HaClient(
-            TOKEN, connect=self._connect, on_event=on_event or self.events.put,
-            on_connected=on_connected or (lambda: self.connected.put(self.client.status())),
-            clock=self.clock, sleep=self._sleep, **kwargs)
+        self.client = HaClient(TOKEN, **{
+            "connect": self._connect, "on_event": on_event or self.events.put,
+            "on_connected": on_connected
+            or (lambda: self.connected.put(self.client.status())),
+            "clock": self.clock, "sleep": self._sleep, **kwargs})
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
         return self.client
@@ -151,7 +156,7 @@ class Harness:
         self.stopping = True
         self.permits.release()
         if self.previous is not None:
-            self.previous.drop()
+            self.previous.abort()
         self.thread.join(TIMEOUT)
         assert not self.thread.is_alive()
         assert not self.overlapped, "a connection started before the last one was closed"
@@ -225,6 +230,7 @@ def test_refused_subscription_reconnects(harness, answer, caplog):
     listening, reason = client.status()
     assert not listening and reason
     assert "secret text" not in reason + caplog.text
+    assert ("unauthorized" if answer == "refused" else "timeout") in caplog.text
     assert harness.connected.empty() and sock.closed.is_set()
     harness.resume()
     assert harness.listening() == (True, None)
@@ -305,6 +311,59 @@ def test_an_unrelated_pong_does_not_count(harness):
     assert sock.closed.is_set()
 
 
+def test_a_pong_behind_a_busy_reader_still_counts(harness):
+    def reply(sock, message):
+        if message["type"] != "ping":
+            return False
+        sock.push({"id": 1, "type": "event", "event": {}})
+        sock.push({"id": message["id"], "type": "pong"})
+        return True
+
+    def slow(event):
+        harness.clock.t += 20  # past the pong deadline, with the pong still unread
+
+    sock = harness.socket(reply=reply)
+    client = harness.start(sock, on_event=slow)
+    harness.listening()
+    wait_for(lambda: len(sock.pinged_at) >= 3 or sock.closed.is_set())
+    assert not sock.closed.is_set() and client.status() == (True, None)
+
+
+def test_a_call_on_an_ended_connection_raises_at_once(harness):
+    sock = harness.socket()
+    client = harness.start(sock)
+    harness.listening()
+    connection = client._connection
+    sock.drop()
+    harness.delay()
+    sent = []
+    sock.send = sent.append  # as if the socket still took it
+    err = in_thread(lambda: client._call(connection, "thing", {})).get(timeout=TIMEOUT)
+    assert isinstance(err, HaError) and err.code == "not_connected"
+    assert not sent
+
+
+def test_a_reader_busy_with_an_event_is_waited_for(harness):
+    busy, release = threading.Event(), threading.Event()
+
+    def on_event(event):
+        busy.set()
+        assert release.wait(TIMEOUT)
+
+    sock = harness.socket()
+    client = harness.start(sock, on_event=on_event, stuck_after=0.3, clock=time.monotonic)
+    harness.listening()
+    sock.push({"id": 1, "type": "event", "event": {}})
+    assert busy.wait(TIMEOUT)
+    wait_for(lambda: client.status()[0] is False)
+    assert sock.aborted.wait(0.15)  # at once, not after waiting for the reader
+    time.sleep(0.45)  # well past that wait
+    assert harness.delays.empty()  # no new connection beside a live reader
+    release.set()
+    assert harness.delay() == 1
+    assert sock.closed.is_set()
+
+
 def test_backoff_doubles_to_30_seconds(harness):
     def refuse(sock, message):
         if message["type"] == "subscribe_events":
@@ -373,6 +432,10 @@ def test_call_times_out_and_the_late_result_is_ignored(harness):
 def test_the_default_timeouts():
     assert (ha_client.SIGN_IN_S, ha_client.CALL_S) == (10, 10)
     assert (ha_client.PING_S, ha_client.PONG_S) == (30, 10)
+    assert ha_client.STUCK_S == 15
+    defaults = HaClient.__init__.__kwdefaults__
+    assert defaults["clock"] is time.monotonic
+    assert (defaults["sign_in_timeout"], defaults["stuck_after"]) == (10, 15)
 
 
 def test_call_error_carries_the_code_not_the_message(harness):
@@ -515,6 +578,19 @@ def test_nothing_ends_run_forever(harness):
     assert harness.listening() == (True, None)
 
 
+def handshake(conn):
+    conn.settimeout(TIMEOUT)
+    request = b""
+    while b"\r\n\r\n" not in request:
+        request += conn.recv(4096)
+    key = next(line.split(b":", 1)[1].strip() for line in request.split(b"\r\n")
+               if line.lower().startswith(b"sec-websocket-key:"))
+    accept = base64.b64encode(hashlib.sha1(
+        key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+    conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                 b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+
+
 def ws_server(steps):
     """A one-connection websocket server; `steps(conn)` runs after the handshake."""
     listener = socket.socket()
@@ -525,16 +601,7 @@ def ws_server(steps):
     def serve():
         conn, _ = listener.accept()
         with conn:
-            conn.settimeout(TIMEOUT)
-            request = b""
-            while b"\r\n\r\n" not in request:
-                request += conn.recv(4096)
-            key = next(line.split(b":", 1)[1].strip() for line in request.split(b"\r\n")
-                       if line.lower().startswith(b"sec-websocket-key:"))
-            accept = base64.b64encode(hashlib.sha1(
-                key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
-            conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
-                         b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+            handshake(conn)
             steps(conn)
 
     thread = threading.Thread(target=serve, daemon=True)
@@ -564,6 +631,150 @@ def test_open_websocket_against_a_local_server():
         with pytest.raises(ConnectionError):
             sock.recv(TIMEOUT)
         sock.close()
+        thread.join(TIMEOUT)
+
+
+def read_message(conn):
+    """One short, masked frame from the client."""
+    def read(count):
+        data = b""
+        while len(data) < count:
+            chunk = conn.recv(count - len(data))
+            assert chunk
+            data += chunk
+        return data
+
+    length = read(2)[1] & 0x7F
+    if length == 126:
+        length = int.from_bytes(read(2), "big")
+    mask, payload = read(4), read(length)
+    return json.loads(bytes(b ^ mask[n % 4] for n, b in enumerate(payload)))
+
+
+def write_message(conn, message):
+    data = json.dumps(message).encode()
+    conn.sendall(bytes([0x81, len(data)]) + data)
+
+
+def trickle(conn, stop):
+    """A long frame, a byte at a time: the library's recv never returns."""
+    try:
+        conn.sendall(b"\x81\x7e\x10\x00")
+        while not stop.wait(0.02):
+            conn.sendall(b"x")
+    except OSError:
+        pass
+
+
+def sign_in(conn):
+    write_message(conn, {"type": "auth_required"})
+    assert read_message(conn)["type"] == "auth"
+    write_message(conn, {"type": "auth_ok"})
+
+
+def subscribe(conn):
+    number = read_message(conn)["id"]
+    write_message(conn, {"id": number, "type": "result", "success": True, "result": None})
+
+
+@pytest.fixture
+def real(harness):
+    """The client and the real library, against a server that follows one script per connection."""
+    stop, listeners = threading.Event(), []
+
+    def start(*scripts, **limits):
+        listener = socket.socket()
+        listeners.append(listener)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(len(scripts))
+
+        def serve():
+            for script in scripts:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                threading.Thread(target=run, args=(script, conn), daemon=True).start()
+
+        def run(script, conn):
+            with conn:
+                handshake(conn)
+                script(conn, stop)
+                stop.wait(TIMEOUT)
+
+        threading.Thread(target=serve, daemon=True).start()
+        url = f"ws://127.0.0.1:{listener.getsockname()[1]}/"
+        opened = []
+
+        def connect():
+            opened.append(open_websocket(url))
+            return opened[-1]
+
+        client = harness.start(connect=connect, clock=time.monotonic, **limits)
+        return client, opened
+
+    yield start
+    harness.stopping = True
+    stop.set()  # ends the trickles, so a client that failed to abort gets free
+    for listener in listeners:
+        listener.close()
+
+
+def listen(conn, stop):
+    sign_in(conn)
+    subscribe(conn)
+
+
+def test_stuck_reader_is_aborted(harness, real):
+    def stick(conn, stop):
+        listen(conn, stop)
+        trickle(conn, stop)
+
+    client, opened = real(stick, listen, stuck_after=0.6)
+    harness.listening()
+    started = time.monotonic()
+    assert harness.delay() == 1
+    assert time.monotonic() - started < 3
+    assert client.status()[0] is False
+    harness.resume()
+    assert harness.listening() == (True, None)
+    assert len(opened) == 2
+    opened[-1].abort()
+
+
+def test_a_reader_stuck_when_the_subscription_times_out_is_aborted(harness, real):
+    def stick(conn, stop):
+        sign_in(conn)
+        trickle(conn, stop)
+
+    # No watchdog yet: only the abort before the join can free run_forever.
+    client, _ = real(stick, call_timeout=0.2, stuck_after=0.6)
+    assert harness.delay() == 1
+    assert client.status()[0] is False
+
+
+def test_stuck_sign_in_is_aborted(harness, real):
+    client, _ = real(trickle, sign_in_timeout=0.5)
+    started = time.monotonic()
+    assert harness.delay() == 1
+    assert time.monotonic() - started < 3
+    assert client.status() == (False, "Can't reach Home Assistant")
+
+
+def test_abort_ends_a_blocked_recv_and_never_raises():
+    stop = threading.Event()
+    listener, thread = ws_server(lambda conn: trickle(conn, stop))
+    with listener:
+        sock = open_websocket(f"ws://127.0.0.1:{listener.getsockname()[1]}/")
+        done = in_thread(lambda: sock.recv(TIMEOUT))
+        time.sleep(0.05)
+        assert done.empty()
+        sock.abort()
+        assert isinstance(done.get(timeout=TIMEOUT), Exception)
+        sock.abort()
+        sock.close()
+        sock.abort()
+        stop.set()
         thread.join(TIMEOUT)
 
 

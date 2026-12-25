@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from socket import SHUT_RDWR
 from typing import Any, Callable, Optional
 
 log = logging.getLogger("sac.ha_client")
@@ -25,6 +26,7 @@ CALL_S = 10
 PING_S = 30
 PONG_S = 10
 POLL_S = 1.0  # how often the reader looks at its deadlines
+STUCK_S = 15  # a reader that has not come back from recv for this long is aborted
 CLOSE_S = 1
 SERVICE_S = 10
 FIRST_BACKOFF_S = 1
@@ -66,6 +68,15 @@ class _Socket:
             raise ConnectionError("closed")
         return data
 
+    def abort(self) -> None:
+        """From any thread: end a recv or send that will not return by itself."""
+        try:
+            sock = self._ws.sock  # close() sets it to None
+            if sock is not None:
+                sock.shutdown(SHUT_RDWR)
+        except OSError:
+            pass  # already gone
+
     def close(self) -> None:
         try:
             self._ws.close(timeout=CLOSE_S)
@@ -101,6 +112,7 @@ class _Connection:
         self.last_id = 0
         self.pending: dict[int, _Waiter] = {}
         self.ended = threading.Event()
+        self.heard_at = 0.0  # when the reader last came back from recv
 
 
 class HaClient:
@@ -113,7 +125,8 @@ class HaClient:
     def __init__(self, token: str, *, connect: Callable[[], Any] = open_websocket,
                  on_event: Callable[[dict], Any], on_connected: Callable[[], Any],
                  clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, call_timeout: float = CALL_S):
+                 sleep: Callable[[float], None] = time.sleep, call_timeout: float = CALL_S,
+                 sign_in_timeout: float = SIGN_IN_S, stuck_after: float = STUCK_S):
         self._token = token
         self._connect = connect
         self._on_event = on_event
@@ -121,6 +134,9 @@ class HaClient:
         self._clock = clock
         self._sleep = sleep
         self._call_timeout = call_timeout
+        self._sign_in_timeout = sign_in_timeout
+        self._stuck_after = stuck_after
+        self._poll = min(POLL_S, stuck_after / 3)  # a quiet recv must not look stuck
         self._lock = threading.Lock()  # the state below, and each connection's pending
         self._connection: Optional[_Connection] = None
         self._reason: Optional[str] = CONNECTING  # None while listening
@@ -157,16 +173,21 @@ class HaClient:
         socket = self._connect()
         connection = _Connection(socket)
         reader = threading.Thread(target=self._read, args=(connection,), daemon=True)
+        # A trickling socket keeps recv, and even close, from returning.
+        limit = threading.Timer(self._sign_in_timeout, socket.abort)
+        limit.daemon = True
         try:
+            limit.start()
             self._sign_in(socket)
-            reader.start()  # from here the socket is the reader's
+            limit.cancel()
+            connection.heard_at = self._clock()
+            reader.start()  # from here the socket is the reader's, apart from abort()
             with self._lock:
                 self._connection = connection
             try:
                 self._call(connection, "subscribe_events", {"event_type": EVENT_TYPE})
             except HaError as err:
-                log.warning("cannot subscribe to Home Assistant's events: %s",
-                            err.__class__.__name__)
+                log.warning("cannot subscribe to Home Assistant's events: %s", err.code)
                 self._end(connection, NO_EVENTS)
                 return
             with self._lock:
@@ -179,23 +200,35 @@ class HaClient:
                 self._on_connected()
             except Exception as err:
                 log.error("the catch-up after connecting failed: %s", err.__class__.__name__)
-            connection.ended.wait()
+            self._watch(connection)
         finally:
             if reader.ident is None:  # it never started
                 socket.close()
             else:
                 self._end(connection, LOST)
-                reader.join()
+                reader.join(3 * self._poll)
+                if reader.is_alive():
+                    socket.abort()
+                    reader.join()  # never a second reader
+            limit.cancel()
+
+    def _watch(self, connection: _Connection) -> None:
+        """Wait for the connection to end, ending it if the reader is stuck."""
+        while not connection.ended.wait(self._poll):
+            if self._clock() - connection.heard_at >= self._stuck_after:
+                log.warning("the connection to Home Assistant is stuck")
+                self._end(connection, LOST)
+                connection.socket.abort()
 
     def _sign_in(self, socket: Any) -> None:
-        deadline = self._clock() + SIGN_IN_S
+        deadline = self._clock() + self._sign_in_timeout
 
         def receive(*types: str) -> str:
             while True:
                 left = deadline - self._clock()
                 if left <= 0:
                     raise TimeoutError
-                kind = _decode(socket.recv(min(POLL_S, left))).get("type")
+                kind = _decode(socket.recv(min(self._poll, left))).get("type")
                 if kind in types:
                     return kind
 
@@ -266,14 +299,16 @@ class HaClient:
             ping, pong_by = None, None
             while not connection.ended.is_set():
                 now = self._clock()
-                if pong_by is not None and now >= pong_by:
-                    log.warning("Home Assistant did not answer a ping")
-                    return
                 if now >= next_ping:
                     ping = self._send(connection, "ping", {})
                     next_ping, pong_by = now + PING_S, now + PONG_S
-                text = connection.socket.recv(POLL_S)
+                text = connection.socket.recv(self._poll)
+                connection.heard_at = self._clock()
                 if text is None:
+                    # Only now: after a busy spell the pong may be waiting to be read.
+                    if pong_by is not None and connection.heard_at >= pong_by:
+                        log.warning("Home Assistant did not answer a ping")
+                        return
                     continue
                 message = _decode(text)
                 if type(message.get("id")) is not int:

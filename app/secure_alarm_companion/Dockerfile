@@ -60,7 +60,9 @@ RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
     && git apply /build/sac-patches/0004-safe-settings-push.patch \
 # 3e. Keepalive idle 300 s on the Guard's tunnel (a sleeping Guard ignores probes);
 # timestamped [sac-tunnel] log and TCP state on a Guard command timeout.
-    && git apply /build/sac-patches/0005-tunnel-keepalive.patch
+    && git apply /build/sac-patches/0005-tunnel-keepalive.patch \
+# 3f. Record the Guard's LAN address (peer of its tunnel) to $SAC_GUARD_ADDR_FILE on TunOpen.
+    && git apply /build/sac-patches/0006-guard-address.patch
 
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \

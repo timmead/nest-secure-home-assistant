@@ -1,0 +1,144 @@
+# Record the Guard's LAN address when its tunnel opens.
+#
+# On each TunOpenV2 the gateway now logs the tunnel connection's peer address
+# (addr=) on the "[sac-tunnel] tun-open" line and, when $SAC_GUARD_ADDR_FILE is
+# set, writes one JSON line to it:
+#   {"node_id":"18b43000004052c7","lan_addr":"192.168.1.159","at_utc":"2026-12-24T19:01:15.310Z"}
+# node_id is 16 lowercase hex digits (no 0x); lan_addr is the connection's
+# PeerAddr as IPAddress::ToString prints it; at_utc matches the "[sac-tunnel]"
+# timestamps. The file is written to <path>.tmp, fchmod'd to 0600, then renamed
+# over <path>, so a reader never sees a partial line. Unset or empty env var:
+# nothing is written. A failure logs one "guard-addr-write-failed errno=<n>"
+# line and never aborts. The line carries no secrets.
+#
+# The timestamp code in SacTunLog is factored out as SacStamp for reuse.
+#
+# Apply in /build (paths are openweave-src/...), after 0001, 0004 and 0005.
+#
+# Copyright (c) 2026 Secure Alarm Companion contributors
+# Licensed under the Apache License, Version 2.0. Derived from OpenWeave
+# (src/test-apps/TestWeaveTunnelServer.cpp; Copyright (c) 2018 Google LLC,
+# Copyright (c) 2014-2017 Nest Labs, Inc.) via nest-secure-resurrection
+# (server/patches/MockTunnelServer.cpp).
+# See NOTICE.
+#
+diff --git a/openweave-src/src/test-apps/MockTunnelServer.cpp b/openweave-src/src/test-apps/MockTunnelServer.cpp
+--- a/openweave-src/src/test-apps/MockTunnelServer.cpp
++++ b/openweave-src/src/test-apps/MockTunnelServer.cpp
+@@ -37,6 +37,8 @@
+ #include <unistd.h>
+ #include <arpa/inet.h>
+ #include <stdarg.h>
++#include <errno.h>
++#include <fcntl.h>
+ #include <stdio.h>
+ #include <time.h>
+ #include <sys/socket.h>
+@@ -95,24 +97,32 @@
+     fflush(stdout);
+ }
+ 
+-// One timestamped tunnel event: "[sac-tunnel] <UTC ISO-8601 ms> <event> k=v ...".
+-// To stdout, and appended to $SAC_TUNNEL_LOG when set (rotated to <path>.1 at
+-// 512 KiB). File errors are ignored. Never log message payloads.
+-static void SacTunLog(const char *fmt, ...)
++// Current UTC time as ISO-8601 with milliseconds ("?" if the clock fails).
++static void SacStamp(char *stamp, size_t len)
+ {
+-    static const off_t kMaxLogBytes = 512 * 1024;
+     struct timespec ts;
+     struct tm tmv;
+-    char stamp[32] = "?";
+-    char body[512];
+-    va_list ap;
+ 
++    snprintf(stamp, len, "?");
+     if (clock_gettime(CLOCK_REALTIME, &ts) == 0 && gmtime_r(&ts.tv_sec, &tmv) != NULL)
+     {
+         char base[24];
+         if (strftime(base, sizeof(base), "%Y-%m-%dT%H:%M:%S", &tmv) > 0)
+-            snprintf(stamp, sizeof(stamp), "%s.%03ldZ", base, (long)(ts.tv_nsec / 1000000));
++            snprintf(stamp, len, "%s.%03ldZ", base, (long)(ts.tv_nsec / 1000000));
+     }
++}
++
++// One timestamped tunnel event: "[sac-tunnel] <UTC ISO-8601 ms> <event> k=v ...".
++// To stdout, and appended to $SAC_TUNNEL_LOG when set (rotated to <path>.1 at
++// 512 KiB). File errors are ignored. Never log message payloads.
++static void SacTunLog(const char *fmt, ...)
++{
++    static const off_t kMaxLogBytes = 512 * 1024;
++    char stamp[32];
++    char body[512];
++    va_list ap;
++
++    SacStamp(stamp, sizeof(stamp));
+     va_start(ap, fmt);
+     vsnprintf(body, sizeof(body), fmt, ap);
+     va_end(ap);
+@@ -137,7 +147,47 @@
+     fclose(f);
+ }
+ 
++// Record the Guard's LAN address ($SAC_GUARD_ADDR_FILE), one JSON line:
++// {"node_id":"<16 hex>","lan_addr":"<ip>","at_utc":"<ISO-8601 ms>"}.
++// Written to <path>.tmp (mode 0600), then renamed. No-op when unset. Never
++// aborts; a failure logs one guard-addr-write-failed line.
++static void SacRecordGuardAddr(uint64_t nodeId, const char *addr)
++{
++    const char *path = getenv("SAC_GUARD_ADDR_FILE");
++    char tmp[1024];
++    char stamp[32];
++    char line[256];
++    int saved = 0;
++    int fd = -1;
+ 
++    if (path == NULL || path[0] == '\0')
++        return;
++    SacStamp(stamp, sizeof(stamp));
++    int n = snprintf(line, sizeof(line),
++                     "{\"node_id\":\"%016" PRIx64 "\",\"lan_addr\":\"%s\",\"at_utc\":\"%s\"}\n",
++                     nodeId, addr, stamp);
++    if (n <= 0 || n >= (int)sizeof(line) ||
++        snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
++    {
++        saved = ENAMETOOLONG;
++    }
++    else
++    {
++        fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
++        if (fd < 0 || fchmod(fd, 0600) != 0 || write(fd, line, (size_t)n) != (ssize_t)n)
++            saved = errno;
++        if (fd >= 0 && close(fd) != 0 && saved == 0)
++            saved = errno;
++        if (saved == 0 && rename(tmp, path) != 0)
++            saved = errno;
++        if (saved != 0)
++            unlink(tmp);
++    }
++    if (saved != 0)
++        SacTunLog("guard-addr-write-failed errno=%d", saved);
++}
++
++
+ #if WEAVE_CONFIG_ENABLE_TUNNELING
+ 
+ #define TOOL_NAME "TestWeaveTunnelServer"
+@@ -951,9 +1001,14 @@
+                 WeaveLogDetail(WeaveTunnel, "Received TunOpenV2 message for Tunnel role :%u, type :%u, \
+                                              srcIntf :%u, livenessStrategy :%u, livenessTimeout:%u\n",
+                                             role, tunnelType, srcIntfType, livenessStrategy, livenessTimeout);
+-                SacTunLog("tun-open con=%p node=0x%016" PRIx64 " liveness_strategy=%u liveness_timeout=%u",
+-                          (void *)ec->Con, msgInfo->SourceNodeId, (unsigned)livenessStrategy,
+-                          (unsigned)livenessTimeout);
++                {
++                    char guardAddrStr[64];
++                    ec->Con->PeerAddr.ToString(guardAddrStr, sizeof(guardAddrStr));
++                    SacTunLog("tun-open con=%p node=0x%016" PRIx64 " addr=%s liveness_strategy=%u liveness_timeout=%u",
++                              (void *)ec->Con, msgInfo->SourceNodeId, guardAddrStr, (unsigned)livenessStrategy,
++                              (unsigned)livenessTimeout);
++                    SacRecordGuardAddr(msgInfo->SourceNodeId, guardAddrStr);
++                }
+ 
+                 // Set the buffer start pointer for the subsequent parsing of the fabric and routes
+                 payload->SetStart(p);

@@ -76,3 +76,7 @@ def test_unreadable_options_use_defaults(tmp_path, monkeypatch, caplog):
 
 def test_tunnel_log_path(layout):
     assert layout.tunnel_log == layout.state_dir / "sac-tunnel.log"
+
+
+def test_guard_addr_file_path(layout):
+    assert layout.guard_addr_file == layout.state_dir / "guard-addr.json"

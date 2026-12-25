@@ -72,6 +72,11 @@ class Layout:
         return self.state_dir / "sac-tunnel.log"
 
     @property
+    def guard_addr_file(self) -> Path:
+        """The Guard's LAN address as the gateway last saw it (SAC_GUARD_ADDR_FILE)."""
+        return self.state_dir / "guard-addr.json"
+
+    @property
     def certs_dir(self) -> Path:
         return self.owner_root / "gateway" / "certs"
 

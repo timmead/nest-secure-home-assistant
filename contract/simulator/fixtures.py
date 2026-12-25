@@ -16,7 +16,10 @@ OWNER_PIN = "5566"
 _ARM_DISARMED = "200101200301"
 # Value markers inside GUARD_NOTIFY_HEX / DETECT_NOTIFY_HEX (each must occur exactly once).
 _ALARM_FIELD = "350a20010120041e1818"          # SecurityAlarming: field 1 = 1 (NOT_ALARMING)
-_AC_PRESENT = "350a2005012006011818"           # ACPowerSource: field 5 = 1 (present)
+_AC_ACTIVE = "350a2005012006011818"            # mains: 5 condition nominal, 6 status active
+_AC_INACTIVE = "350a2005012006031818"          # unplugged: condition still nominal, status inactive
+_BATTERY_STANDBY = "20050120060229071818"      # battery: condition nominal, status standby, present
+_BATTERY_ACTIVE = "20050120060129071818"       # the Guard runs from it
 _DETECT_OPEN = "27020400000000000000350a2001021818"    # OpenClose: field 1 = 2 (OPEN)
 _DETECT_TAMPER_CLEAR = "27020300000000000000350a2001011818"  # Tamper: field 1 = 1 (CLEAR)
 OLD_UTC = "2020-01-01T00:00:00Z"               # a motion time far outside the 60 s window
@@ -79,14 +82,14 @@ def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = N
     """
     check_counter(counter)
     now = utc_now()
-    for marker in (_ARM_DISARMED, _ALARM_FIELD, _AC_PRESENT):
+    for marker in (_ARM_DISARMED, _ALARM_FIELD, _AC_ACTIVE, _BATTERY_STANDBY):
         assert GUARD_NOTIFY_HEX.count(marker) == 1, marker
-    ac_hex = _AC_PRESENT if ac_present else "350a2005002006011818"  # field 5: 1 present, 0 absent
     counter_hex = "" if counter is None else f"2002{counter:02x}"
     notify = (GUARD_NOTIFY_HEX
               .replace(_ARM_DISARMED, f"2001{mode:02x}{counter_hex}2003{state:02x}")
               .replace(_ALARM_FIELD, f"350a2001{alarm:02x}20041e1818")
-              .replace(_AC_PRESENT, ac_hex))
+              .replace(_AC_ACTIVE, _AC_ACTIVE if ac_present else _AC_INACTIVE)
+              .replace(_BATTERY_STANDBY, _BATTERY_STANDBY if ac_present else _BATTERY_ACTIVE))
     return {
         "guard_node_id": GUARD_NODE_ID,
         "service_endpoint_id": "18b4300200000003",

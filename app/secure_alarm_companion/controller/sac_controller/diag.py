@@ -6,6 +6,8 @@ Wraps two upstream functions in the Guard API process:
 - guard_alarm.read_status: logs the raw fields of the security traits
   (0x235a0301 alarm, 0x235a0303 arm, 0x235a0305 installation, 0x235a0307 panic)
   each time they change. They hold states and node ids, never PINs or keys.
+  Also the power traits' raw fields (power_state.py), except when only the
+  voltage moved.
 """
 from __future__ import annotations
 
@@ -45,7 +47,20 @@ class SecurityWatch:
         self._lock = threading.Lock()
         self._last: dict[str, Any] = {}
 
+    def _observe_power(self, status: Any) -> None:
+        power = status.get("sac_power") if isinstance(status, dict) else None
+        if not isinstance(power, dict):
+            return
+        with self._lock:
+            for pid, fields in power.items():
+                # The voltage drifts all the time; only whether there is one matters.
+                key = {**fields, "2": fields.get("2") is not None}
+                if self._last.get(pid) != key:
+                    self._last[pid] = key
+                    self._write(f"[sac-api] guard power {pid} {json.dumps(fields, sort_keys=True, default=str)}")
+
     def observe(self, status: Any) -> None:
+        self._observe_power(status)
         sec = status.get("security") if isinstance(status, dict) else None
         if not isinstance(sec, dict):
             return

@@ -35,6 +35,14 @@ async def test_guard_sensors(hass, sim):
     assert state(hass, "sensor", f"{GUARD}_battery").state == "100"
     await sim.control(hass, "/sim/guard", ac_present=False)
     await wait_for(hass, lambda: state(hass, "binary_sensor", f"{GUARD}_power").state == "off")
+    # On battery: the level is still known, and the problem sensor says why it is on.
+    assert state(hass, "sensor", f"{GUARD}_battery").state == "100"
+    problem = state(hass, "binary_sensor", f"{GUARD}_problem")
+    assert problem.state == "on"
+    assert [i["label"] for i in problem.attributes["issues"]] == ["Mains power disconnected"]
+    await sim.control(hass, "/sim/guard", ac_present=True)
+    await wait_for(hass, lambda: state(hass, "binary_sensor", f"{GUARD}_problem").state == "off")
+    assert state(hass, "binary_sensor", f"{GUARD}_power").state == "on"
     await sim.control(hass, "/sim/guard", online=False)
     await wait_for(hass, lambda: state(hass, "binary_sensor", f"{GUARD}_connectivity").state == "off")
     # Connectivity stays available to report the outage; the rest go unavailable.

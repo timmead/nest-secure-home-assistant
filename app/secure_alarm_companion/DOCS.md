@@ -49,6 +49,33 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
 
 The Guard's IP address must not change after enrolment (reserve it in your router); automatic discovery of the address is planned.
 
+## Locks that disarm the Guard
+
+Unlocking a door with a keypad code can disarm the Guard, whether it is armed Home or Away. On the app page, once the Guard is enrolled, tick the lock under *Locks that disarm the Guard*. No lock is ticked at first. Only locks connected through Home Assistant's Z-Wave JS integration work for now; other locks are listed but cannot be ticked.
+
+- **What does not disarm:** unlocking from inside, with a key or from Home Assistant.
+- **Who can disarm:** anyone with a working code for a ticked lock can disarm the alarm. They do not need a Guard passcode, and the lockout after wrong passcodes does not stop them.
+
+**If the Guard does not answer,** the app keeps trying for 15 minutes after the unlock, also across a restart of the app. If the Guard is still not disarmed after about 20 seconds, you get a message, and another one when it is disarmed or the app stops trying. Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
+
+**The Guard is left armed when:**
+
+- it was armed again after the unlock. You get a message only if you were already told that the app was still trying;
+- the app cannot tell whether it was armed before or after the unlock, for example because the Guard was out of contact, or because you have only just ticked the lock. You get a message;
+- 15 minutes have passed without success. You get a message;
+- the app never learned of the unlock. After a restart, an update or a backup, the app looks in Home Assistant's logbook for code unlocks in the last 15 minutes. An unlock while Home Assistant or Z-Wave JS is down is missed, and so is an older one. The app does not guess from the door being unlocked.
+
+So do not rely on this alone: know your Guard passcode, and check the Guard if the door was unlocked during an outage.
+
+If you unlock with a code while an arm from Home Assistant is still waiting to be resent to the Guard, the app does not send that arm again, and Home Assistant shows an error for it. The Guard may still act on the first try, so check that it is off.
+
+**Access to Home Assistant.** For this the app has administrator access to Home Assistant. It uses it for four things only:
+
+1. to read the lists of entities, devices, areas and notification actions, to show your locks and phones;
+2. to listen for Z-Wave JS notification events, which report code unlocks;
+3. to read the logbook, for unlocks it missed;
+4. to send you notifications.
+
 ## The Guard's logs
 
 The Guard uploads its own log files to the app from time to time. The gateway keeps them under `owner-service-v2/state/bdx/` in the app's data. The app page's *Diagnostics* section downloads the newest 20 as a zip. They come from the Guard itself and may include your network details, so look before sharing them.

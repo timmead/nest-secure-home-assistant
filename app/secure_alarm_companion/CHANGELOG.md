@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0
+
+- New: unlocking a door with a keypad code can disarm the Guard, from Home or
+  Away. Tick the lock on the app page, under "Locks that disarm the Guard". No
+  lock is ticked at first, and only Z-Wave locks work for now.
+- Unlocking from inside, with a key or from Home Assistant does not disarm.
+- Anyone with a working lock code can disarm the alarm.
+- The app now has administrator access to Home Assistant. It uses it for four
+  things only: to read your lists of devices, areas and phones, to hear Z-Wave
+  lock events, to read the logbook, and to send notifications.
+- If the Guard does not answer, the app keeps trying for 15 minutes. It sends a
+  message after about 20 seconds, and another when it succeeds or stops trying.
+- The Guard is left armed if it was armed again after the unlock, or if the app
+  cannot tell.
+- Unlocks while the app is stopped are picked up if it is back within 15
+  minutes of the unlock. Unlocks while Home Assistant or Z-Wave JS is down are
+  missed.
+- If you unlock with a code while an arm from Home Assistant is waiting to be
+  resent, the app does not send that arm again.
+- Fixed: the old setup forms no longer stay on the app page after setup.
+
 ## 0.4.1
 
 - Fixed: Home Assistant commands sometimes took 30 s or more, or failed.

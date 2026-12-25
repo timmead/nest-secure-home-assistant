@@ -278,7 +278,7 @@ Alarmo remains available two ways without code in the integration: Detect sensor
 
 ### 6.6 Blueprints shipped
 
-- Disarm when a lock is unlocked by code.
+- Disarm when a lock is unlocked by code: not a blueprint any more, but part of the app. See the [lock link design](2026-12-23-lock-link-design.md).
 - Heating setback while armed away, restore on disarm.
 - Alarm notifications to Companion devices: critical alert on alarm and tamper, time-sensitive on entry delay, with Disarm and Silence actions.
 - Two-way Alarmo sync.

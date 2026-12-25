@@ -1,0 +1,327 @@
+"""From a lock's event to the simulator disarming: the real launcher and start_lock_link.
+
+Home Assistant is a scripted websocket. A test "restarts the app" by stopping the
+parts that start_lock_link started and starting them again over the same files.
+"""
+import queue
+import threading
+import time
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from sac_controller import main
+from sac_controller.arm_decision import ArmState
+from sac_controller.arm_history import ArmHistory
+from sac_controller.guard_api import GuardApi, GuardApiError
+from sac_controller.lock_links import LinkStore
+from tests.app.test_ha_client import TOKEN, FakeSocket, wait_for
+from tests.app.test_lock_disarm import App, call, make_app, short_timeout  # noqa: F401
+from tests.app.test_server import serve  # noqa: F401
+
+LOCK = "Front Door Lock"
+DEVICE = "front"
+
+
+class HomeSocket(FakeSocket):
+    """Home Assistant with one Z-Wave lock. It waits in real time, unlike its parent."""
+
+    def __init__(self, logbook):
+        self.logbook = logbook
+        self.subscription = None
+        self.pushed, self.taken, self.handled = 0, 0, 0
+        super().__init__(time.monotonic, reply=self.answer)
+
+    def answer(self, _, message):
+        answers = {
+            "config/entity_registry/list": [{"entity_id": "lock.front_door", "platform": "zwave_js",
+                                             "device_id": DEVICE, "name": LOCK,
+                                             "disabled_by": None}],
+            "config/device_registry/list": [], "config/area_registry/list": [],
+            "get_services": {"notify": {"mobile_app_phone": {}}},
+            "logbook/get_events": self.logbook}
+        if message["type"] == "subscribe_events":
+            self.subscription = message["id"]
+        if message["type"] not in answers:
+            return False
+        self.result(message, answers[message["type"]])
+        return True
+
+    def push(self, message):
+        self.pushed += 1
+        super().push(message)
+
+    def recv(self, timeout):
+        self.handled = self.taken  # the reader is back: it has dealt with those
+        try:
+            item = self.inbox.get(timeout=timeout)
+        except queue.Empty:
+            return None
+        self.taken += 1
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def event(self, **data):
+        """The spec's keypad unlock, now; returns once the app has dealt with it."""
+        built = {"domain": "zwave_js", "node_id": 30, "device_id": DEVICE, "command_class": 113,
+                 "type": 6, "event": 6, "event_label": "Keypad unlock operation",
+                 "parameters": {"userId": 2}, **data}
+        self.push({"id": self.subscription, "type": "event", "event": {
+            "event_type": "zwave_js_notification", "data": built, "origin": "LOCAL",
+            "time_fired": datetime.now(timezone.utc).isoformat()}})
+        wanted = self.pushed
+        wait_for(lambda: self.handled >= wanted)
+
+
+def logbook_unlock():
+    return [{"when": time.time(), "name": LOCK, "domain": "zwave_js",
+             "message": "fired Notification CC 'notification' event 'Access Control': "
+                        "'Keypad unlock operation'"}]
+
+
+class Running:
+    """One run of the app's lock link, over an App's files and Guard API."""
+
+    def __init__(self, app, logbook=()):
+        self.app, self.stopping = app, threading.Event()
+        self.socket = HomeSocket(list(logbook))
+        self.messages = []
+        api = GuardApi(app.base, lambda: app.token)
+        before = set(threading.enumerate())
+        self.link = main.start_lock_link(
+            app.layout, TOKEN, api, connect=lambda: self.socket,
+            send=lambda domain, service, data: self.messages.append(data["message"]),
+            clock=self.clock, sleep=self.sleep)
+        self.threads = [t for t in threading.enumerate()
+                        if t not in before and t.name.startswith("lock-")]
+
+    def _check(self):
+        if self.stopping.is_set():
+            raise SystemExit  # the loops catch Exception only, so their threads end
+
+    def clock(self):
+        self._check()
+        return time.time()
+
+    def sleep(self, seconds):
+        self.stopping.wait(min(seconds, 0.05))
+        self._check()
+
+    def listening(self):
+        wait_for(lambda: self.link.status()["listening"] and self.socket.subscription)
+        return self
+
+    def tick(self):
+        self.link.update({"device_id": DEVICE, "linked": True})
+
+    def job(self):
+        return self.link.status()["job"]
+
+    def outcome(self):
+        wait_for(lambda: self.link.status()["last"] is not None)
+        return self.link.status()["last"]["outcome"]
+
+    def stop(self):
+        """Every thread that would do more ends; an idle one waits and does nothing."""
+        pending = self.job() is not None
+        self.stopping.set()
+        self.socket.abort()
+        ending = {"lock-ha", "lock-observe", "lock-notify"} | ({"lock-disarm"} if pending else set())
+        for thread in self.threads:
+            if thread.name in ending:
+                thread.join(10)
+                assert not thread.is_alive(), thread.name
+
+
+class QuietThread(threading.Thread):
+    """Ends quietly when stopped, also after its test has finished."""
+
+    def run(self):
+        try:
+            super().run()
+        except SystemExit:
+            pass
+
+
+@pytest.fixture(autouse=True)
+def quiet_thread_exit(monkeypatch):
+    monkeypatch.setattr(main, "threading", SimpleNamespace(Thread=QuietThread))
+
+
+@pytest.fixture
+def start(make_app):
+    app, running = make_app().start_gateway(), []
+
+    def run(**kwargs):
+        running.append(Running(app, **kwargs))
+        return running[-1].listening()
+
+    run.app = app
+    yield run
+    for one in running:
+        if not one.stopping.is_set():
+            one.stop()
+
+
+def seen(app, counter):
+    """Wait until the app has recorded the Guard's arming counter."""
+    wait_for(lambda: ArmHistory(app.layout.arm_history_file).baseline(time.time()) == counter)
+
+
+def armed_away(app, run):
+    """A ticked lock, then the Guard armed Away, which the app has seen."""
+    run.tick()
+    app.gateway.keypad_arm(3)
+    seen(app, 8)
+
+
+def test_start_runs_one_thread_per_loop(start):
+    run = start()
+    assert sorted(t.name for t in run.threads) == [
+        "lock-catch-up", "lock-disarm", "lock-ha", "lock-notify", "lock-observe"]
+    assert all(t.daemon for t in run.threads)
+
+
+def test_nothing_starts_without_a_supervisor_token(layout):
+    before = set(threading.enumerate())
+    assert main.start_lock_link(layout, None, object()) is None
+    assert set(threading.enumerate()) == before
+
+
+def test_unlock_disarms(start, serve):
+    run = start()
+    base = serve(ingress=True, lock_link=run.link)
+    assert call(base + "/controller/v1/lock-links", "POST",
+                body={"device_id": DEVICE, "linked": True})[0] == 200
+    start.app.gateway.keypad_arm(3)
+    seen(start.app, 8)
+    run.socket.event()
+    assert run.outcome() == "disarmed"
+    assert start.app.gateway.sent == [1] and start.app.state()["mode"] == 1
+    last = call(base + "/controller/v1/lock-links")[1]["last"]
+    assert (last["lock_name"], last["slot"], last["outcome"]) == (LOCK, 2, "disarmed")
+
+
+def test_unlock_during_an_outage(start, monkeypatch):
+    app, run = start.app, start()
+    armed_away(app, run)
+    short_timeout(monkeypatch, app.api)
+    app.gateway.set_silent(True)
+    run.socket.event()
+    wait_for(lambda: app.gateway.sent)  # an attempt went to the silent Guard
+    assert run.job()["slot"] == 2
+    app.gateway.set_silent(False)
+    assert run.outcome() == "disarmed"
+    assert app.state()["mode"] == 1
+
+
+def test_unlock_while_the_app_was_down(start):
+    app, run = start.app, start()
+    armed_away(app, run)
+    run.stop()
+    again = start(logbook=logbook_unlock())
+    assert again.outcome() == "disarmed"
+    assert app.gateway.sent == [1]
+    assert again.link.status()["last"]["slot"] is None  # the logbook has none
+
+
+def test_armed_again_by_keypad_while_down_stays_armed(start):
+    app, run = start.app, start()
+    armed_away(app, run)
+    run.stop()
+    unlock = logbook_unlock()
+    app.gateway.keypad_arm(1)
+    app.gateway.keypad_arm(3)
+    again = start(logbook=unlock)
+    assert again.outcome() == "order_unknown"
+    assert app.gateway.sent == [] and app.state()["mode"] == 3
+    wait_for(lambda: again.messages)
+    assert "left armed" in again.messages[0]
+
+
+def test_a_job_saved_before_a_restart_finishes_after_it(start, monkeypatch):
+    app, run = start.app, start()
+    armed_away(app, run)
+    short_timeout(monkeypatch, app.api)
+    app.gateway.set_silent(True)
+    run.socket.event()
+    wait_for(lambda: app.gateway.sent)
+    run.stop()
+    assert app.layout.pending_disarm_file.exists()
+    app.gateway.set_silent(False)
+    assert app.state()["mode"] == 3  # the stopped app did not finish it
+    again = start()
+    assert again.outcome() == "disarmed"
+    assert app.state()["mode"] == 1
+
+
+def test_manual_unlock_does_nothing(start):
+    app, run = start.app, start()
+    armed_away(app, run)
+    run.socket.event(event=1, event_label="Manual unlock operation", parameters={})
+    assert run.job() is None and run.link.status()["last"] is None
+    assert not app.layout.pending_disarm_file.exists()
+    assert app.gateway.sent == [] and app.state()["mode"] == 3
+
+
+# --- the loop that watches the arm state ---------------------------------------
+
+
+class Stop(Exception):
+    pass
+
+
+def watch(tmp_path, api, *, linked=True, passes=1, clock=None):
+    store = LinkStore(tmp_path / "links.json")
+    if linked:
+        store.set_linked(DEVICE, LOCK, True, 1.0)
+    history = ArmHistory(tmp_path / "history.json")
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == passes:
+            raise SystemExit
+
+    with pytest.raises(SystemExit):
+        main.observe_arm_state(api, history, store, clock=clock or time.time, sleep=sleep)
+    assert waits == [1.0] * passes
+    return history
+
+
+def test_the_arm_state_is_read_only_while_a_lock_is_linked(tmp_path):
+    class Api:
+        def arm_state(self):
+            raise AssertionError("not while nothing is linked")
+
+    watch(tmp_path, Api(), linked=False, passes=3)
+
+
+def test_the_clock_is_read_after_the_arm_state(tmp_path):
+    now = [100.0]
+
+    class Api:
+        def arm_state(self):
+            now[0] = 200.0  # the answer took a while
+            return ArmState(ready=True, mode=1, counter=5)
+
+    history = watch(tmp_path, Api(), clock=lambda: now[0])
+    assert history.baseline(199.0) is None and history.baseline(200.0) == 5
+
+
+def test_a_lasting_failure_to_watch_is_logged_once(tmp_path, caplog):
+    answers = [GuardApiError(0, "private"), GuardApiError(0, "private"),
+               ArmState(ready=False), ValueError("private")]
+
+    class Api:
+        def arm_state(self):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    watch(tmp_path, Api(), passes=4)
+    assert [r.getMessage() for r in caplog.records] == [
+        "cannot watch the arm state: GuardApiError", "cannot watch the arm state: ValueError"]

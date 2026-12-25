@@ -14,13 +14,19 @@ import urllib.error
 import urllib.request
 from functools import partial
 from pathlib import Path
+from typing import Any, Callable, Optional
 
 from . import discovery, guard_logs, host_address, staging
+from .arm_history import ArmHistory
 from .controller import Controller
+from .disarm_job import DisarmJobs
 from .enrolment import Enrolment
 from .finish_setup import FinishSetup, _read_json
 from .guard_api import GuardApi, fetch_timezone
+from .ha_client import HaClient, call_service, open_websocket
 from .init_data import read_token
+from .lock_links import LinkStore, LockLink
+from .lock_notify import Notifier
 from .options import DEFAULT_OPTIONS_FILE, load_options
 from .paths import Layout
 from .server import make_server
@@ -32,6 +38,7 @@ INGRESS_PORT = 8099
 PKI_SCRIPT = Path("/opt/sac/upstream/owner-service/create_owner_pki_v2.py")
 ENROLLMENT_DIR = Path("/opt/nest-guard-enrollment")
 WEAVE_TOOL = "/usr/local/bin/weave"
+OBSERVE_S = 1.0  # how often the arm state is read while a lock is linked
 log = logging.getLogger("sac")
 
 
@@ -57,6 +64,52 @@ def refresh_once(controller: Controller) -> None:
         controller.refresh()
     except Exception:
         log.exception("refresh failed; the lifecycle loop continues")
+
+
+def observe_arm_state(api: GuardApi, history: ArmHistory, links: LinkStore, *,
+                      clock: Callable[[], float], sleep: Callable[[float], Any]) -> None:
+    """Keep the arming history up to date: a disarm is decided from it."""
+    failing = False
+    while True:
+        try:
+            if links.links():
+                state = api.arm_state()
+                now = clock()  # after the answer: the counter is not known to be older
+                history.observe(state, now)
+            failing = False
+        except Exception as err:
+            if not failing:
+                log.warning("cannot watch the arm state: %s", type(err).__name__)
+            failing = True
+        sleep(OBSERVE_S)
+
+
+def start_lock_link(layout: Layout, supervisor_token: Optional[str], api: GuardApi, *,
+                    connect: Callable[[], Any] = open_websocket,
+                    send: Optional[Callable[[str, str, dict], Any]] = None,
+                    clock: Callable[[], float] = time.time,
+                    sleep: Callable[[float], Any] = time.sleep) -> Optional[LockLink]:
+    """Build the lock link and start its threads. None without a Supervisor token."""
+    if not supervisor_token:
+        return None
+    store = LinkStore(layout.lock_links_file)
+    history = ArmHistory(layout.arm_history_file)
+    jobs = DisarmJobs(layout.pending_disarm_file, history, api, clock=clock)
+    notifier = Notifier(jobs, store, send or partial(call_service, supervisor_token))
+    # The client and the lock link call each other; nothing does until the threads run.
+    client = HaClient(supervisor_token, connect=connect, sleep=sleep,
+                      on_event=lambda event: link.on_event(event),
+                      on_connected=lambda: link.on_connected())
+    link = LockLink(store, jobs, call=client.call, status=client.status, clock=clock)
+    for name, target in (
+            ("lock-ha", client.run_forever),
+            ("lock-disarm", jobs.run_forever),
+            ("lock-notify", partial(notifier.run_forever, sleep=sleep)),
+            ("lock-observe", partial(observe_arm_state, api, history, store,
+                                     clock=clock, sleep=sleep)),
+            ("lock-catch-up", link.catch_up_forever)):
+        threading.Thread(target=target, name=name, daemon=True).start()
+    return link
 
 
 def main() -> int:
@@ -88,9 +141,10 @@ def main() -> int:
                         push_factory=lambda: SettingsPush(
                             layout, read_settings=partial(_read_json, layout.settings_file),
                             read_state=partial(_read_json, layout.state_file)))
+    lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
                          enrolment=Enrolment(layout), setup=setup,
-                         guard_logs=partial(guard_logs.build_zip, layout))
+                         guard_logs=partial(guard_logs.build_zip, layout), lock_link=lock_link)
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
     if supervisor_token:

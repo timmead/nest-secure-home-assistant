@@ -9,9 +9,11 @@ import pytest
 
 from sac_controller import enrolment as enrolment_mod
 from sac_controller.controller import Controller
+from sac_controller.lock_links import Link, LinkStore, LockLink
 from sac_controller.options import Options
 from sac_controller.server import make_server
 from sac_controller.staging import stage
+from tests.app.test_lock_links import Home, Jobs, entity
 from tests.app.test_staging import Recorder, fake_identity
 
 TOKEN = "t" * 64
@@ -21,7 +23,8 @@ TOKEN = "t" * 64
 def serve(layout, tmp_path):
     servers = []
 
-    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None, setup=None):
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None, setup=None,
+              lock_link=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
                        stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
@@ -29,7 +32,7 @@ def serve(layout, tmp_path):
                        detect_host=lambda: detected)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
                           ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset(),
-                          enrolment=enrol, setup=setup)
+                          enrolment=enrol, setup=setup, lock_link=lock_link)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
@@ -319,3 +322,92 @@ def test_guard_logs_zip_is_ingress_only(layout, tmp_path):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+LOCK_LINKS = "/controller/v1/lock-links"
+
+
+@pytest.fixture
+def locks(tmp_path):
+    """A LockLink with a fake Home Assistant: one Z-Wave lock and one Matter lock."""
+    store, jobs, home = LinkStore(tmp_path / "links.json"), Jobs(), Home()
+    link = LockLink(store, jobs, call=home, status=home.status)
+    link.store, link.jobs, link.home = store, jobs, home
+    return link
+
+
+def post_link(base, body):
+    status, _, answer = call(base + LOCK_LINKS, "POST", body)
+    return status, json.loads(answer)
+
+
+def test_lock_links_are_ingress_only(serve, locks):
+    outside = serve(ingress=False, lock_link=locks)
+    assert call(outside + LOCK_LINKS)[0] == 403
+    assert call(outside + LOCK_LINKS, token=TOKEN)[0] == 403
+    body = {"device_id": "front", "linked": True}
+    assert call(outside + LOCK_LINKS, "POST", body)[0] == 403
+    assert call(outside + LOCK_LINKS, "POST", body, token=TOKEN)[0] == 403
+    assert locks.store.links() == {} and locks.home.calls == []
+
+
+def test_without_a_lock_link_there_is_no_route(serve):
+    base = serve(ingress=True)
+    assert call(base + LOCK_LINKS)[0] == 404
+    assert post_link(base, {"phone": None})[0] == 404
+
+
+def test_link_and_unlink(serve, locks):
+    base = serve(ingress=True, lock_link=locks)
+    status, _, body = call(base + LOCK_LINKS)
+    assert status == 200
+    assert set(json.loads(body)) == {"listening", "reason", "locks", "phones", "phone", "job",
+                                     "last"}
+    status, answer = post_link(base, {"device_id": "front", "linked": True})
+    assert status == 200 and [r["linked"] for r in answer["locks"]] == [True, False]
+    assert locks.store.links()["front"].name == "Front Door Lock"
+    status, answer = post_link(base, {"device_id": "front", "linked": False})
+    assert status == 200 and [r["linked"] for r in answer["locks"]] == [False, False]
+    assert locks.store.links() == {}
+
+
+@pytest.mark.parametrize("device_id", ["matter", "unknown"])
+def test_cannot_link_an_unsupported_or_unknown_lock(serve, locks, device_id):
+    base = serve(ingress=True, lock_link=locks)
+    status, answer = post_link(base, {"device_id": device_id, "linked": True})
+    assert status == 400 and "error" in answer
+    assert locks.store.links() == {}
+
+
+def test_can_unlink_a_lock_that_is_gone(serve, locks):
+    locks.store.set_linked("gone", "Attic", True, 1.0)
+    base = serve(ingress=True, lock_link=locks)
+    row = json.loads(call(base + LOCK_LINKS)[2])["locks"][0]
+    assert (row["device_id"], row["found"], row["linked"]) == ("gone", False, True)
+    assert post_link(base, {"device_id": "gone", "linked": False})[0] == 200
+    assert locks.store.links() == {}
+
+
+def test_unlink_drops_the_job(serve, locks):
+    locks.store.set_linked("front", "Front Door Lock", True, 1.0)
+    base = serve(ingress=True, lock_link=locks)
+    assert post_link(base, {"device_id": "front", "linked": False})[0] == 200
+    assert locks.jobs.calls == [("drop", "front")]
+
+
+def test_phone_must_be_in_the_list(serve, locks):
+    base = serve(ingress=True, lock_link=locks)
+    status, answer = post_link(base, {"phone": "mobile_app_other"})
+    assert status == 400 and "error" in answer and locks.store.phone() is None
+    assert post_link(base, {"phone": "mobile_app_tims_phone"})[1]["phone"] == "mobile_app_tims_phone"
+    assert post_link(base, {"phone": None})[1]["phone"] is None
+
+
+def test_a_failed_save_answers_with_an_error(serve, locks, monkeypatch):
+    def full_disk(path, text):
+        raise OSError("private detail")
+
+    base = serve(ingress=True, lock_link=locks)
+    monkeypatch.setattr("sac_controller.lock_links._write_atomic", full_disk)
+    status, answer = post_link(base, {"device_id": "front", "linked": True})
+    assert status == 500 and "not saved" in answer["error"] and "private" not in answer["error"]

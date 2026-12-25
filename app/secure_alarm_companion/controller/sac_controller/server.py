@@ -26,7 +26,8 @@ class ControllerHTTPServer(ThreadingHTTPServer):
 
 def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
                 ingress_peers: frozenset = INGRESS_PEERS, enrolment=None,
-                setup=None, guard_logs: Callable[[], bytes] | None = None) -> ControllerHTTPServer:
+                setup=None, guard_logs: Callable[[], bytes] | None = None,
+                lock_link=None) -> ControllerHTTPServer:
     page = resources.files("sac_controller").joinpath("page.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -79,6 +80,10 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 if not self._ingress():
                     return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
                 return self._json(HTTPStatus.OK, setup.status())
+            if path == "/controller/v1/lock-links" and lock_link is not None:
+                if not self._ingress():
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                return self._json(HTTPStatus.OK, lock_link.status())
             if path == "/controller/v1/guard-logs.zip" and guard_logs is not None:
                 if not self._ingress():  # the Guard's own logs: admins only
                     return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
@@ -128,6 +133,8 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 routes["/controller/v1/enrol"] = self._enrol
             if setup is not None:
                 routes["/controller/v1/setup"] = self._setup
+            if lock_link is not None:
+                routes["/controller/v1/lock-links"] = self._lock_links
             route = routes.get(path)
             if route is None:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -158,6 +165,9 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
             if not isinstance(ip, str) or not isinstance(key, str):
                 raise InvalidRequest("guard_ip and entry_key are required strings")
             self._json(HTTPStatus.ACCEPTED, enrolment.start(ip, key))
+
+        def _lock_links(self, body: dict) -> None:
+            self._json(HTTPStatus.OK, lock_link.update(body))
 
         def _setup(self, body: dict) -> None:
             name, pin = body.get("owner_name"), body.get("pin")

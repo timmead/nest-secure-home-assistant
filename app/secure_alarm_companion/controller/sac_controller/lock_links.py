@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .disarm_job import EXPIRE_S, Unlock, _is_number
+from .controller import InvalidRequest, ProvisionError
+from .disarm_job import EXPIRE_S, DisarmJobs, Unlock, _is_number
 from .ha_client import EVENT_TYPE, HaError
 from .settings_push import _write_atomic
 
@@ -19,6 +21,18 @@ log = logging.getLogger("sac.lock_links")
 KEYPAD_UNLOCK = {"command_class": 113, "type": 6, "event": 6}
 # The logbook has only the text.
 LOGBOOK_UNLOCK = "'Keypad unlock operation'"
+
+REGISTRIES = ("config/entity_registry/list", "config/device_registry/list",
+              "config/area_registry/list")
+CACHE_S = 30  # how long Home Assistant's answers are used
+# Home Assistant saves events every 5 s: the logbook is asked again shortly after connecting.
+SECOND_CATCH_UP_S = 10
+CATCH_UP_RETRY_S = 30  # then, while incomplete
+ERROR_WAIT_S = 1.0
+
+
+class SaveFailed(ProvisionError):
+    status = 500
 
 
 @dataclass(frozen=True)
@@ -184,8 +198,7 @@ def catch_up(call: Callable[..., Any], links: dict[str, Link],
             if not isinstance(entries, list):
                 raise HaError("unexpected_answer")
         except Exception as err:
-            reason = err.code if isinstance(err, HaError) else type(err).__name__
-            log.warning("cannot read the logbook for %s: %s", link.name, reason)
+            log.warning("cannot read the logbook for %s: %s", link.name, _reason(err))
             complete = False
             continue
         for entry in entries:
@@ -197,3 +210,216 @@ def catch_up(call: Callable[..., Any], links: dict[str, Link],
                 # A time after `now` means the clock was set back: its order is unknown.
                 found.append(Unlock(device_id, link.name, float(at), None))
     return sorted(found, key=lambda unlock: unlock.at), complete
+
+
+def _reason(err: Exception) -> str:
+    return err.code if isinstance(err, HaError) else type(err).__name__
+
+
+class LockLink:
+    """Joins the ticked locks to Home Assistant and the disarm job.
+
+    One lock covers matching an unlock, submitting it and changing the links, so an
+    unticked lock cannot leave a job behind. Home Assistant is never called while
+    it is held: on_event runs in the websocket reader.
+    """
+
+    def __init__(self, store: LinkStore, jobs: DisarmJobs, *, call: Callable[..., Any],
+                 status: Callable[[], tuple], clock: Callable[[], float] = time.time,
+                 monotonic: Callable[[], float] = time.monotonic):
+        self._store = store
+        self._jobs = jobs
+        self._call = call
+        self._status = status
+        self._clock = clock
+        self._monotonic = monotonic  # for the cache and the catch-up schedule
+        self._lock = threading.Lock()
+        self._refreshing = threading.Lock()
+        self._answers: Optional[dict] = None  # the registries, as last read
+        self._phones: list[str] = []
+        self._read_at: Optional[float] = None
+        self._connections = 0
+        self._connected_at = 0.0
+        self._wake = threading.Event()
+        # The catch-up thread's own.
+        self._scheduled = 0  # the connection the schedule belongs to
+        self._due: Optional[float] = None
+        self._started_at = 0.0
+        self._runs = 0
+        job = jobs.snapshot()["job"]
+        if job is not None and job["device_id"] not in store.links():
+            jobs.drop(job["device_id"])  # unticked just before a restart
+
+    # --- the connection -------------------------------------------------------
+
+    def on_event(self, event: dict) -> None:
+        with self._lock:
+            unlock = match_unlock(event, self._store.links())
+            if unlock is not None:
+                self._jobs.submit(unlock)
+
+    def on_connected(self) -> None:
+        with self._lock:
+            self._connections += 1
+            self._connected_at = self._monotonic()
+        self._wake.set()
+
+    # --- the catch-up thread --------------------------------------------------
+
+    def catch_up_forever(self) -> None:
+        while True:
+            # Cleared before the step, so a new connection during it is not lost.
+            self._wake.clear()
+            try:
+                delay = self.catch_up_step()
+            except Exception as err:
+                log.error("the catch-up failed: %s", type(err).__name__)
+                delay = ERROR_WAIT_S
+            self._wake.wait(delay)
+
+    def catch_up_step(self) -> Optional[float]:
+        """Ask the logbook if it is time; the seconds until the next step, None when idle."""
+        with self._lock:
+            if self._scheduled != self._connections:  # a new connection starts over
+                self._scheduled, self._runs = self._connections, 0
+                self._due = self._started_at = self._connected_at
+        if self._due is None:
+            return None
+        now = self._monotonic()
+        if now < self._due:
+            return self._due - now
+        try:
+            complete = self._catch_up()
+        except Exception as err:
+            log.error("the catch-up failed: %s", type(err).__name__)
+            complete = False
+        now = self._monotonic()
+        self._runs += 1
+        if self._runs == 1:
+            due = self._started_at + SECOND_CATCH_UP_S
+        else:
+            due = None if complete else now + CATCH_UP_RETRY_S
+        if due is not None and due > self._started_at + EXPIRE_S:
+            due = None
+        self._due = due
+        return None if due is None else max(0.0, due - now)
+
+    def _catch_up(self) -> bool:
+        asked = self._store.links()
+        found, complete = catch_up(self._call, asked, self._clock())
+        with self._lock:
+            links = self._store.links()
+            for unlock in found:
+                link = links.get(unlock.device_id)
+                # Unticked meanwhile, or ticked again: that unlock no longer counts.
+                if link is not None and link.linked_at == asked[unlock.device_id].linked_at:
+                    self._jobs.submit(unlock)
+        return complete
+
+    # --- the page --------------------------------------------------------------
+
+    def status(self) -> dict:
+        self._refresh()
+        return self._current()
+
+    def update(self, body: dict) -> dict:
+        """Tick or untick a lock, or choose the phone."""
+        keys = body.keys()
+        if (keys == {"device_id", "linked"} and type(body["device_id"]) is str
+                and type(body["linked"]) is bool):
+            if body["linked"]:
+                self._tick(body["device_id"])
+            else:
+                self._untick(body["device_id"])
+        elif keys == {"phone"} and (body["phone"] is None or type(body["phone"]) is str):
+            self._choose_phone(body["phone"])
+        else:
+            raise InvalidRequest("Expected device_id and linked, or phone")
+        return self._current()  # no refresh: a save must not wait for Home Assistant
+
+    def _tick(self, device_id: str) -> None:
+        if self._answers is None:
+            self._refresh()
+        with self._lock:
+            row = next((row for row in self._lock_rows(self._store.links())
+                        if row["device_id"] == device_id), None)
+            if row is None or not row["supported"]:
+                raise InvalidRequest("This lock can't be linked")
+            self._save(self._store.set_linked, device_id, row["name"], True, self._clock())
+
+    def _untick(self, device_id: str) -> None:
+        with self._lock:
+            if device_id in self._store.links():
+                self._save(self._store.set_linked, device_id, "", False, self._clock())
+            self._jobs.drop(device_id)
+
+    def _choose_phone(self, service: Optional[str]) -> None:
+        if service is not None:
+            if self._answers is None:
+                self._refresh()
+            if service not in self._phones:
+                raise InvalidRequest("This phone is not in the list")
+        with self._lock:
+            self._save(self._store.set_phone, service)
+
+    def _save(self, change: Callable[..., None], *args: Any) -> None:
+        try:
+            change(*args)
+        except OSError as err:
+            log.warning("cannot save the linked locks: %s", type(err).__name__)
+            raise SaveFailed("The change was not saved: the app could not write its data") from None
+
+    def _current(self) -> dict:
+        listening, reason = self._status()
+        links = self._store.links()
+        saved = self._jobs.snapshot()
+        job = saved["job"]
+        return {"listening": listening, "reason": reason, "locks": self._lock_rows(links),
+                "phones": list(self._phones), "phone": self._store.phone(),
+                "job": None if job is None else {key: job[key]
+                                                 for key in ("lock_name", "slot", "at")},
+                "last": saved["last"]}
+
+    def _lock_rows(self, links: dict[str, Link]) -> list[dict]:
+        """Computed each time from the cached answers, so that the ticks are current."""
+        answers = self._answers
+        if answers is not None:
+            return list_locks(lambda command: answers[command], links)
+        rows = [{"device_id": device_id, "name": link.name, "area": None, "supported": False,
+                 "linked": True, "found": None} for device_id, link in links.items()]
+        return sorted(rows, key=lambda row: row["name"])
+
+    def _refresh(self) -> None:
+        """Read Home Assistant's answers again. Only one at a time; the others do not wait."""
+        if not self._status()[0] or not self._refreshing.acquire(blocking=False):
+            return
+        try:
+            now = self._monotonic()
+            if self._read_at is not None and now - self._read_at < CACHE_S:
+                return
+            try:
+                answers = {command: self._call(command) for command in REGISTRIES}
+                list_locks(lambda command: answers[command], {})  # a bad answer is not kept
+            except Exception as err:
+                log.warning("cannot list the locks: %s", _reason(err))
+            else:
+                self._answers = answers
+                self._rename()
+            try:
+                self._phones = list_phones(self._call)
+            except Exception as err:
+                log.warning("cannot list the phones: %s", _reason(err))
+            self._read_at = now
+        finally:
+            self._refreshing.release()
+
+    def _rename(self) -> None:
+        with self._lock:
+            links = self._store.links()  # only a lock that is still linked
+            for row in self._lock_rows(links):
+                link = links.get(row["device_id"])
+                if link is not None and row["found"] and row["name"] != link.name:
+                    try:
+                        self._store.set_linked(row["device_id"], row["name"], True, self._clock())
+                    except OSError as err:
+                        log.warning("cannot save a lock's new name: %s", type(err).__name__)

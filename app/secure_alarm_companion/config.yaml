@@ -18,6 +18,7 @@ panel_admin: true
 discovery:
   - secure_alarm_companion
 hassio_api: true
+homeassistant_api: true
 watchdog: http://[HOST]:[PORT:8420]/api/v1/health
 backup: cold
 privileged:

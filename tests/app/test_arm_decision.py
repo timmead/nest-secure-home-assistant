@@ -7,8 +7,10 @@ ARMED = ArmState(True, 3, 7, heard_at=990.0)  # armed Away, counter as at the un
 REQ = Request(UNLOCK, 7, baseline_heard_at=990.0)
 
 
-def run(state=ARMED, req=REQ, last_app_arm_at=None, now=UNLOCK + 30):
-    return decide(state, req, last_app_arm_at=last_app_arm_at, now=now)
+def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None):
+    """app_arm: when an arm through the app was asked for, and sent unless sent_at is given."""
+    return decide(state, req, arm_asked_at=app_arm,
+                  arm_sent_at=app_arm if sent_at is None else sent_at, now=now)
 
 
 def test_action_values():
@@ -46,19 +48,28 @@ def test_old_disarmed_state_is_not_confirmed(heard_at, counter, expected):
 @pytest.mark.parametrize("heard_at", [1009.0, 1010.0])  # before the arm, and at the same time
 def test_app_arm_not_reported_yet_is_not_confirmed(heard_at):
     state = ArmState(True, 1, 7, heard_at=heard_at)
-    assert run(state, last_app_arm_at=1010.0) is Action.ARMED_AGAIN
+    assert run(state, app_arm=1010.0) is Action.ARMED_AGAIN
     # An arm from before the unlock does not stop the disarm, but the state predates it.
-    assert run(ArmState(True, 1, 7, heard_at=998.0), last_app_arm_at=999.0) is Action.SEND
+    assert run(ArmState(True, 1, 7, heard_at=998.0), app_arm=999.0) is Action.SEND
 
 
 @pytest.mark.parametrize("req", [REQ, Request(UNLOCK, None)])
 def test_app_arm_after_unlock(req):
-    assert run(req=req, last_app_arm_at=UNLOCK + 1) is Action.ARMED_AGAIN
+    assert run(req=req, app_arm=UNLOCK + 1) is Action.ARMED_AGAIN
 
 
 @pytest.mark.parametrize("app_arm", [None, UNLOCK, UNLOCK - 1])
 def test_app_arm_not_after_unlock(app_arm):
-    assert run(last_app_arm_at=app_arm) is Action.SEND
+    assert run(app_arm=app_arm) is Action.SEND
+
+
+def test_an_arm_asked_for_before_the_unlock_and_sent_again_after_it():
+    # It is not "armed again", but a disarmed state from before the last send is no news.
+    arm = {"app_arm": UNLOCK - 5, "sent_at": UNLOCK + 10}
+    assert run(ArmState(True, 1, 7, heard_at=UNLOCK + 9), **arm) is Action.SEND
+    assert run(ArmState(True, 1, 7, heard_at=UNLOCK + 10), **arm) is Action.SEND
+    assert run(ArmState(True, 1, 7, heard_at=UNLOCK + 11), **arm) is Action.DISARMED
+    assert run(**arm) is Action.SEND
 
 
 @pytest.mark.parametrize("state", [

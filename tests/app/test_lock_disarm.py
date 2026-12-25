@@ -1,5 +1,6 @@
 import inspect
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -11,14 +12,14 @@ from datetime import datetime, timezone
 import pytest
 
 from contract.simulator.sim_gateway import SimGateway
-from sac_controller import diag, lock_disarm
-from sac_controller.api_launcher import build_server
-from sac_controller.arm_decision import ArmState, Request
+from sac_controller import command_retry, lock_disarm
+from sac_controller.api_launcher import build_server, install_wrappers
+from sac_controller.arm_decision import Action, ArmState, Request, decide
 from sac_controller.guard_api import GuardApi, GuardApiError
 from sac_controller.init_data import init_data, read_token
 from sac_controller.lock_disarm import ArmWatch
 from sac_controller.paths import Layout
-from tests.app.conftest import UPSTREAM_SERVER
+from tests.app.conftest import ROOT, UPSTREAM_SERVER
 
 OWNER_ID = "18b430000000aa01"
 SERVICE_ID = "18b430000000aa02"
@@ -95,13 +96,14 @@ class App:
 
 
 @pytest.fixture
-def make_app(tmp_path):
+def make_app(tmp_path, monkeypatch):
     if not (UPSTREAM_SERVER / "owner-service/wyse_guard_api.py").is_file():
         pytest.skip("upstream not fetched")
     started = []
 
     def make(name="app"):
         started.append(App(Layout(tmp_path / name)))
+        short_retry(monkeypatch, started[-1].api)
         return started[-1]
 
     yield make
@@ -120,17 +122,23 @@ def short_timeout(monkeypatch, api, seconds=0.5):
     monkeypatch.setitem(inner.__kwdefaults__, "timeout_s", seconds)
 
 
+def short_retry(monkeypatch, api, *, wait_s=0.2, settle_s=0.05):
+    """The same resend after a reconnect, without its 20 s and 3 s waits."""
+    monkeypatch.setattr(api, "dispatch_guard_command", command_retry.wrap(
+        api.sac_dispatch_once, read_arm=command_retry.arm_reader(api), wait_s=wait_s,
+        settle_s=settle_s, poll_s=0.02, requests=command_retry.command_requests))
+
+
 def spy_actors(monkeypatch, api):
-    """The user ids in the arguments of each command sent."""
-    real, actors = api.dispatch_guard_command, []
+    """The user ids in the arguments of each lock disarm sent."""
+    real, actors = api.sac_dispatch_once, []
 
     def spy(*args, **kwargs):
         blob = bytes.fromhex(kwargs["args_tlv_hex"])[12:22]
         actors.append(f"{int.from_bytes(blob[2:], 'little'):016x}")
         return real(*args, **kwargs)
 
-    spy.__wrapped__ = real
-    monkeypatch.setattr(api, "dispatch_guard_command", spy)
+    monkeypatch.setattr(api, "sac_dispatch_once", spy)
     return actors
 
 
@@ -218,6 +226,83 @@ def test_arm_in_flight_is_seen_by_a_waiting_disarm(app, monkeypatch):
     assert app.gateway.sent == [3]
 
 
+class Arming:
+    """An arm Away through the app that the silent Guard does not answer, on its own thread."""
+
+    def __init__(self, monkeypatch, app, *, timeout_s=0.3, settle_s=1.0):
+        self.app, self.answers = app, []
+        # As after an earlier connection: the simulator's times have whole seconds only.
+        state = json.loads(app.layout.state_file.read_text())
+        state["subscribed_at_utc"] = "2020-01-01T00:00:00Z"
+        app.layout.state_file.write_text(json.dumps(state))
+        app.gateway.set_silent(True)
+        short_timeout(monkeypatch, app.api, timeout_s)
+        short_retry(monkeypatch, app.api, wait_s=20, settle_s=settle_s)
+        self.thread = threading.Thread(target=lambda: self.answers.append(app.app_arm()), daemon=True)
+        self.thread.start()
+        wait_for(lambda: app.gateway.sent == [3])
+
+    def lost(self):
+        """The first send has timed out; a resend waits for a reconnect."""
+        wait_for(lambda: self.app.api.sac_arm_watch.last_arm(self.app.ctx.command_file)[1])
+        return self
+
+    def status(self):
+        self.thread.join(timeout=5)
+        return self.answers[0][0]
+
+
+def test_an_unlock_cancels_the_pending_resend_of_an_older_arm(app, monkeypatch):
+    arming = Arming(monkeypatch, app).lost()
+    app.gateway.set_silent(False)  # reconnected: the resend is due in a second
+    assert app.disarm()["outcome"] == "disarmed"
+    assert arming.status() == 502
+    assert app.gateway.sent.count(3) == 1 and app.state()["mode"] == 1
+
+
+def test_an_unlock_during_the_first_send_of_an_arm_cancels_its_resend(app, monkeypatch):
+    arming = Arming(monkeypatch, app, timeout_s=0.5)
+    unlock_at = time.time()
+    assert app.disarm(unlock_at)["outcome"] == "no_answer"
+    assert arming.status() == 502
+    app.gateway.set_silent(False)
+    assert app.disarm(unlock_at)["outcome"] == "disarmed"
+    assert app.gateway.sent.count(3) == 1 and app.state()["mode"] == 1
+
+
+def test_the_job_of_an_older_unlock_leaves_the_resend_of_a_newer_arm(app, monkeypatch):
+    unlock_at = time.time()
+    arming = Arming(monkeypatch, app).lost()
+    app.gateway.set_silent(False)
+    assert app.disarm(unlock_at)["outcome"] == "armed_again"
+    assert arming.status() == 200
+    assert app.gateway.sent == [3, 3] and app.state()["mode"] == 3
+
+
+def test_a_lock_disarm_is_sent_once_and_answers_in_time(app, monkeypatch):
+    app.gateway.keypad_arm(3)
+    app.gateway.set_silent(True)
+    short_timeout(monkeypatch, app.api)
+    short_retry(monkeypatch, app.api, wait_s=20)  # which would outlast every limit
+    started = time.monotonic()
+    for attempts in (1, 2):
+        assert app.disarm(baseline=8)["outcome"] == "no_answer"
+        assert app.gateway.sent == [1] * attempts
+    assert time.monotonic() - started < 5
+
+
+def test_an_arm_kept_waiting_since_before_the_unlock_does_not_stop_the_disarm(app):
+    with app.ctx._cmd_lock:
+        arming = threading.Thread(target=app.app_arm, daemon=True)
+        arming.start()
+        wait_for(lambda: app.api.sac_arm_watch.pending_since(app.ctx.command_file))
+        unlock_at = time.time()
+    arming.join(timeout=5)
+    assert app.gateway.sent == [3]
+    assert app.disarm(unlock_at, baseline=8)["outcome"] == "disarmed"
+    assert app.gateway.sent == [3, 1]
+
+
 @pytest.mark.parametrize("detail", ["command_rejected", "guard_not_connected", "command_in_flight",
                                     "send_failed", "build_failed", "invalid_command_json"])
 def test_failed_arms_do_not_count(app, detail):
@@ -282,7 +367,7 @@ def test_command_is_removed_when_the_dispatch_raises(make_app, monkeypatch):
         command_file.write_text("{}")
         raise OSError("private detail")
 
-    monkeypatch.setattr(app.api, "dispatch_guard_command", broken)
+    monkeypatch.setattr(app.api, "sac_dispatch_once", broken)
     status, answer = call(app.base + "/sac/v1/lock-disarm", "POST", app.token,
                           {"unlock_at": time.time(), "baseline_counter": 8})
     assert (status, answer) == (500, {"error": "OSError"})
@@ -462,7 +547,7 @@ def test_attempt_at_is_just_before_the_send(app, monkeypatch):
     monkeypatch.setattr(app.ctx, "_cmd_lock", lock)
     for owner, name, seconds in [(app.api.guard_alarm, "read_status", 2),
                                  (app.api, "_build_arm_command_args_hex", 4),
-                                 (app.api, "dispatch_guard_command", 8)]:
+                                 (app.api, "sac_dispatch_once", 8)]:
         monkeypatch.setattr(owner, name, taking(seconds, getattr(owner, name)))
     decided_at, decide = [], lock_disarm.decide
 
@@ -611,8 +696,8 @@ def watched(result=None, error=None, **watch_kwargs):
             raise error
         return result
 
-    api = types.SimpleNamespace(dispatch_guard_command=dispatch)
-    return api, ArmWatch.install(api, **watch_kwargs)
+    watch = ArmWatch(**watch_kwargs)
+    return types.SimpleNamespace(dispatch_guard_command=watch.wrap(dispatch)), watch
 
 
 def send(api, command_file="cmd", args=ARM, profile="0x235a0303"):
@@ -624,14 +709,14 @@ def test_watch_records_arms_and_anything_it_cannot_read(args):
     result = {"ok": True}
     api, watch = watched(result, clock=lambda: 50.0)
     assert send(api, args=args) is result
-    assert watch.last_arm_at("cmd") == 50.0 and watch.last_arm_at("other") is None
+    assert watch.last_arm("cmd") == (50.0, 50.0) and watch.last_arm("other") == (None, None)
 
 
 def test_watch_ignores_disarms_and_other_commands():
     api, watch = watched({"ok": True})
     send(api, args=DISARM)
     send(api, profile="0x235a0307")
-    assert watch.last_arm_at("cmd") is None
+    assert watch.last_arm("cmd") == (None, None)
 
 
 def test_watch_records_a_raising_arm_and_passes_the_error_on():
@@ -639,37 +724,180 @@ def test_watch_records_a_raising_arm_and_passes_the_error_on():
     api, watch = watched(error=error, clock=lambda: 50.0)
     with pytest.raises(OSError) as raised:
         send(api)
-    assert raised.value is error and watch.last_arm_at("cmd") == 50.0
+    assert raised.value is error and watch.last_arm("cmd") == (50.0, 50.0)
 
 
 def test_watch_keeps_an_earlier_arm_when_a_later_one_fails():
     results = iter([{"ok": True}, {"ok": False, "detail": "command_rejected"}])
     times = iter([50.0, 60.0])
-    api = types.SimpleNamespace(dispatch_guard_command=lambda *a, **k: next(results))
-    watch = ArmWatch.install(api, clock=lambda: next(times))
+    watch = ArmWatch(clock=lambda: next(times))
+    api = types.SimpleNamespace(dispatch_guard_command=watch.wrap(lambda *a, **k: next(results)))
     send(api), send(api)
-    assert watch.last_arm_at("cmd") == 50.0
+    assert watch.last_arm("cmd") == (50.0, 50.0)
 
 
-@pytest.mark.parametrize("watch_first", [False, True])
-def test_watch_and_diagnostics_install_once_in_either_order(watch_first):
+def test_an_arm_that_waited_for_the_lock_was_asked_for_when_its_request_came():
+    now = [50.0]
+    api, watch = watched({"ok": True}, clock=lambda: now[0])
+    with watch.request("cmd"):
+        assert watch.pending_since("cmd") == 50.0 and watch.pending_since("other") is None
+        now[0] = 60.0
+        send(api)
+    assert watch.last_arm("cmd") == (50.0, 60.0) and watch.pending_since("cmd") is None
+    now[0] = 70.0
+    send(api)  # the time of a finished request is not used again
+    assert watch.last_arm("cmd") == (70.0, 70.0)
+
+
+def test_the_newest_arm_in_progress_is_the_one_that_counts():
+    now = [50.0]
+    watch = ArmWatch(clock=lambda: now[0])
+    with watch.request("cmd"):
+        now[0] = 60.0
+        with watch.request("cmd"):
+            assert watch.pending_since("cmd") == 60.0
+        assert watch.pending_since("cmd") == 50.0
+
+
+def arm_with_a_resend(tmp_path, *results):
+    """An arm asked for at 100, sent at 101 and, after a reconnect, sent again at 110."""
+    now, answers = [100.0], list(results)
+    state_file = tmp_path / command_retry.STATE_FILE_NAME
+
+    def subscribe(at):
+        state_file.write_text(json.dumps({"subscribed_at_utc": at, "counter_sub_confirmed": True}))
+
+    def sleep(_):
+        subscribe("later")
+        now[0] = 110.0
+
+    subscribe("before")
+    watch = ArmWatch(clock=lambda: now[0])
+    dispatch = command_retry.wrap(watch.wrap(lambda *a, **k: answers.pop(0)),
+                                  read_arm=lambda _: (1, 7), settle_s=0, clock=lambda: now[0],
+                                  sleep=sleep, write=lambda line: None)
+    command_file = tmp_path / "cmd"
+    with watch.request(command_file):
+        now[0] = 101.0
+        send(types.SimpleNamespace(dispatch_guard_command=dispatch), command_file)
+    assert answers == []
+    return watch.last_arm(command_file)
+
+
+LOST = {"ok": False, "detail": "timeout"}
+UNSENT = {"ok": False, "detail": "guard_not_connected"}
+NO = {"ok": False, "detail": "command_rejected"}
+
+
+@pytest.mark.parametrize("first, second, expected", [
+    (LOST, {"ok": True}, (100.0, 110.0)),
+    (LOST, LOST, (100.0, 110.0)),
+    (LOST, NO, (100.0, 101.0)),  # the first may still have reached the Guard
+    (LOST, UNSENT, (100.0, 101.0)),
+    (UNSENT, LOST, (100.0, 110.0)),
+    (UNSENT, NO, (None, None)),
+])
+def test_each_send_of_an_arm_is_judged_alone(tmp_path, first, second, expected):
+    assert arm_with_a_resend(tmp_path, first, second) == expected
+
+
+def test_a_disarmed_report_from_before_a_lost_resend_is_not_believed(tmp_path):
+    asked_at, sent_at = arm_with_a_resend(tmp_path, LOST, LOST)
+    reported = ArmState(True, 1, 7, heard_at=105.0)  # at the reconnect, between the two sends
+    assert decide(reported, Request(107.0, 7), arm_asked_at=asked_at, arm_sent_at=sent_at,
+                  now=112.0) is Action.SEND
+
+
+@pytest.mark.parametrize("unlock_at, now, cancels", [
+    (99.0, 120.0, False),  # that unlock's job must not defeat every newer arm
+    (100.0, 120.0, True),  # as decide() orders them
+    (101.0, 120.0, True),
+    (121.0, 120.0, False),  # the clock was set back: the order is not known
+])
+def test_an_unlock_gives_up_an_older_arm_before_waiting_for_the_lock(unlock_at, now, cancels):
+    requests, seen = command_retry.command_requests, []
+
+    class BusyLock:
+        def acquire(self, timeout):
+            seen.append(requests.value())
+            return False
+
+    ctx = types.SimpleNamespace(_cmd_lock=BusyLock(), command_file="cmd")
+    arms = ArmWatch(clock=lambda: 100.0)
+
+    def attempt():
+        assert lock_disarm.attempt(None, ctx, None, Request(unlock_at, 7), arms,
+                                   clock=lambda: now)["outcome"] == "waiting"
+
+    before = requests.value()
+    attempt()  # no arm in progress
+    with arms.request("cmd"):
+        attempt()
+    assert seen == [before, before + cancels]
+
+
+def layers(dispatch):
+    names = [dispatch.__name__]
+    while hasattr(dispatch, "__wrapped__"):
+        dispatch = dispatch.__wrapped__
+        names.append(dispatch.__name__)
+    return names
+
+
+def test_wrappers_install_once_in_order():
+    def dispatch(*args, **kwargs):
+        return {"ok": True}
+
     lines = []
     api = types.SimpleNamespace(
-        dispatch_guard_command=lambda *a, **k: {"ok": True, "detail": "command_accepted"},
+        dispatch_guard_command=dispatch,
         guard_alarm=types.SimpleNamespace(read_status=lambda *a, **k: {}))
-    steps = [lambda: diag.install(api, lines.append), lambda: ArmWatch.install(api)]
-    if watch_first:
-        steps.reverse()
-    watches = []
-    for step in steps + steps:
-        watches.append(step())
-    assert len({id(w) for w in watches if w is not None}) == 1
-    dispatch = api.dispatch_guard_command
-    ArmWatch.install(api), diag.install(api, lines.append)
-    assert api.dispatch_guard_command is dispatch
-    send(api)
-    assert len(lines) == 1
-    assert next(w for w in watches if w is not None).last_arm_at("cmd") is not None
+    watch = install_wrappers(api, lines.append)
+    outer = api.dispatch_guard_command
+    assert install_wrappers(api) is watch and api.dispatch_guard_command is outer
+    assert layers(outer) == ["retried", "watched", "logged", "dispatch"]
+    assert api.sac_dispatch_once is outer.__wrapped__
+    api.sac_dispatch_once("cmd", "res", profile_id="0x235a0303", args_tlv_hex=DISARM)
+    assert len(lines) == 1  # a lock disarm is logged
+
+
+@pytest.mark.parametrize("first", ["app", "simulator"])
+def test_app_and_simulator_share_the_wrappers_whichever_comes_first(tmp_path, first):
+    """In its own process: upstream's module is loaded once per process."""
+    if not (UPSTREAM_SERVER / "owner-service/wyse_guard_api.py").is_file():
+        pytest.skip("upstream not fetched")
+    code = f"""
+import sys
+from pathlib import Path
+sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / "app/secure_alarm_companion/controller")!r}]
+from contract.simulator.harness import load_upstream_api
+from sac_controller.api_launcher import build_server
+from sac_controller.init_data import init_data
+from sac_controller.paths import Layout
+from tests.app.test_lock_disarm import UPSTREAM_SERVER, layers
+
+def app():
+    layout = Layout(Path({str(tmp_path / "data")!r}))
+    init_data(layout)
+    server, ctx = build_server(layout, host="127.0.0.1", port=0,
+                               upstream_dir=UPSTREAM_SERVER / "owner-service",
+                               enrollment_dir=UPSTREAM_SERVER / "enrollment")
+    ctx.stop()
+    server.server_close()
+
+steps = [app, load_upstream_api]
+if {first!r} == "simulator":
+    steps.reverse()
+for step in steps * 2:
+    step()
+    api = sys.modules["wyse_guard_api"]
+    assert layers(api.dispatch_guard_command) == [
+        "retried", "watched", "logged", "dispatch_guard_command"], layers(api.dispatch_guard_command)
+    assert api.sac_dispatch_once is api.dispatch_guard_command.__wrapped__
+print("same")
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and done.stdout.endswith("same\n"), done.stderr
 
 
 def test_client_reads_the_arm_state_and_disarms(app):

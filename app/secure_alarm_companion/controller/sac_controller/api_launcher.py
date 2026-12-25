@@ -15,6 +15,7 @@ import sys
 from dataclasses import asdict
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import command_retry, diag, lock_disarm, provisioning
@@ -53,9 +54,10 @@ def _child_result(rc: int, output: str) -> dict:
 
 BLOCKED_PREFIXES = ("/ghome/", "/api/v1/ghome/", "/api/v1/setup/", "/api/v1/homekit/")
 BLOCKED_PATHS = ("/", "/setup", "/api/v1/ghome", "/api/v1/pairing-qr")
+ARM_PATH = "/api/v1/command/arm"
 # Counted for command_retry: a request on one of these, even one answered without
 # reaching the Guard (ALREADY_APPLIED), cancels a pending resend of an earlier command.
-COMMAND_PATHS = ("/api/v1/command/arm", "/api/v1/command/disarm", "/api/v1/command/panic")
+COMMAND_PATHS = (ARM_PATH, "/api/v1/command/disarm", "/api/v1/command/panic")
 
 
 def _is_blocked(path: str) -> bool:
@@ -81,12 +83,26 @@ def load_upstream_api(upstream_dir: Path):
     return wyse_guard_api
 
 
+def install_wrappers(api: Any, write: Callable[[str], None] = diag._stderr) -> lock_disarm.ArmWatch:
+    """Wrap the loaded upstream API module once; later calls return the same watch.
+
+    From the inside: diag logs each send, the watch times each send, command_retry sends
+    again. A lock disarm goes through sac_dispatch_once, so it is never sent again.
+    """
+    arms = getattr(api, "sac_arm_watch", None)
+    if arms is None:
+        diag.install(api, write)
+        arms = lock_disarm.ArmWatch()
+        api.dispatch_guard_command = api.sac_dispatch_once = arms.wrap(api.dispatch_guard_command)
+        command_retry.install(api, write=write)
+        api.sac_arm_watch = arms
+    return arms
+
+
 def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, enrollment_dir: Path,
                  fabric_secret_runner=subprocess_fabric_secret):
     api = load_upstream_api(upstream_dir)
-    diag.install(api)
-    arms = lock_disarm.ArmWatch.install(api)  # after diag, whose wrapper it goes around
-    command_retry.install(api)
+    arms = install_wrappers(api)
     ctx = api.GuardApiContext(
         state_file=layout.state_file,
         settings_file=layout.settings_file,
@@ -184,7 +200,7 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
 
         def _send_json(self, code, payload) -> None:
             # Upstream answers an arm for a mode that is already on without sending it.
-            if (urlparse(self.path).path == "/api/v1/command/arm" and isinstance(payload, dict)
+            if (urlparse(self.path).path == ARM_PATH and isinstance(payload, dict)
                     and payload.get("outcome") == "ALREADY_APPLIED"):
                 arms.note_arm(ctx.command_file)
             super()._send_json(code, payload)
@@ -215,6 +231,10 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 return
             if path == LOCK_DISARM_PATH:
                 self._lock_disarm()
+                return
+            if path == ARM_PATH:
+                with arms.request(ctx.command_file):
+                    super().do_POST()
                 return
             super().do_POST()
 

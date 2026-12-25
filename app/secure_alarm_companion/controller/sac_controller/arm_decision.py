@@ -38,16 +38,21 @@ class Action(str, Enum):
     ORDER_UNKNOWN = "order_unknown"
 
 
-def decide(state: ArmState, req: Request, *, last_app_arm_at: float | None, now: float) -> Action:
-    """The first matching rule wins."""
+def decide(state: ArmState, req: Request, *, arm_asked_at: float | None,
+           arm_sent_at: float | None, now: float) -> Action:
+    """The first matching rule wins.
+
+    An arm through the app may be sent again long after it was asked for: whether it
+    came after the unlock depends on the asking, whether a state is news on the sending.
+    """
     if not state.ready:
         return Action.WAIT
     if (state.mode == DISARMED_MODE and state.heard_at is not None
             and 0 <= now - state.heard_at <= CONFIRM_WITHIN_S
             # A state from before the last arm through the app says nothing about it.
-            and (last_app_arm_at is None or state.heard_at > last_app_arm_at)):
+            and (arm_sent_at is None or state.heard_at > arm_sent_at)):
         return Action.DISARMED
-    if last_app_arm_at is not None and last_app_arm_at > req.unlock_at:
+    if arm_asked_at is not None and arm_asked_at > req.unlock_at:
         return Action.ARMED_AGAIN
     if req.baseline_counter is None:
         return Action.ORDER_UNKNOWN

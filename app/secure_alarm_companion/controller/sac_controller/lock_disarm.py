@@ -8,9 +8,11 @@ from __future__ import annotations
 import math
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import asdict
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
+from . import command_retry
 from .arm_decision import DISARMED_MODE, Action, ArmState, Request, decide
 from .paths import Layout
 
@@ -52,27 +54,37 @@ def read_arm_state(api: Any, layout: Layout) -> ArmState:
 
 
 class ArmWatch:
-    """When an arm command last went to each Guard through this process.
+    """When an arm was last asked for and last sent to each Guard through this process.
 
-    An arm counts unless the Guard refused it or it was never sent, so anything
-    unclear errs towards leaving the alarm on.
+    Every send is judged alone, a resend by command_retry included. An arm counts unless
+    the Guard refused it or it was never sent, so anything unclear errs towards leaving
+    the alarm on.
     """
 
     def __init__(self, clock: Callable[[], float] = time.time):
         self._clock = clock
         self._lock = threading.Lock()
-        self._last: dict[str, float] = {}
+        self._asked: dict[str, float] = {}
+        self._sent: dict[str, float] = {}
+        self._in_progress: dict[str, list[float]] = {}
+        self._request = threading.local()
 
-    @classmethod
-    def install(cls, api: Any, clock: Callable[[], float] = time.time) -> "ArmWatch":
-        """Wrap the loaded upstream API module once; later calls return the same watch."""
-        watch = getattr(api, "sac_arm_watch", None)
-        if watch is None:
-            watch = api.sac_arm_watch = cls(clock)
-            api.dispatch_guard_command = watch.wrap(api.dispatch_guard_command)
-        return watch
+    @contextmanager
+    def request(self, command_file: Any) -> Iterator[None]:
+        """Around the whole handling of one arm request, on the thread that sends it."""
+        key, asked_at = str(command_file), self._clock()
+        self._request.asked_at = asked_at
+        with self._lock:
+            self._in_progress.setdefault(key, []).append(asked_at)
+        try:
+            yield
+        finally:
+            self._request.asked_at = None
+            with self._lock:
+                self._in_progress[key].remove(asked_at)
 
     def wrap(self, dispatch: Callable[..., dict]) -> Callable[..., dict]:
+        """Goes below command_retry, to see each send."""
         def watched(*args: Any, **kwargs: Any) -> dict:
             started = self._clock()
             try:
@@ -85,9 +97,7 @@ class ArmWatch:
                 self._record(args, kwargs, started)
             return res
 
-        # diag.install reads __wrapped__ as "already wrapped", so only pass it on.
-        if hasattr(dispatch, "__wrapped__"):
-            watched.__wrapped__ = dispatch  # type: ignore[attr-defined]
+        watched.__wrapped__ = dispatch  # type: ignore[attr-defined]
         return watched
 
     def _record(self, args: tuple, kwargs: dict, started: float) -> None:
@@ -97,16 +107,26 @@ class ArmWatch:
             return
         self.note_arm(args[0] if args else kwargs.get("command_file"), started)
 
-    def note_arm(self, command_file: Any, at: float | None = None) -> None:
-        """Somebody asked for the alarm to be on, at this time (now if not given)."""
-        at = self._clock() if at is None else at
+    def note_arm(self, command_file: Any, sent_at: float | None = None) -> None:
+        """An arm that counts, sent at this time (now if not given)."""
+        sent_at = self._clock() if sent_at is None else sent_at
+        asked_at = getattr(self._request, "asked_at", None)
+        asked_at = sent_at if asked_at is None else asked_at
         key = str(command_file)
         with self._lock:
-            self._last[key] = max(at, self._last.get(key, at))
+            self._asked[key] = max(asked_at, self._asked.get(key, asked_at))
+            self._sent[key] = max(sent_at, self._sent.get(key, sent_at))
 
-    def last_arm_at(self, command_file: Any) -> float | None:
+    def last_arm(self, command_file: Any) -> tuple[float | None, float | None]:
+        """(when the last arm was asked for, when one was last sent)"""
+        key = str(command_file)
         with self._lock:
-            return self._last.get(str(command_file))
+            return self._asked.get(key), self._sent.get(key)
+
+    def pending_since(self, command_file: Any) -> float | None:
+        """When the newest arm still being handled was asked for."""
+        with self._lock:
+            return max(self._in_progress.get(str(command_file), ()), default=None)
 
 
 def parse_request(body: dict) -> Request:
@@ -162,6 +182,11 @@ def _answer(outcome: str, attempt_at: float | None, state: ArmState) -> dict:
 def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
             clock: Callable[[], float] = time.time) -> dict:
     """Decide once and, if the unlock may still disarm, send one disarm."""
+    # A resend of an arm from before the unlock would undo this disarm, and holds the lock.
+    # This runs every second or so, so it must not give up an arm newer than the unlock.
+    pending = arms.pending_since(ctx.command_file)
+    if pending is not None and pending <= req.unlock_at <= clock():
+        command_retry.command_requests.bump()
     if not ctx._cmd_lock.acquire(timeout=LOCK_WAIT_S):
         return _answer(Action.WAIT.value, None, ArmState(ready=False))
     try:
@@ -173,7 +198,8 @@ def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
 def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
                     clock: Callable[[], float]) -> dict:
     state = read_arm_state(api, layout)
-    action = decide(state, req, last_app_arm_at=arms.last_arm_at(ctx.command_file), now=clock())
+    asked_at, sent_at = arms.last_arm(ctx.command_file)
+    action = decide(state, req, arm_asked_at=asked_at, arm_sent_at=sent_at, now=clock())
     if action is not Action.SEND:
         return _answer(action.value, None, state)
     # ctx is one server's: once the Guard refuses the service user, use the owner.
@@ -181,7 +207,8 @@ def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmW
     args_hex = api._build_arm_command_args_hex(DISARMED_MODE, user_id)
     attempt_at = clock()
     try:
-        res = api.dispatch_guard_command(
+        # Below command_retry, whose second send would skip the decision above.
+        res = api.sac_dispatch_once(
             ctx.command_file, ctx.command_result_file, profile_id=ARM_PROFILE,
             command_type=1, schema_version=5, args_tlv_hex=args_hex)
     except BaseException:

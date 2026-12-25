@@ -14,13 +14,12 @@ CONTROLLER_DIR = REPO_ROOT / "app/secure_alarm_companion/controller"
 
 
 def _install_app_wrappers(module) -> None:
-    """Wrap the module as the app does (sac_controller.diag, command_retry), so the simulator
-    sends commands exactly as the app would, whatever loaded the module first."""
+    """Wrap the module as the app does, so the simulator sends commands exactly as
+    the app would, whatever loaded the module first."""
     if str(CONTROLLER_DIR) not in sys.path:
         sys.path.insert(0, str(CONTROLLER_DIR))
-    from sac_controller import command_retry, diag
-    diag.install(module, lambda line: None)
-    command_retry.install(module, write=lambda line: None)
+    from sac_controller import api_launcher
+    api_launcher.install_wrappers(module, lambda line: None)
 
 
 def _configure_like_app(ctx) -> None:

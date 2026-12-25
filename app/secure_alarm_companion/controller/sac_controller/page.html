@@ -29,6 +29,7 @@
   <dt>Guard node ID</dt><dd id="node">–</dd>
   <dt>Fabric ID</dt><dd id="fabric">–</dd>
   <dt>Advertised host</dt><dd id="host">–</dd>
+  <dt>Guard address</dt><dd id="guardip">–</dd>
   <dt>Guard connected</dt><dd id="connected">–</dd>
   <dt>Version</dt><dd id="version">–</dd>
 </dl>
@@ -47,7 +48,7 @@
      Entry Key is printed on the Guard and never stored, so it is shown as typed. -->
 <div id="enrol" class="panel" role="group" aria-labelledby="enroltitle" hidden>
   <strong id="enroltitle">Enrol the Guard</strong>
-  <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list; reserve it there.</span>
+  <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list. The app keeps track of it after enrolment.</span>
   <input id="guardaddr" type="text" inputmode="decimal" aria-label="Guard IP address" placeholder="Guard IP address, e.g. 192.168.1.50"
          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
          data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
@@ -99,9 +100,11 @@ function render(s) {
   $("problems").replaceChildren(...s.problems.map((p) => { const li = document.createElement("li"); li.textContent = p; return li; }));
   $("node").textContent = s.guard_node_id || "–"; $("fabric").textContent = s.fabric_id || "–";
   $("host").textContent = s.advertise_host || "–";
+  const gsrc = { tunnel: "learned from the Guard's connection", enrol: "entered at Enrol" }[s.guard_ip_source];
+  $("guardip").textContent = s.guard_ip ? `${s.guard_ip} (${gsrc || "unknown source"})` : "–";
   const src = { detected: "detected automatically", option: "set in the app options" }[s.advertise_host_source];
   $("hostconfirm").textContent = s.advertise_host
-    ? `The Guard will be told to connect to ${s.advertise_host} (${src}). Make sure this address never changes: reserve it in your router.`
+    ? `The Guard will be told to connect to ${s.advertise_host} (${src}). The Guard is given this address once. If this host's address ever changes, the Guard must be enrolled again.`
     : "This host's address is unknown, so the Guard cannot be set up yet.";
   $("provision").querySelector("button").disabled = !s.advertise_host;
   window.currentHost = s.advertise_host;

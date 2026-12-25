@@ -119,8 +119,12 @@ def record_all(out_dir: Path) -> list[str]:
             # in the window is the one that locks (retry_after is the full 900 s).
             for _ in range(4):
                 _call(sim, "POST", "/api/v1/command/disarm", {"pin": "0000"})
-            captured["disarm_pin_locked_out.json"] = _call(
-                sim, "POST", "/api/v1/command/disarm", {"pin": "0000"})
+            locked = _call(sim, "POST", "/api/v1/command/disarm", {"pin": "0000"})
+            # Upstream computes retry_after as int(lockout_until - now), so a
+            # slow run reads 899. Anything within 5 s of 900 is the full lockout.
+            if isinstance(locked.get("retry_after"), int) and 895 <= locked["retry_after"] <= 900:
+                locked["retry_after"] = 900
+            captured["disarm_pin_locked_out.json"] = locked
         finally:
             sim.stop()
     for name, payload in captured.items():

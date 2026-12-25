@@ -1,0 +1,376 @@
+# Keep the sleeping Guard's tunnel up, and log what the tunnel does.
+#
+# Upstream v1.1.5 enables TCP keepalive with a 20 s idle time on the Guard's
+# tunnel connection. The Guard deep-sleeps and does not answer probes, so its
+# tunnel was reset after ~80 s of quiet (11 drops in 68 min on a real Guard,
+# each when it wrote after ~110 s idle; 1 in ~2 h before v1.1.5).
+#
+# This sets the keepalive idle/interval to 300 s (probe count stays 3): longer
+# than the Guard's 120 s subscription liveness, so a live Guard is never probed
+# and a dead peer is still reaped. Upstream's other protections stay (60 s
+# pre-tunnel idle timeout, SetIdleTimeout(0) after TunOpen, replaced-by-tunopen
+# and too-many-connections eviction).
+#
+# It also adds timestamped "[sac-tunnel]" lines (stdout, and $SAC_TUNNEL_LOG
+# when set, rotated to .1 at 512 KiB) for connection, TunOpen, route, eviction,
+# no-route and send-failure events, and SacTunnelLogCommandTimeout(), which the
+# gateway calls on a Guard command timeout to log each tunnel connection's
+# TCP_INFO. Lines carry no payloads or secrets.
+#
+# Apply in /build (paths are openweave-src/... and owner-service/...), after
+# 0001 and 0004.
+#
+# Copyright (c) 2026 Secure Alarm Companion contributors
+# Licensed under the Apache License, Version 2.0. Derived from OpenWeave
+# (src/test-apps/TestWeaveTunnelServer.cpp; Copyright (c) 2018 Google LLC,
+# Copyright (c) 2014-2017 Nest Labs, Inc.) via nest-secure-resurrection
+# (server/patches/MockTunnelServer.cpp, server/owner-service/wyse_owner_service_v2.cpp).
+# See NOTICE.
+#
+diff --git a/openweave-src/src/test-apps/MockTunnelServer.cpp b/openweave-src/src/test-apps/MockTunnelServer.cpp
+index d258272..d30aa77 100644
+--- a/openweave-src/src/test-apps/MockTunnelServer.cpp
++++ b/openweave-src/src/test-apps/MockTunnelServer.cpp
+@@ -36,6 +36,13 @@
+ #include <inttypes.h>
+ #include <unistd.h>
+ #include <arpa/inet.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <time.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <netinet/in.h>
++#include <netinet/tcp.h>
+ 
+ #include <cstdio>
+ #include "ToolCommon.h"
+@@ -88,6 +95,48 @@ static void LogTunIPv6Packet(const char *tag, nl::Weave::System::PacketBuffer *m
+     fflush(stdout);
+ }
+ 
++// One timestamped tunnel event: "[sac-tunnel] <UTC ISO-8601 ms> <event> k=v ...".
++// To stdout, and appended to $SAC_TUNNEL_LOG when set (rotated to <path>.1 at
++// 512 KiB). File errors are ignored. Never log message payloads.
++static void SacTunLog(const char *fmt, ...)
++{
++    static const off_t kMaxLogBytes = 512 * 1024;
++    struct timespec ts;
++    struct tm tmv;
++    char stamp[32] = "?";
++    char body[512];
++    va_list ap;
++
++    if (clock_gettime(CLOCK_REALTIME, &ts) == 0 && gmtime_r(&ts.tv_sec, &tmv) != NULL)
++    {
++        char base[24];
++        if (strftime(base, sizeof(base), "%Y-%m-%dT%H:%M:%S", &tmv) > 0)
++            snprintf(stamp, sizeof(stamp), "%s.%03ldZ", base, (long)(ts.tv_nsec / 1000000));
++    }
++    va_start(ap, fmt);
++    vsnprintf(body, sizeof(body), fmt, ap);
++    va_end(ap);
++
++    printf("[sac-tunnel] %s %s\n", stamp, body);
++    fflush(stdout);
++
++    const char *path = getenv("SAC_TUNNEL_LOG");
++    if (path == NULL || path[0] == '\0')
++        return;
++    struct stat st;
++    if (stat(path, &st) == 0 && st.st_size >= kMaxLogBytes)
++    {
++        char old[1024];
++        if (snprintf(old, sizeof(old), "%s.1", path) < (int)sizeof(old))
++            rename(path, old);
++    }
++    FILE *f = fopen(path, "a");
++    if (f == NULL)
++        return;
++    fprintf(f, "[sac-tunnel] %s %s\n", stamp, body);
++    fclose(f);
++}
++
+ 
+ #if WEAVE_CONFIG_ENABLE_TUNNELING
+ 
+@@ -111,6 +160,8 @@ static WEAVE_ERROR SendStatusReportResponse(ExchangeContext *ec, uint32_t profil
+ 
+ WeaveTunnelServer gTunServer;
+ WeaveEchoServer gEchoServer;
++// gTunServer's connection table (private), for SacTunnelLogCommandTimeout; set in Init.
++static ConnectionTable *sSacConTable = NULL;
+ 
+ uint32_t gCurrTestNum = 0;
+ bool gReconnectSent = false;
+@@ -246,7 +297,12 @@ WeaveTunnelServer::WeaveTunnelServer()
+     memset((void *)vRouteDB.RouteTable, 0, sizeof(vRouteDB.RouteTable));
+ }
+ 
+-static const uint16_t kTunnelKeepAliveIntervalSec = 20;
++// Kernel keepalive idle time (TCP_KEEPIDLE) and probe interval, in seconds;
++// OpenWeave's EnableKeepAlive sets both from this value. A sleeping Guard does
++// not answer probes, but a live one writes at least every 120 s (its
++// subscription liveness), so 300 s never probes a live Guard and still reaps a
++// dead peer (300 s idle + 3 x 300 s probes).
++static const uint16_t kTunnelKeepAliveIntervalSec = 300;
+ static const uint16_t kTunnelKeepAliveProbeCount  = 3;
+ static const uint32_t kPreTunnelIdleTimeoutMs     = 60000;
+ 
+@@ -269,9 +325,8 @@ void WeaveTunnelServer::EvictConnection(WeaveConnection *con, const char *reason
+         return;
+     char ipAddrStr[64];
+     con->PeerAddr.ToString(ipAddrStr, sizeof(ipAddrStr));
+-    printf("Tunnel evicting connection node=0x%016" PRIx64 " addr=%s reason=%s\n",
+-           con->PeerNodeId, ipAddrStr, reason);
+-    fflush(stdout);
++    SacTunLog("evict con=%p node=0x%016" PRIx64 " addr=%s reason=%s",
++              (void *)con, con->PeerNodeId, ipAddrStr, reason);
+     vRouteDB.RemoveRouteEntryByConnection(con);
+     mConTable.RemoveConnection(con);
+     con->Abort();
+@@ -326,6 +381,7 @@ void WeaveTunnelServer::HandleConnectionReceived(WeaveMessageLayer *msgLayer, We
+     con->PeerAddr.ToString(ipAddrStr, sizeof(ipAddrStr));
+ 
+     WeaveLogDetail(WeaveTunnel, "Connection received from node (%s)\n", ipAddrStr);
++    SacTunLog("conn-received con=%p addr=%s", (void *)con, ipAddrStr);
+ 
+     con->OnConnectionClosed = HandleConnectionClosed;
+     con->AppState = &gTunServer;
+@@ -361,6 +417,7 @@ WEAVE_ERROR WeaveTunnelServer::Init (WeaveExchangeManager *exchangeMgr)
+     WEAVE_ERROR err = WEAVE_NO_ERROR;
+ 
+     ExchangeMgr = exchangeMgr;
++    sSacConTable = &mConTable;
+ 
+     MessageLayer.OnConnectionReceived = HandleConnectionReceived;
+     MessageLayer.OnReceiveError = HandleMessageReceiveError;
+@@ -546,10 +603,20 @@ WEAVE_ERROR WeaveTunnelServer::ProcessIPv6Message (WeaveConnection *con, const W
+ 
+             err = outgoingWeaveCon->SendTunneledMessage(&msgInfo, msg);
+             msg = NULL;
++            if (err != WEAVE_NO_ERROR)
++            {
++                SacTunLog("send-failed con=%p node=0x%016" PRIx64 " err=%ld",
++                          (void *)outgoingWeaveCon, outgoingWeaveCon->PeerNodeId, (long)err);
++            }
+         }
+         else
+         {
+             WeaveLogDetail(WeaveTunnel, "No route to host\n");
++            {
++                char dstStr[INET6_ADDRSTRLEN];
++                destIP6Addr.ToString(dstStr, sizeof(dstStr));
++                SacTunLog("no-route dst=%s", dstStr);
++            }
+             //Send No Route to host;
+         }
+     }
+@@ -623,6 +690,8 @@ void WeaveTunnelServer::StoreGatewayInfoForPriority(WeaveConnection *conn, uint8
+ 
+     vRouteDB.RouteTable[rtIndex].priority[priorityIndex] = priorityVal;
+     vRouteDB.RouteTable[rtIndex].outgoingCon[priorityIndex] = conn;
++    SacTunLog("route-install con=%p node=0x%016" PRIx64 " index=%d priority=%d",
++              (void *)conn, msgInfo->SourceNodeId, (int)rtIndex, (int)priorityVal);
+     //Set the Tunnel Data handler
+     vRouteDB.RouteTable[rtIndex].outgoingCon[priorityIndex]->OnTunneledMessageReceived = HandleTunnelDataMessage;
+     //Set the PeerNodeId in connection object
+@@ -882,6 +951,9 @@ void WeaveTunnelServer::HandleTunnelControlMsg (ExchangeContext *ec, const IPPac
+                 WeaveLogDetail(WeaveTunnel, "Received TunOpenV2 message for Tunnel role :%u, type :%u, \
+                                              srcIntf :%u, livenessStrategy :%u, livenessTimeout:%u\n",
+                                             role, tunnelType, srcIntfType, livenessStrategy, livenessTimeout);
++                SacTunLog("tun-open con=%p node=0x%016" PRIx64 " liveness_strategy=%u liveness_timeout=%u",
++                          (void *)ec->Con, msgInfo->SourceNodeId, (unsigned)livenessStrategy,
++                          (unsigned)livenessTimeout);
+ 
+                 // Set the buffer start pointer for the subsequent parsing of the fabric and routes
+                 payload->SetStart(p);
+@@ -924,7 +996,9 @@ void WeaveTunnelServer::HandleTunnelControlMsg (ExchangeContext *ec, const IPPac
+                             tunServer->EvictConnection(oldCon, "replaced-by-tunopen");
+                         }
+                     }
+-                    // Active tunnel relies on kernel TCP keepalive (20s x 3 = ~80s) rather than app idle timeout.
++                    // Active tunnel relies on kernel TCP keepalive rather than app idle timeout:
++                    // 300 s idle outlasts the Guard's 120 s liveness writes, so a sleeping
++                    // (live) Guard is never probed; a dead peer goes after ~300 s + 3 x 300 s.
+                     ec->Con->SetIdleTimeout(0);
+                     ec->Con->EnableKeepAlive(kTunnelKeepAliveIntervalSec, kTunnelKeepAliveProbeCount);
+                 }
+@@ -1064,6 +1138,8 @@ void WeaveTunnelServer::HandleConnectionClosed (WeaveConnection *con, WEAVE_ERRO
+     WeaveTunnelServer *tServer = static_cast<WeaveTunnelServer *>(con->AppState);
+ 
+     con->PeerAddr.ToString(ipAddrStr, sizeof(ipAddrStr));
++    SacTunLog("conn-closed con=%p node=0x%016" PRIx64 " addr=%s err=%ld",
++              (void *)con, con->PeerNodeId, ipAddrStr, (long)conErr);
+ 
+     if (conErr == WEAVE_NO_ERROR)
+     {
+@@ -1301,11 +1377,19 @@ void WeaveTunnelServer::RecvdFromServiceTunEndPoint (TunEndPoint *tunEP, PacketB
+                 //Send over TCP Connection
+                 err = outgoingWeaveCon->SendTunneledMessage(&msgInfo, msg);
+                 msg = NULL;
++                if (err != WEAVE_NO_ERROR)
++                {
++                    SacTunLog("send-failed con=%p node=0x%016" PRIx64 " err=%ld",
++                              (void *)outgoingWeaveCon, outgoingWeaveCon->PeerNodeId, (long)err);
++                }
+                 SuccessOrExit(err);
+             }
+             else
+             {
+                 printf("No appropriate outgoing connection found; Discarding message\n");
++                char dstStr[INET6_ADDRSTRLEN];
++                destIP6Addr.ToString(dstStr, sizeof(dstStr));
++                SacTunLog("no-route dst=%s", dstStr);
+             }
+         }
+         else
+@@ -1314,6 +1398,7 @@ void WeaveTunnelServer::RecvdFromServiceTunEndPoint (TunEndPoint *tunEP, PacketB
+             destIP6Addr.ToString(dstStr, sizeof(dstStr));
+             printf("No entry in route table for connection (dst=%s)\n", dstStr);
+             fflush(stdout);
++            SacTunLog("no-route dst=%s", dstStr);
+         }
+     }
+ 
+@@ -1436,6 +1521,119 @@ void ConnectionTable::RemoveConnection(WeaveConnection *aCon)
+         }
+     }
+ }
++
++// The connection a route entry currently sends on (GetOutgoingConn's choice).
++static const WeaveConnection *SacRouteConn(const VirtualRouteTable::RouteEntry &e)
++{
++    if (e.outgoingCon[0] && !e.outgoingCon[1])
++        return e.outgoingCon[0];
++    if (e.outgoingCon[1] && !e.outgoingCon[0])
++        return e.outgoingCon[1];
++    return (e.priority[0] < e.priority[1]) ? e.outgoingCon[0] : e.outgoingCon[1];
++}
++
++// Peer address of a socket as text, IPv4-mapped IPv6 shown as IPv4 (as
++// IPAddress::ToString does). False if fd is not a connected TCP socket.
++static bool SacSocketPeer(int fd, char *buf, size_t len, uint16_t *port)
++{
++    int type = 0;
++    socklen_t tlen = sizeof(type);
++    struct sockaddr_storage ss;
++    socklen_t slen = sizeof(ss);
++    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tlen) != 0 || type != SOCK_STREAM)
++        return false;
++    if (getpeername(fd, (struct sockaddr *)&ss, &slen) != 0)
++        return false;
++    if (ss.ss_family == AF_INET)
++    {
++        const struct sockaddr_in *s4 = (const struct sockaddr_in *)&ss;
++        *port = ntohs(s4->sin_port);
++        return inet_ntop(AF_INET, &s4->sin_addr, buf, len) != NULL;
++    }
++    if (ss.ss_family == AF_INET6)
++    {
++        const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)&ss;
++        *port = ntohs(s6->sin6_port);
++        if (IN6_IS_ADDR_V4MAPPED(&s6->sin6_addr))
++            return inet_ntop(AF_INET, &s6->sin6_addr.s6_addr[12], buf, len) != NULL;
++        return inet_ntop(AF_INET6, &s6->sin6_addr, buf, len) != NULL;
++    }
++    return false;
++}
++
++// OpenWeave keeps the TCP socket fd protected (EndPointBasis::mSocket), so find
++// it by scanning fds for a TCP socket whose peer matches the connection's peer
++// address and port (address only if the port is unknown).
++static int SacFindConnFd(WeaveConnection *con)
++{
++    char want[INET6_ADDRSTRLEN] = "";
++    uint16_t wantPort = 0;
++    IPAddress peerAddr = con->PeerAddr;
++    nl::Inet::TCPEndPoint *ep = con->GetTCPEndPoint();
++    if (ep == NULL || ep->GetPeerInfo(&peerAddr, &wantPort) != INET_NO_ERROR)
++    {
++        peerAddr = con->PeerAddr;
++        wantPort = 0;
++    }
++    peerAddr.ToString(want, sizeof(want));
++    for (int fd = 0; fd < 1024; fd++)
++    {
++        char got[INET6_ADDRSTRLEN];
++        uint16_t gotPort = 0;
++        if (SacSocketPeer(fd, got, sizeof(got), &gotPort) && strcmp(got, want) == 0 &&
++            (wantPort == 0 || gotPort == wantPort))
++            return fd;
++    }
++    return -1;
++}
++
++// Called by the gateway when a Guard command times out: one line per tunnel
++// connection with its kernel TCP state, to tell a backed-off TCP send, a stale
++// route and an unanswered message apart.
++void SacTunnelLogCommandTimeout(uint64_t guardNodeId)
++{
++    (void)guardNodeId;
++    const VirtualRouteTable &rt = gTunServer.GetRouteTable();
++    int logged = 0;
++    for (int i = 0; sSacConTable != NULL && i < CONNECTION_TABLE_SIZE; i++)
++    {
++        WeaveConnection *con = sSacConTable->mTable[i].mConnection;
++        if (con == NULL)
++            continue;
++        int routed = 0;
++        for (int r = 0; r < SERVICE_ROUTE_TABLE_SIZE && !routed; r++)
++        {
++            const VirtualRouteTable::RouteEntry &e = rt.RouteTable[r];
++            if (e.routeState == VirtualRouteTable::kRouteEntryState_Valid && !e.prefix.IsZero() &&
++                SacRouteConn(e) == con)
++                routed = 1;
++        }
++        unsigned state = 0, unacked = 0, retransmits = 0, backoff = 0, rto = 0, lastData = 0, lastAck = 0;
++#ifdef TCP_INFO
++        int fd = SacFindConnFd(con);
++        struct tcp_info ti;
++        socklen_t tilen = sizeof(ti);
++        memset(&ti, 0, sizeof(ti));
++        if (fd >= 0 && getsockopt(fd, IPPROTO_TCP, TCP_INFO, &ti, &tilen) == 0)
++        {
++            state = ti.tcpi_state;
++            unacked = ti.tcpi_unacked;
++            retransmits = ti.tcpi_retransmits;
++            backoff = ti.tcpi_backoff;
++            rto = ti.tcpi_rto;
++            lastData = ti.tcpi_last_data_recv;
++            lastAck = ti.tcpi_last_ack_recv;
++        }
++#endif
++        SacTunLog("cmd-timeout con=%p node=0x%016" PRIx64 " routed=%d state=%u unacked=%u retransmits=%u"
++                  " backoff=%u rto_us=%u last_data_recv_ms=%u last_ack_recv_ms=%u",
++                  (void *)con, con->PeerNodeId, routed, state, unacked, retransmits, backoff, rto,
++                  lastData, lastAck);
++        logged++;
++    }
++    if (logged == 0)
++        SacTunLog("cmd-timeout no-connections");
++}
+ #endif //WEAVE_CONFIG_ENABLE_TUNNELING
+ 
+ 
+diff --git a/owner-service/wyse_owner_service_v2.cpp b/owner-service/wyse_owner_service_v2.cpp
+index 05b8a95..75f6d9f 100644
+--- a/owner-service/wyse_owner_service_v2.cpp
++++ b/owner-service/wyse_owner_service_v2.cpp
+@@ -31,6 +31,8 @@
+ #include <Weave/Support/crypto/WeaveCrypto.h>
+ 
+ extern WeaveTunnelServer gTunServer;
++// Patch 0005: log each tunnel connection's TCP state (MockTunnelServer.cpp).
++void SacTunnelLogCommandTimeout(uint64_t guardNodeId);
+ 
+ using namespace nl::Inet;
+ using namespace nl::Weave;
+@@ -3238,6 +3240,7 @@ static void HandleGuardCommandResponse(ExchangeContext *ec, const IPPacketInfo *
+ 
+ static void HandleGuardCommandTimeout(ExchangeContext *ec)
+ {
++    SacTunnelLogCommandTimeout(gLiveState.guardNodeId);
+     printf("WDM custom-cmd timeout id=%s\n", gPendingCmd.id.c_str());
+     fflush(stdout);
+     WriteCommandResultJson(gPendingCmd.id, false, 0U, 0U, 0U, 0U, "", "timeout");

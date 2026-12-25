@@ -146,3 +146,9 @@ def test_other_roles_leave_the_settings_file_alone(layout, monkeypatch):
 def test_guard_api_env_pins_sse_keepalive(layout):
     _, env = roles.guard_api_command(layout)
     assert env["NSR_SSE_KEEPALIVE_SEC"] == "15"
+
+
+def test_gateway_env_names_tunnel_log(layout):
+    assert role_env("gateway", layout, PROV)["SAC_TUNNEL_LOG"] == str(layout.tunnel_log)
+    for role in ("directory", "pairing"):
+        assert "SAC_TUNNEL_LOG" not in role_env(role, layout, PROV)

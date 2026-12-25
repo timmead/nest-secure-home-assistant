@@ -226,3 +226,68 @@ def test_0004_allowlist_ignores_malformed_entries(allowlist):
 def test_0004_allowlist_all_malformed_fails_closed(allowlist):
     assert allowlist("nope") == "0 0 0|???e"  # shown sanitised
     assert allowlist(",") == "0 0 0|,"
+
+
+PATCH_0005 = ROOT / "app/secure_alarm_companion/patches/0005-tunnel-keepalive.patch"
+TUNNEL_SOURCE = UPSTREAM_SERVER / "patches/MockTunnelServer.cpp"
+
+
+@pytest.fixture
+def gateway_0005(tmp_path):
+    """MockTunnelServer.cpp and the gateway source after 0001, 0004 and 0005,
+    applied from a /build-like tree the way the Dockerfile does."""
+    if not (OWNER_SOURCE.is_file() and TUNNEL_SOURCE.is_file()):
+        pytest.skip("upstream not fetched")
+    owner = tmp_path / "owner-service/wyse_owner_service_v2.cpp"
+    tunnel = tmp_path / "openweave-src/src/test-apps/MockTunnelServer.cpp"
+    owner.parent.mkdir(parents=True)
+    tunnel.parent.mkdir(parents=True)
+    shutil.copy(OWNER_SOURCE, owner)
+    shutil.copy(TUNNEL_SOURCE, tunnel)
+    for args in (["--include=owner-service/*", str(PATCH_0001)], [str(PATCH_0004)], [str(PATCH_0005)]):
+        subprocess.run(["git", "apply", *args], cwd=tmp_path, check=True, capture_output=True)
+    return tunnel.read_text(), owner.read_text()
+
+
+def test_upstream_tunnel_keepalive_is_20s():
+    # guards the meaning of the next test
+    if not TUNNEL_SOURCE.is_file():
+        pytest.skip("upstream not fetched")
+    assert "kTunnelKeepAliveIntervalSec = 20;" in TUNNEL_SOURCE.read_text()
+
+
+def test_0005_keepalive_idle_outlasts_guard_liveness(gateway_0005):
+    tunnel, _ = gateway_0005
+    assert "kTunnelKeepAliveIntervalSec = 300;" in tunnel
+    assert "kTunnelKeepAliveIntervalSec = 20;" not in tunnel
+
+
+def test_0005_keeps_upstream_protections(gateway_0005):
+    tunnel, _ = gateway_0005
+    assert "SetIdleTimeout(kPreTunnelIdleTimeoutMs)" in tunnel
+    assert "SetIdleTimeout(0)" in tunnel
+    assert '"replaced-by-tunopen"' in tunnel
+    assert '"too-many-connections-no-route"' in tunnel
+
+
+def test_0005_logs_tunnel_events_with_time(gateway_0005):
+    tunnel, _ = gateway_0005
+    for event in ("conn-received", "conn-closed", "tun-open", "route-install",
+                  "evict", "no-route", "send-failed", "cmd-timeout"):
+        assert event in tunnel, event
+    assert "[sac-tunnel]" in tunnel and "gmtime_r" in tunnel
+    assert "SAC_TUNNEL_LOG" in tunnel and "TCP_INFO" in tunnel
+    assert "liveness_timeout=" in tunnel
+
+
+def test_0005_logs_tcp_state_on_command_timeout(gateway_0005):
+    _, owner = gateway_0005
+    body = owner.split("static void HandleGuardCommandTimeout(", 1)[1].split("\n}", 1)[0]
+    assert "SacTunnelLogCommandTimeout(" in body
+
+
+def test_0005_applied_in_dockerfile():
+    d = DOCKERFILE.read_text()
+    assert (d.index("0004-safe-settings-push.patch")
+            < d.index("0005-tunnel-keepalive.patch")
+            < d.index("/build/openweave-src/configure"))

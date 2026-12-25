@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed: Home Assistant commands sometimes took 30 s or more, or failed.
+  Upstream v1.1.5 made the app drop the Guard's connection after about 80 s
+  of quiet, because the sleeping Guard does not answer connection checks.
+  Those checks now wait 5 minutes, longer than the Guard ever stays quiet.
+- Arm and disarm are resent once if the Guard reconnects while a command is
+  in flight, unless the Guard already acted on it.
+- While an arm or disarm is being resent, other Guard commands (panic, Detect
+  tests) wait for it, up to about 45 s.
+- The app keeps a timestamped log of the Guard's connection (`[sac-tunnel]`).
+  It is in the app log and in the Guard logs zip on the app page.
+
 ## 0.4.0
 
 - The app is now built on upstream v1.1.5.

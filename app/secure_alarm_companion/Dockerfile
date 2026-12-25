@@ -57,7 +57,10 @@ RUN cp upstream/server/patches/GuardEnrollment.h upstream/server/patches/GuardEn
 RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
 # 3d. Never delay the Guard subscription with a settings notify; push settings
 # one stage at a time (sac_push_traits) and report the outcome in the live state.
-    && git apply /build/sac-patches/0004-safe-settings-push.patch
+    && git apply /build/sac-patches/0004-safe-settings-push.patch \
+# 3e. Keepalive idle 300 s on the Guard's tunnel (a sleeping Guard ignores probes);
+# timestamped [sac-tunnel] log and TCP state on a Guard command timeout.
+    && git apply /build/sac-patches/0005-tunnel-keepalive.patch
 
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \

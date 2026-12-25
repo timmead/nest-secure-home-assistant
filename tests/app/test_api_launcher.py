@@ -86,6 +86,22 @@ def test_diagnostics_wrap_the_upstream_module(running):
     api = sys.modules["wyse_guard_api"]
     assert hasattr(api.dispatch_guard_command, "__wrapped__")
     assert hasattr(api.guard_alarm.read_status, "__wrapped__")
+    assert getattr(api.dispatch_guard_command, "__sac_retry__", False) is True
+
+
+def test_command_posts_are_counted_for_the_retry_gate(running):
+    from sac_controller import command_retry
+    base, _, token = running
+    counter = command_retry.command_requests
+    for path in ("/api/v1/command/arm", "/api/v1/command/disarm", "/api/v1/command/panic"):
+        before = counter.value()
+        call(base + path, method="POST", token=token, body={"mode": "bogus"})
+        assert counter.value() == before + 1, path
+    before = counter.value()
+    call(base + "/api/v1/command/armx", method="POST", token=token, body={})
+    call(base + "/api/v1/users", method="POST", token=token, body={})
+    call(base + "/api/v1/status", token=token)
+    assert counter.value() == before
 
 
 def test_user_changes_need_no_master_passcode(running):

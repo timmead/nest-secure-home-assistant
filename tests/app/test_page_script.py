@@ -44,7 +44,8 @@ def test_inline_script_parses(tmp_path):
     "Not found in Home Assistant",
     "Listening for unlocks",
     "Anyone with a working lock code can disarm the alarm.",
-    "#locks[hidden] { display: none; }",  # .panel's own display would show it
+    "form[hidden], .panel[hidden] { display: none; }",  # their own display would show them
+    "#locklist .note { display: block; }",  # below the lock's name, not beside it
 ])
 def test_the_page_has_the_lock_panel(text):
     assert text in page_text()
@@ -70,13 +71,25 @@ const document = { activeElement: null, createElement: () => new El(),
 const window = {};
 const intervals = [];
 const setInterval = (f, ms) => intervals.push([f, ms]);
-const setTimeout = () => 1;
+const timers = new Map();
+let timerIds = 0;
+const setTimeout = (f, ms) => { timers.set(++timerIds, { f, ms }); return timerIds; };
+const clearTimeout = (id) => timers.delete(id);
+// Lets 10 s pass for the requests that are waiting.
+const expire = () => {
+  for (const [id, { f, ms }] of [...timers]) {
+    if (ms === 10000) { timers.delete(id); f(); }
+  }
+};
+// Never settles, unless the request is aborted.
+const never = (signal) => new Promise((_, reject) =>
+  signal.addEventListener("abort", () => reject(new Error("aborted"))));
 const reply = (status, body) =>
   ({ ok: status < 300, status, json: async () => structuredClone(body) });
 const lock = (device_id, name, more = {}) =>
   ({ device_id, name, area: null, supported: true, linked: false, found: true, ...more });
 const server = {
-  state: "ENROLLED", route: 200, post: null, hold: null, posts: [],
+  state: "ENROLLED", route: 200, get: null, post: null, hold: null, posts: [], gets: 0,
   locks: {
     listening: true, reason: null, phone: null, phones: ["mobile_app_tims_i_phone"], job: null,
     locks: [lock("front", "<b>Front</b>", { area: "Entry Hall" }),
@@ -95,8 +108,10 @@ const fetch = async (url, options = {}) => {
   if (url !== "controller/v1/lock-links") return reply(404, { error: "Not found" });
   if (options.method === "POST") {
     server.posts.push(JSON.parse(options.body));
-    return server.post();
+    return server.post(options.signal);
   }
+  server.gets += 1;
+  if (server.get) return server.get(options.signal);
   const answer = reply(server.route, server.locks);
   const body = structuredClone(server.locks);
   answer.json = async () => body;
@@ -105,7 +120,7 @@ const fetch = async (url, options = {}) => {
 };
 """
 
-SCENARIO = r"""
+HELPERS = r"""
 const flush = () => new Promise((done) => setImmediate(done));
 const panel = () => elements.locks;
 const rows = () => elements.locklist.children;
@@ -116,9 +131,15 @@ const text = (id) => elements[id].textContent;
 const select = () => elements.locknotify;
 const change = (element) => element.listeners.change();
 const poll = async () => { await pollLocks(); await flush(); };
+const settle = async () => { await flush(); await flush(); };
+const LISTENING = "Listening for unlocks";
+const UNKNOWN = "Status unknown: this page can't reach the app";
+const run = (scenario) => (async () => { await settle(); await scenario(); })()
+  .catch((err) => { console.error(err); process.exit(1); });
+"""
 
-(async () => {
-  await flush(); await flush();
+SCENARIO = r"""
+run(async () => {
   assert.strictEqual(panel().hidden, false);
   assert(intervals.some(([f, ms]) => f === pollLocks && ms === 5000));
 
@@ -152,7 +173,7 @@ const poll = async () => { await pollLocks(); await flush(); };
   server.locks.last = { lock_name: "Front", slot: null, at: 0, outcome: "expired", elapsed_s: 900 };
   await poll();
   assert.strictEqual(box(0), focused);
-  assert.strictEqual(box(0).checked, false);
+  assert.strictEqual(box(0).checked, true);  // a checkbox has no half-finished edit
   assert.strictEqual(box(2).checked, false);
   assert.strictEqual(text("lockstatus"), "Not listening: Lost the connection to Home Assistant");
   assert.match(text("lockjob"), /Front was unlocked.*not disarmed yet/);
@@ -170,7 +191,6 @@ const poll = async () => { await pollLocks(); await flush(); };
   select().value = "kept";
   await poll();
   assert.strictEqual(select().value, "kept");
-  assert.strictEqual(box(0).checked, true);
 
   // a save: nothing can be changed meanwhile, and a failure puts the control back
   server.locks.locks[0].linked = false;
@@ -252,9 +272,114 @@ const poll = async () => { await pollLocks(); await flush(); };
   assert.strictEqual(panel().hidden, true);
   await load(); await flush();
   assert.strictEqual(panel().hidden, true);
-})().catch((err) => { console.error(err); process.exit(1); });
+});
 """
 
 
+def in_stub_browser(tmp_path, scenario):
+    node_runs(tmp_path, STUB + page_script() + HELPERS + scenario)
+
+
 def test_the_lock_panel_in_a_stub_browser(tmp_path):
-    node_runs(tmp_path, STUB + page_script() + SCENARIO)
+    in_stub_browser(tmp_path, SCENARIO)
+
+
+@pytest.mark.parametrize("hang", [
+    "never",  # no answer at all
+    "async (signal) => ({ ok: true, status: 200, json: () => never(signal) })",  # no body
+], ids=["no answer", "no body"])
+def test_a_poll_that_hangs_is_given_up(tmp_path, hang):
+    in_stub_browser(tmp_path, """
+run(async () => {
+  assert.strictEqual(text("lockstatus"), LISTENING);
+  server.get = %s;
+  const before = server.gets;
+  const hanging = pollLocks();
+  await settle();
+  pollLocks();  // never more than one at a time
+  await settle();
+  assert.strictEqual(server.gets, before + 1);
+  assert.strictEqual(text("lockstatus"), LISTENING);
+  expire();
+  await hanging;
+  assert.strictEqual(text("lockstatus"), UNKNOWN);
+  server.get = null;
+  await poll();
+  assert.strictEqual(text("lockstatus"), LISTENING);
+});
+""" % hang)
+
+
+def test_a_save_that_is_never_answered_is_given_up(tmp_path):
+    in_stub_browser(tmp_path, """
+run(async () => {
+  server.post = never;
+  server.get = never;
+  box(0).checked = true;
+  change(box(0));
+  await settle();
+  assert(box(0).disabled && select().disabled);
+  const before = server.gets;
+  expire();
+  await settle();
+  assert.strictEqual(box(0).checked, false);
+  assert(!box(0).disabled && !select().disabled);
+  assert.match(text("lockerror"), /Could not reach the app/);
+  assert.strictEqual(text("lockstatus"), UNKNOWN);
+  assert.strictEqual(server.gets, before + 1);  // at once: the save may have arrived
+});
+""")
+
+
+def test_a_lost_save_does_not_bring_back_the_old_status(tmp_path):
+    in_stub_browser(tmp_path, """
+run(async () => {
+  server.get = async () => { throw new TypeError("offline"); };
+  await poll();
+  assert.strictEqual(text("lockstatus"), UNKNOWN);
+  server.post = async () => { throw new TypeError("offline"); };
+  box(0).checked = true;
+  change(box(0));
+  assert.strictEqual(text("lockstatus"), UNKNOWN);
+  await settle();
+  assert.strictEqual(text("lockstatus"), UNKNOWN);
+  assert.strictEqual(box(0).checked, false);
+  assert(!box(0).disabled);
+  assert.match(text("lockerror"), /Could not reach the app/);
+  // an error answer to a save is no news of the listening either
+  server.post = async () => reply(500, { error: "The change was not saved" });
+  change(box(0));
+  await settle();
+  assert.strictEqual(text("lockstatus"), UNKNOWN);
+  server.post = async () => reply(200, server.locks);
+  change(box(0));
+  await settle();
+  assert.strictEqual(text("lockstatus"), LISTENING);
+});
+""")
+
+
+def test_a_save_that_arrived_although_its_answer_was_lost(tmp_path):
+    in_stub_browser(tmp_path, """
+run(async () => {
+  server.get = never;
+  const older = pollLocks();  // still waiting when the user clicks
+  server.post = async () => {
+    server.locks.locks[0].linked = true;
+    server.get = null;
+    throw new TypeError("connection reset");
+  };
+  document.activeElement = box(0);
+  box(0).checked = true;
+  change(box(0));
+  await settle();
+  await older;
+  assert.strictEqual(box(0).checked, true);
+  assert.strictEqual(text("lockstatus"), LISTENING);
+  assert.match(text("lockerror"), /Could not reach the app/);
+  // the focused box follows the app too
+  server.locks.locks[0].linked = false;
+  await poll();
+  assert.strictEqual(box(0).checked, false);
+});
+""")

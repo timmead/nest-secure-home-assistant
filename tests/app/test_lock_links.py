@@ -570,6 +570,29 @@ def test_catch_up_runs_in_its_own_thread(tmp_path):
     wait_for(lambda: submitted(rig))
 
 
+def test_a_new_connection_during_a_catch_up_is_not_lost(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.home.during["logbook/get_events"] = rig.link.on_connected
+    threading.Thread(target=rig.link.catch_up_forever, daemon=True).start()
+    rig.link.on_connected()
+    # Promptly: the clock stands still, so the schedule's own next run is 10 real seconds away.
+    wait_for(lambda: rig.home.calls.count("logbook/get_events") == 2)
+
+
+def test_slow_answers_are_cached_from_when_they_arrived(tmp_path):
+    rig = Linked(tmp_path)
+
+    def slow():
+        rig.mono.t += 40
+
+    rig.home.during["get_services"] = slow
+    rig.link.status()
+    first = len(rig.home.calls)
+    rig.mono.t += 29
+    rig.link.status()
+    assert len(rig.home.calls) == first
+
+
 def test_answers_are_cached_for_30_s(tmp_path):
     rig = Linked(tmp_path)
     rig.link.status()
@@ -653,6 +676,28 @@ def test_a_rename_does_not_link_again_a_lock_unticked_meanwhile(tmp_path):
     rig.home.during["config/area_registry/list"] = (
         lambda: rig.store.set_linked("front", "", False, NOW))
     rig.link.status()
+    assert rig.store.links() == {}
+
+
+def test_an_untick_during_a_rename_waits_for_it(tmp_path, monkeypatch):
+    rig = Linked(tmp_path, "front")
+    rig.home.answers["config/entity_registry/list"] = [entity("lock.front", "front", name="New")]
+    lock = rig.link._lock = SignallingLock(rig.link._lock)
+    write, held, threads = lock_links._write_atomic, [], []
+
+    def untick_during_the_save(path, text):
+        if not threads:
+            held.append(lock.lock.locked())
+            lock.wanted.clear()
+            threads.append(in_thread(lambda: rig.tick(linked=False)))
+            wait_for(lambda: lock.wanted.is_set() or not threads[0].empty())
+            assert threads[0].empty()  # it has not finished
+        write(path, text)
+
+    monkeypatch.setattr(lock_links, "_write_atomic", untick_during_the_save)
+    rig.link.status()
+    assert held == [True]
+    assert isinstance(threads[0].get(timeout=5), dict)
     assert rig.store.links() == {}
 
 

@@ -17,7 +17,8 @@
   .note { color: #6b7280; font-size: 13px; }
   pre { background: #f3f4f6; padding: 8px; overflow-x: auto; font-size: 12px; }
   .code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
-  #locks[hidden] { display: none; }
+  form[hidden], .panel[hidden] { display: none; }
+  #locklist .note { display: block; }
 </style>
 </head>
 <body>
@@ -235,6 +236,8 @@ let lockData = null;     // the last status; null until there is one, or if the 
 let lockSaving = false;
 let lockSaves = 0;       // so that a reply asked for before a save is ignored
 let lockRows = new Map();
+let lockPoll = null;     // the one poll in flight
+let lockUnknown = false; // a request was lost, and none has succeeded since
 const OUTCOMES = {
   armed_again: "left armed, because the Guard was armed again after the unlock",
   order_unknown: "left armed, because the Guard may have been armed since the unlock",
@@ -261,13 +264,14 @@ function makeLockRow() {
   const label = element("label", {});
   label.append(box, name);
   const row = element("div", {});
-  row.append(label, " ", note);
+  row.append(label, note);
   const r = { row, box, name, note, id: null };
   box.addEventListener("change", () => saveLocks({ device_id: r.id, linked: box.checked }));
   return r;
 }
-// force: after a save, every control is set again, even one that has the focus.
-function renderLockList(force) {
+// Not called while a save is in progress. A checkbox has no half-finished edit, so focus
+// does not hold one back.
+function renderLockList() {
   const rows = new Map();
   let changed = false, others = 0;
   for (const lock of lockData.locks) {
@@ -278,19 +282,18 @@ function renderLockList(force) {
     r.id = lock.device_id;
     r.name.textContent = ` ${lock.name}${lock.area ? ", " + lock.area : ""}`;
     r.note.textContent = lockNote(lock);
-    if (force || (!lockSaving && document.activeElement !== r.box)) {
-      r.box.checked = lock.linked;
-      r.box.disabled = !(lock.supported || lock.linked);
-    }
+    r.box.checked = lock.linked;
+    r.box.disabled = !(lock.supported || lock.linked);
   }
   const same = !changed && [...lockRows.keys()].join("\n") === [...rows.keys()].join("\n");
   lockRows = rows;
   // Moving a row takes the focus from it, so only when the list itself changed.
   if (!same) $("locklist").replaceChildren(...[...rows.values()].map((r) => r.row));
 }
+// force: after a save the choice is set again, even if it has the focus.
 function renderPhones(force) {
   const select = $("locknotify");
-  if (!force && (lockSaving || document.activeElement === select)) return;
+  if (!force && document.activeElement === select) return;
   const phones = [...lockData.phones];
   if (lockData.phone && !phones.includes(lockData.phone)) phones.push(lockData.phone);
   const option = (value, textContent) => element("option", { value, textContent });
@@ -299,13 +302,17 @@ function renderPhones(force) {
   select.value = lockData.phone || "";
   select.disabled = false;
 }
+function renderLockStatus() {
+  $("lockstatus").textContent = lockUnknown ? "Status unknown: this page can't reach the app"
+    : lockData.listening ? "Listening for unlocks" : `Not listening: ${lockData.reason}`;
+}
 function renderLocks(force) {
   showLocks();
   if (!lockData) return;
-  renderLockList(force);
+  renderLockList();
   renderPhones(force);
   $("locknone").textContent = lockData.locks.length ? "" : "No locks found yet.";
-  $("lockstatus").textContent = lockData.listening ? "Listening for unlocks" : `Not listening: ${lockData.reason}`;
+  renderLockStatus();
   const job = lockData.job, last = lockData.last;
   $("lockjob").textContent = job
     ? `${job.lock_name} was unlocked at ${when(job.at)}${slotText(job.slot)}: not disarmed yet.` : "";
@@ -314,37 +321,53 @@ function renderLocks(force) {
       + (last.outcome === "disarmed" ? `disarmed in ${last.elapsed_s.toFixed(1)} s` : OUTCOMES[last.outcome])
     : "";
 }
-async function pollLocks() {
-  if (!enrolled) return;
-  const saves = lockSaves;
+// A request given up after 10 s, the reading of its body included.
+async function lockRequest(abort, options) {
+  const timer = setTimeout(() => abort.abort(), 10000);
   try {
-    const r = await fetch("controller/v1/lock-links", { cache: "no-store" });
-    if (r.status === 404) { lockData = null; showLocks(); return; }
-    if (!r.ok) throw new Error("status " + r.status);
-    const body = await r.json();
+    const r = await fetch("controller/v1/lock-links", { ...options, signal: abort.signal });
+    return { ok: r.ok, status: r.status, body: await r.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function pollLocks() {
+  if (!enrolled || lockSaving || lockPoll) return;
+  const saves = lockSaves, abort = lockPoll = new AbortController();
+  try {
+    const r = await lockRequest(abort, { cache: "no-store" });
     if (saves !== lockSaves) return;
-    lockData = body;
+    if (!r.ok && r.status !== 404) throw new Error("status " + r.status);
+    lockUnknown = false;
+    lockData = r.ok ? r.body : null;
     renderLocks(false);
   } catch (err) {
-    $("lockstatus").textContent = "Status unknown: this page can't reach the app";
+    if (saves !== lockSaves) return;  // given up for a save
+    lockUnknown = true;
+    if (lockData) renderLockStatus();
+  } finally {
+    if (lockPoll === abort) lockPoll = null;
   }
 }
 async function saveLocks(change) {
   lockSaving = true; lockSaves += 1;
+  if (lockPoll) { lockPoll.abort(); lockPoll = null; }  // its answer would be out of date
   for (const r of lockRows.values()) r.box.disabled = true;
   $("locknotify").disabled = true;
+  let lost = false;
   try {
-    const r = await fetch("controller/v1/lock-links", {
+    const r = await lockRequest(new AbortController(), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
     });
-    const body = await r.json();
-    if (r.ok) lockData = body;
-    $("lockerror").textContent = r.ok ? "" : body.error;
+    if (r.ok) { lockData = r.body; lockUnknown = false; }
+    $("lockerror").textContent = r.ok ? "" : r.body.error;
   } catch (err) {
+    lost = lockUnknown = true;
     $("lockerror").textContent = "Could not reach the app. Try again.";
   } finally {
     lockSaving = false; lockSaves += 1;
     renderLocks(true);  // what was saved, or back to what was saved before
+    if (lost) pollLocks();  // the save may have reached the app
   }
 }
 $("locknotify").addEventListener("change", () => saveLocks({ phone: $("locknotify").value || null }));

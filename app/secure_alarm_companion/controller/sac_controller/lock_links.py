@@ -409,7 +409,7 @@ class LockLink:
                 self._phones = list_phones(self._call)
             except Exception as err:
                 log.warning("cannot list the phones: %s", _reason(err))
-            self._read_at = now
+            self._read_at = self._monotonic()  # slow answers are as fresh as quick ones
         finally:
             self._refreshing.release()
 

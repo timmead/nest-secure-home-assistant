@@ -9,7 +9,7 @@ import pytest
 
 from sac_controller import enrolment as enrolment_mod
 from sac_controller.controller import Controller
-from sac_controller.lock_links import Link, LinkStore, LockLink
+from sac_controller.lock_links import LinkStore, LockLink
 from sac_controller.options import Options
 from sac_controller.server import make_server
 from sac_controller.staging import stage

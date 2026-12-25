@@ -292,11 +292,15 @@ def watch(tmp_path, api, *, linked=True, passes=1, clock=None):
 
 
 def test_the_arm_state_is_read_only_while_a_lock_is_linked(tmp_path):
+    calls = []
+
     class Api:
         def arm_state(self):
-            raise AssertionError("not while nothing is linked")
+            calls.append(None)
+            return ArmState(ready=False)
 
-    watch(tmp_path, Api(), linked=False, passes=3)
+    watch(tmp_path, Api(), linked=False, passes=3)  # which proves that the loop ran
+    assert calls == []
 
 
 def test_the_clock_is_read_after_the_arm_state(tmp_path):

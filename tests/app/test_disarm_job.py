@@ -682,15 +682,19 @@ def test_no_activity_unless_the_app_disarmed_it(rig, result):
     assert rig.jobs.take_activity() is None
 
 
-def test_activity_names_the_newer_unlock(rig):
-    def newer():
-        rig.unlock(device="back", name="Back Door", slot=5)
+@pytest.mark.parametrize("during", [
+    lambda rig: rig.unlock(device="back", name="Back Door", slot=5),
+    lambda rig: rig.unlock(at=T0 + 3, slot=5),
+    lambda rig: rig.jobs.drop("front"),
+], ids=["another lock", "a later code", "unticked"])
+def test_activity_names_the_unlock_that_was_sent_for(rig, during):
+    def accept():
+        during(rig)
         return accepted()
     rig.unlock(at=T0 - 5)
-    rig.api.script = [newer]
+    rig.api.script = [accept]
     rig.jobs.step()
-    assert rig.outcome() == "disarmed"
-    assert rig.jobs.take_activity() == {"lock_name": "Back Door", "slot": 5}
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2}
 
 
 # --- saving and loading -----------------------------------------------------

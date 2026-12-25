@@ -67,7 +67,7 @@ You can get these messages although the alarm was already off:
 
 Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
 
-**Which lock it was.** When the app disarms the Guard, it adds an entry to the Guard's activity in Home Assistant, such as "disarmed by Front Door Lock (code slot 1)". Home Assistant's own "Disarmed" entry stays beside it. The slot is missing for an unlock that the app found after a restart. There is no entry if the alarm was already off, if the Guard never confirmed the app's disarm, or if Home Assistant could not be reached at that moment.
+**Which lock it was.** When the app disarms the Guard, it adds an entry to the Guard's activity in Home Assistant, such as "disarmed by Front Door Lock (code slot 1)". Home Assistant's own "Disarmed" entry stays beside it. The slot is missing for an unlock that the app missed at first, for example while it was restarting. There is no entry if the Guard had last reported the alarm as off, if the Guard never confirmed the app's disarm, or if Home Assistant could not be reached at that moment.
 
 **The Guard is left armed when:**
 

@@ -91,6 +91,7 @@ class Running:
         self.app, self.stopping = app, threading.Event()
         self.socket = HomeSocket(list(logbook))
         self.messages = []
+        self.notify_rounds = 0
         api = GuardApi(app.base, lambda: app.token)
         before = set(threading.enumerate())
         self.link = main.start_lock_link(
@@ -109,6 +110,8 @@ class Running:
         return time.time()
 
     def sleep(self, seconds):
+        if threading.current_thread().name == "lock-notify":
+            self.notify_rounds += 1
         self.stopping.wait(min(seconds, 0.05))
         self._check()
 
@@ -215,7 +218,8 @@ def test_unlock_with_the_alarm_off_writes_no_activity(start):
     seen(app, 7)
     run.socket.event()
     assert run.outcome() == "disarmed"
-    run.stop()  # lets the notifier finish its round
+    rounds = run.notify_rounds
+    wait_for(lambda: run.notify_rounds >= rounds + 2)  # one whole round since the outcome
     assert run.messages == [] and app.gateway.sent == []
 
 

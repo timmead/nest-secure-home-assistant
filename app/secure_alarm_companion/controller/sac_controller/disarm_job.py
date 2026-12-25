@@ -277,6 +277,9 @@ class DisarmJobs:
         ended = self._clock()
         outcome, unanswered_at = _classify(answer, ended)
         with self._lock:
+            # The unlock this was sent for, even if the job was replaced or dropped meanwhile.
+            if outcome == "disarmed" and _switched_off(answer):
+                self._activity = {"lock_name": job["lock_name"], "slot": job["slot"]}
             current = self._job
             changed = False
             # About what was sent, so it counts for whichever job is pending now.
@@ -289,7 +292,7 @@ class DisarmJobs:
                 # Only a disarm sent after a newer unlock also answers that one.
                 if (current is not None and drops == self._drops
                         and outcome == "disarmed" and started >= current["at"]):
-                    self._finish(outcome, ended, switched_off=_switched_off(answer))
+                    self._finish(outcome, ended)
                 elif changed:
                     self._save()
                 return 0 if self._job is not None else self._idle()
@@ -299,7 +302,7 @@ class DisarmJobs:
                     log.info("%s: not disarmed yet: %s%s", current["lock_name"], outcome,
                              f" ({error})" if error else "")
             if outcome in FINISHED:
-                self._finish(outcome, ended, switched_off=_switched_off(answer))
+                self._finish(outcome, ended)
                 return self._idle()
             self._started, self._ended = started, ended
             self._next_at = ended + (STEP_S if ended - current["at"] < BLIND_RETRY_S
@@ -345,10 +348,8 @@ class DisarmJobs:
     def _tell(self, kind: str, lock_name: str) -> None:
         self._message = {"id": uuid.uuid4().hex, "kind": kind, "lock_name": lock_name}
 
-    def _finish(self, outcome: str, now: float, *, switched_off: bool = False) -> None:
+    def _finish(self, outcome: str, now: float) -> None:
         job = self._job
-        if outcome == "disarmed" and switched_off:
-            self._activity = {"lock_name": job["lock_name"], "slot": job["slot"]}
         self._last = {"lock_name": job["lock_name"], "slot": job["slot"], "at": job["at"],
                       "outcome": outcome, "elapsed_s": max(0.0, now - job["at"])}
         # Good or harmless news is only worth telling after "still trying".

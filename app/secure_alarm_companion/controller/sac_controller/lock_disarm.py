@@ -29,6 +29,9 @@ UNCOLLECTED = "gateway_command_timeout"  # upstream gave up; the command file ma
 # The command never left the gateway. Any other failure may have reached the Guard.
 NOT_SENT = ("guard_not_connected", "command_in_flight", "send_failed", "build_failed",
             "invalid_command_json", "detect_not_connected")
+# An arm given up for a later unlock. command_retry does not send it again, and upstream
+# answers it as any failed command.
+SUPERSEDED = "superseded_by_unlock"
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -53,8 +56,14 @@ def read_arm_state(api: Any, layout: Layout) -> ArmState:
                     heard_at=max(heard, default=None))
 
 
+class _ArmRequest:
+    def __init__(self, asked_at: float):
+        self.asked_at = asked_at
+        self.superseded = False
+
+
 class ArmWatch:
-    """When an arm was last asked for and last sent to each Guard through this process.
+    """The arms sent to each Guard through this process, and the requests for them.
 
     Every send is judged alone, a resend by command_retry included. An arm counts unless
     the Guard refused it or it was never sent, so anything unclear errs towards leaving
@@ -66,56 +75,84 @@ class ArmWatch:
         self._lock = threading.Lock()
         self._asked: dict[str, float] = {}
         self._sent: dict[str, float] = {}
-        self._in_progress: dict[str, list[float]] = {}
-        self._request = threading.local()
+        self._unanswered: dict[str, tuple[float, float]] = {}
+        self._in_progress: dict[str, list[_ArmRequest]] = {}
+        self._thread = threading.local()
 
     @contextmanager
     def request(self, command_file: Any) -> Iterator[None]:
         """Around the whole handling of one arm request, on the thread that sends it."""
-        key, asked_at = str(command_file), self._clock()
-        self._request.asked_at = asked_at
-        with self._lock:
-            self._in_progress.setdefault(key, []).append(asked_at)
+        key = str(command_file)
+        with self._lock:  # so that supersede() sees every request from before it
+            request = _ArmRequest(self._clock())
+            self._in_progress.setdefault(key, []).append(request)
+        self._thread.request = request
         try:
             yield
         finally:
-            self._request.asked_at = None
+            self._thread.request = None
             with self._lock:
-                self._in_progress[key].remove(asked_at)
+                self._in_progress[key].remove(request)
+
+    def supersede(self, command_file: Any, unlock_at: float) -> bool:
+        """Do not send the arms in progress that were asked for before this unlock.
+
+        True if there are any, and no newer one.
+        """
+        with self._lock:
+            requests = self._in_progress.get(str(command_file), [])
+            for request in requests:
+                if request.asked_at <= unlock_at:
+                    request.superseded = True
+            return bool(requests) and all(request.superseded for request in requests)
 
     def wrap(self, dispatch: Callable[..., dict]) -> Callable[..., dict]:
         """Goes below command_retry, to see each send."""
         def watched(*args: Any, **kwargs: Any) -> dict:
+            # Here the command lock is held: no lock disarm can come between this and the send.
+            request = getattr(self._thread, "request", None)
+            if request is not None and request.superseded:
+                return {"ok": False, "detail": SUPERSEDED}
             started = self._clock()
             try:
                 res = dispatch(*args, **kwargs)
             except BaseException:
-                self._record(args, kwargs, started)
+                self._record(args, kwargs, started, None)
                 raise
-            never_acted = (REFUSED, *NOT_SENT)
-            if not isinstance(res, dict) or res.get("ok") or res.get("detail") not in never_acted:
-                self._record(args, kwargs, started)
+            self._record(args, kwargs, started, res)
             return res
 
         watched.__wrapped__ = dispatch  # type: ignore[attr-defined]
         return watched
 
-    def _record(self, args: tuple, kwargs: dict, started: float) -> None:
+    def _record(self, args: tuple, kwargs: dict, started: float, res: Any) -> None:
         if kwargs.get("profile_id") != ARM_PROFILE:
             return
-        if str(kwargs.get("args_tlv_hex")).startswith(DISARM_ARGS_PREFIX):
+        accepted, detail = (res.get("ok"), res.get("detail")) if isinstance(res, dict) else (False, None)
+        if not accepted and detail in NOT_SENT:
             return
-        self.note_arm(args[0] if args else kwargs.get("command_file"), started)
+        command_file = args[0] if args else kwargs.get("command_file")
+        refused = not accepted and detail == REFUSED
+        if accepted or refused:  # commands get through, so an earlier arm is not stuck
+            with self._lock:
+                self._unanswered.pop(str(command_file), None)
+        if refused or str(kwargs.get("args_tlv_hex")).startswith(DISARM_ARGS_PREFIX):
+            return
+        asked_at = self.note_arm(command_file, started)
+        if not accepted:
+            with self._lock:
+                self._unanswered[str(command_file)] = (asked_at, started)
 
-    def note_arm(self, command_file: Any, sent_at: float | None = None) -> None:
-        """An arm that counts, sent at this time (now if not given)."""
+    def note_arm(self, command_file: Any, sent_at: float | None = None) -> float:
+        """An arm that counts, sent at this time (now if not given); when it was asked for."""
         sent_at = self._clock() if sent_at is None else sent_at
-        asked_at = getattr(self._request, "asked_at", None)
-        asked_at = sent_at if asked_at is None else asked_at
+        request = getattr(self._thread, "request", None)
+        asked_at = sent_at if request is None else request.asked_at
         key = str(command_file)
         with self._lock:
             self._asked[key] = max(asked_at, self._asked.get(key, asked_at))
             self._sent[key] = max(sent_at, self._sent.get(key, sent_at))
+        return asked_at
 
     def last_arm(self, command_file: Any) -> tuple[float | None, float | None]:
         """(when the last arm was asked for, when one was last sent)"""
@@ -123,10 +160,10 @@ class ArmWatch:
         with self._lock:
             return self._asked.get(key), self._sent.get(key)
 
-    def pending_since(self, command_file: Any) -> float | None:
-        """When the newest arm still being handled was asked for."""
+    def unanswered_arm(self, command_file: Any) -> tuple[float, float] | None:
+        """(asked for, sent) of the last arm without an answer, if the Guard has answered none since."""
         with self._lock:
-            return max(self._in_progress.get(str(command_file), ()), default=None)
+            return self._unanswered.get(str(command_file))
 
 
 def parse_request(body: dict) -> Request:
@@ -182,10 +219,9 @@ def _answer(outcome: str, attempt_at: float | None, state: ArmState) -> dict:
 def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
             clock: Callable[[], float] = time.time) -> dict:
     """Decide once and, if the unlock may still disarm, send one disarm."""
-    # A resend of an arm from before the unlock would undo this disarm, and holds the lock.
-    # This runs every second or so, so it must not give up an arm newer than the unlock.
-    pending = arms.pending_since(ctx.command_file)
-    if pending is not None and pending <= req.unlock_at <= clock():
+    # An arm from before the unlock would undo this disarm. If it waits to be resent, it holds
+    # the lock until then. This runs every second or so, so a newer arm must not be given up.
+    if req.unlock_at <= clock() and arms.supersede(ctx.command_file, req.unlock_at):
         command_retry.command_requests.bump()
     if not ctx._cmd_lock.acquire(timeout=LOCK_WAIT_S):
         return _answer(Action.WAIT.value, None, ArmState(ready=False))
@@ -199,7 +235,8 @@ def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmW
                     clock: Callable[[], float]) -> dict:
     state = read_arm_state(api, layout)
     asked_at, sent_at = arms.last_arm(ctx.command_file)
-    action = decide(state, req, arm_asked_at=asked_at, arm_sent_at=sent_at, now=clock())
+    action = decide(state, req, arm_asked_at=asked_at, arm_sent_at=sent_at,
+                    unanswered_arm=arms.unanswered_arm(ctx.command_file), now=clock())
     if action is not Action.SEND:
         return _answer(action.value, None, state)
     # ctx is one server's: once the Guard refuses the service user, use the owner.

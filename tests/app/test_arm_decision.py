@@ -7,10 +7,11 @@ ARMED = ArmState(True, 3, 7, heard_at=990.0)  # armed Away, counter as at the un
 REQ = Request(UNLOCK, 7, baseline_heard_at=990.0)
 
 
-def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None):
+def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None, stuck=None):
     """app_arm: when an arm through the app was asked for, and sent unless sent_at is given."""
     return decide(state, req, arm_asked_at=app_arm,
-                  arm_sent_at=app_arm if sent_at is None else sent_at, now=now)
+                  arm_sent_at=app_arm if sent_at is None else sent_at,
+                  unanswered_arm=stuck, now=now)
 
 
 def test_action_values():
@@ -70,6 +71,46 @@ def test_an_arm_asked_for_before_the_unlock_and_sent_again_after_it():
     assert run(ArmState(True, 1, 7, heard_at=UNLOCK + 10), **arm) is Action.SEND
     assert run(ArmState(True, 1, 7, heard_at=UNLOCK + 11), **arm) is Action.DISARMED
     assert run(**arm) is Action.SEND
+
+
+SENT = UNLOCK - 5  # by an arm asked for at UNLOCK - 7
+
+
+@pytest.mark.parametrize("asked_at,now,expected", [
+    (UNLOCK - 7, SENT + 59.9, Action.SEND),
+    (UNLOCK - 7, SENT + 60, Action.DISARMED),
+    (UNLOCK, SENT + 30, Action.SEND),
+    (UNLOCK + 0.1, SENT + 30, Action.DISARMED),  # newer than the unlock: the alarm may come on
+])
+def test_a_disarmed_report_while_an_older_arm_is_stuck(asked_at, now, expected):
+    state = ArmState(True, 1, 7, heard_at=SENT + 20)
+    assert run(state, REQ, SENT, now, stuck=(asked_at, SENT)) is expected
+    assert run(state, REQ, SENT, now) is Action.DISARMED  # answered
+
+
+@pytest.mark.parametrize("state,req,expected", [
+    (ArmState(True, 1, 7, heard_at=SENT + 20), Request(UNLOCK, None), Action.ORDER_UNKNOWN),
+    (ArmState(True, 1, 9, heard_at=SENT + 20), REQ, Action.WAIT),  # armed and disarmed since
+    (ArmState(True, 3, 8, heard_at=SENT + 20), REQ, Action.ORDER_UNKNOWN),
+])
+def test_a_stuck_arm_never_sends_after_the_counter_moved(state, req, expected):
+    assert run(state, req, SENT, stuck=(SENT, SENT)) is expected
+
+
+def test_a_stuck_arm_is_not_feared_for_longer_when_the_clock_is_set_back():
+    # The unlock came after the clock was set back; the arm seems to be from later.
+    state = ArmState(True, 1, 7, heard_at=UNLOCK + 20)
+    assert run(state, sent_at=UNLOCK - 1, stuck=(UNLOCK - 1, UNLOCK + 500)) is Action.DISARMED
+
+
+@pytest.mark.parametrize("sent_at,now,expected", [
+    (SENT, SENT + 59.9, Action.ORDER_UNKNOWN),
+    (SENT, SENT + 60, Action.ARMED_AGAIN),
+    (UNLOCK + 500, UNLOCK + 30, Action.ARMED_AGAIN),  # the clock was set back
+])
+def test_armed_after_an_unlock_soon_after_an_app_arm(sent_at, now, expected):
+    req = Request(UNLOCK, 7, baseline_heard_at=UNLOCK + 1)
+    assert run(ArmState(True, 3, 8), req, SENT, now, sent_at=sent_at) is expected
 
 
 @pytest.mark.parametrize("state", [

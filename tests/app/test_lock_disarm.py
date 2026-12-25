@@ -295,12 +295,100 @@ def test_an_arm_kept_waiting_since_before_the_unlock_does_not_stop_the_disarm(ap
     with app.ctx._cmd_lock:
         arming = threading.Thread(target=app.app_arm, daemon=True)
         arming.start()
-        wait_for(lambda: app.api.sac_arm_watch.pending_since(app.ctx.command_file))
+        wait_for(lambda: any(app.api.sac_arm_watch._in_progress.values()))
         unlock_at = time.time()
     arming.join(timeout=5)
     assert app.gateway.sent == [3]
     assert app.disarm(unlock_at, baseline=8)["outcome"] == "disarmed"
     assert app.gateway.sent == [3, 1]
+
+
+def heard_since(app, at):
+    """The Guard keeps reporting; its times have whole seconds only."""
+    def heard():
+        app.gateway.set_guard()
+        return app.state()["heard_at"] > at
+    wait_for(heard)
+
+
+def stuck_arm(app):
+    """An arm through the app that gets no answer, while the Guard keeps reporting."""
+    app.gateway.fail_arm_commands("timeout")
+    assert app.app_arm()[0] == 502
+    return time.time()
+
+
+def test_a_reported_disarmed_is_no_proof_while_an_older_arm_is_stuck(app):
+    unlock_at = stuck_arm(app)
+    heard_since(app, unlock_at)
+    assert app.disarm(unlock_at)["outcome"] == "no_answer"  # stuck as well
+    app.gateway.fail_arm_commands(None)
+    app.gateway.sent.clear()
+    assert app.disarm(unlock_at)["outcome"] == "disarmed"
+    assert app.gateway.sent == [1]  # accepted, which ended it
+    assert app.disarm(unlock_at)["outcome"] == "disarmed"
+    assert app.gateway.sent == [1]  # the Guard has answered: its reports count again
+
+
+def test_a_reported_disarmed_after_a_reconnect_is_no_proof_either(app, monkeypatch):
+    arming = Arming(monkeypatch, app, timeout_s=1.1).lost()  # so the report is from a later second
+    app.gateway.set_silent(False)
+    answer = app.disarm()
+    assert answer["outcome"] == "disarmed" and answer["attempt_at"] is not None
+    assert arming.status() == 502
+    assert app.gateway.sent == [3, 1] and app.state()["mode"] == 1
+
+
+def test_an_older_arm_that_lands_after_the_unlock_is_told_to_the_user(app):
+    """Or a keypad arm after the unlock: they look the same, so the alarm stays on."""
+    unlock_at = stuck_arm(app)
+    app.gateway.keypad_arm(3)  # 30 s later on a real Guard
+    app.gateway.fail_arm_commands(None)
+    app.gateway.sent.clear()
+    for _ in range(2):
+        answer = app.disarm(unlock_at, baseline_heard_at=unlock_at + 0.001)
+        assert answer["outcome"] == "order_unknown"
+    assert app.gateway.sent == [] and app.state()["mode"] == 3
+
+
+@pytest.mark.parametrize("keypad", [False, True], ids=["", "armed at the keypad meanwhile"])
+def test_an_unlock_supersedes_an_arm_that_waits_for_the_lock(app, keypad):
+    app.gateway.keypad_arm(2)
+    requests = command_retry.command_requests
+    arms, disarms = [], []
+    before = requests.value()
+    with app.ctx._cmd_lock:
+        arming = threading.Thread(target=lambda: arms.append(app.app_arm()), daemon=True)
+        arming.start()
+        wait_for(lambda: any(app.api.sac_arm_watch._in_progress.values()))
+        assert requests.value() == before + 1
+        unlock_at = time.time()
+        disarming = threading.Thread(
+            target=lambda: disarms.append(app.disarm(unlock_at, baseline=8)), daemon=True)
+        disarming.start()
+        wait_for(lambda: requests.value() == before + 2)  # both wait for the lock now
+        if keypad:
+            app.gateway.keypad_arm(3)
+    arming.join(timeout=5), disarming.join(timeout=5)
+    status, answer = arms[0]
+    assert (status, answer["ok"], answer["outcome"]) == (502, False, "FAILED")
+    assert disarms[0]["outcome"] == ("order_unknown" if keypad else "disarmed")
+    assert app.gateway.sent == ([] if keypad else [1])
+    assert app.state()["mode"] == (3 if keypad else 1)
+
+
+def test_an_older_unlock_does_not_supersede_a_waiting_arm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    monkeypatch.setattr(lock_disarm, "LOCK_WAIT_S", 0.05)
+    unlock_at = time.time()
+    with app.ctx._cmd_lock:
+        arming = threading.Thread(target=app.app_arm, daemon=True)
+        arming.start()
+        wait_for(lambda: any(app.api.sac_arm_watch._in_progress.values()))
+        assert app.disarm(unlock_at, baseline=8)["outcome"] == "waiting"
+    arming.join(timeout=5)
+    assert app.gateway.sent == [3]
+    assert app.disarm(unlock_at, baseline=8)["outcome"] == "armed_again"
 
 
 @pytest.mark.parametrize("detail", ["command_rejected", "guard_not_connected", "command_in_flight",
@@ -740,23 +828,115 @@ def test_an_arm_that_waited_for_the_lock_was_asked_for_when_its_request_came():
     now = [50.0]
     api, watch = watched({"ok": True}, clock=lambda: now[0])
     with watch.request("cmd"):
-        assert watch.pending_since("cmd") == 50.0 and watch.pending_since("other") is None
         now[0] = 60.0
         send(api)
-    assert watch.last_arm("cmd") == (50.0, 60.0) and watch.pending_since("cmd") is None
+    assert watch.last_arm("cmd") == (50.0, 60.0)
     now[0] = 70.0
     send(api)  # the time of a finished request is not used again
     assert watch.last_arm("cmd") == (70.0, 70.0)
 
 
-def test_the_newest_arm_in_progress_is_the_one_that_counts():
+def test_a_finished_request_leaves_nothing_behind_even_after_an_error():
     now = [50.0]
-    watch = ArmWatch(clock=lambda: now[0])
-    with watch.request("cmd"):
-        now[0] = 60.0
+    api, watch = watched({"ok": True}, clock=lambda: now[0])
+    with pytest.raises(OSError):
         with watch.request("cmd"):
-            assert watch.pending_since("cmd") == 60.0
-        assert watch.pending_since("cmd") == 50.0
+            raise OSError
+    now[0] = 70.0
+    assert watch.supersede("cmd", 60.0) is False
+    send(api)
+    assert watch.last_arm("cmd") == (70.0, 70.0)
+
+
+def test_supersede_gives_up_the_older_arms_in_progress_only():
+    now, sent = [50.0], []
+    watch = ArmWatch(clock=lambda: now[0])
+    api = types.SimpleNamespace(
+        dispatch_guard_command=watch.wrap(lambda *a, **k: sent.append(now[0]) or {"ok": True}))
+    entered, go, answers = threading.Event(), threading.Event(), {}
+
+    def older():
+        with watch.request("cmd"):
+            entered.set()
+            go.wait(5)
+            answers["older"] = send(api)
+
+    thread = threading.Thread(target=older)
+    thread.start()
+    assert entered.wait(5)
+    assert watch.supersede("other", 90.0) is False and watch.supersede("cmd", 49.0) is False
+    now[0] = 60.0
+    with watch.request("cmd"):  # on another thread, with a time of its own
+        assert watch.supersede("cmd", 55.0) is False  # so that the newer one is not cancelled
+        answers["newer"] = send(api)
+    assert watch.supersede("cmd", 55.0) is True
+    now[0] = 80.0  # not a time that anything was sent
+    go.set()
+    thread.join(5)
+    assert answers == {"newer": {"ok": True}, "older": {"ok": False, "detail": "superseded_by_unlock"}}
+    assert sent == [60.0] and watch.last_arm("cmd") == (60.0, 60.0)
+    assert "superseded_by_unlock" not in command_retry.RETRYABLE
+    assert send(api) == {"ok": True}  # and the mark goes with the request
+
+
+def test_the_newest_times_are_kept_when_an_older_arm_is_sent_last():
+    now = [50.0]
+    api, watch = watched({"ok": True}, clock=lambda: now[0])
+    entered, go = threading.Event(), threading.Event()
+
+    def older():
+        with watch.request("cmd"):
+            entered.set()
+            go.wait(5)
+            send(api)
+
+    thread = threading.Thread(target=older)
+    thread.start()
+    assert entered.wait(5)
+    now[0] = 60.0
+    with watch.request("cmd"):
+        send(api)
+    now[0] = 65.0
+    go.set()
+    thread.join(5)
+    assert watch.last_arm("cmd") == (60.0, 65.0)  # so an unlock at 55 is still answered "armed again"
+    now[0] = 40.0  # the clock was set back
+    send(api)
+    assert watch.last_arm("cmd") == (60.0, 65.0)
+
+
+@pytest.mark.parametrize("then, args, expected", [
+    (None, ARM, (50.0, 50.0)),
+    ({"ok": True}, ARM, None),
+    ({"ok": True}, DISARM, None),
+    ({"ok": False, "detail": "command_rejected"}, ARM, None),
+    ({"ok": False, "detail": "command_rejected"}, DISARM, None),
+    ({"ok": False, "detail": "timeout"}, DISARM, (50.0, 50.0)),
+    ({"ok": False, "detail": "guard_not_connected"}, ARM, (50.0, 50.0)),
+    ({"ok": False, "detail": "timeout"}, ARM, (60.0, 60.0)),  # the latest one
+])
+@pytest.mark.parametrize("lost", [{"ok": False, "detail": "timeout"}, OSError("disk"), None,
+                                  {"ok": False, "detail": "gateway_command_timeout"}])
+def test_an_unanswered_arm_is_remembered_until_the_guard_answers(lost, then, args, expected):
+    results, now = [lost, then], [50.0]
+
+    def dispatch(*a, **k):
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    watch = ArmWatch(clock=lambda: now[0])
+    api = types.SimpleNamespace(dispatch_guard_command=watch.wrap(dispatch))
+    try:
+        send(api)
+    except OSError:
+        pass
+    assert watch.unanswered_arm("cmd") == (50.0, 50.0) and watch.unanswered_arm("other") is None
+    if then is not None:
+        now[0] = 60.0
+        send(api, args=args)
+    assert watch.unanswered_arm("cmd") == expected
 
 
 def arm_with_a_resend(tmp_path, *results):
@@ -833,7 +1013,9 @@ def test_an_unlock_gives_up_an_older_arm_before_waiting_for_the_lock(unlock_at, 
     attempt()  # no arm in progress
     with arms.request("cmd"):
         attempt()
-    assert seen == [before, before + cancels]
+        answer = arms.wrap(lambda *a, **k: {"ok": True})("cmd", "res", profile_id="0x235a0303",
+                                                         args_tlv_hex=ARM)
+    assert seen == [before, before + cancels] and answer["ok"] is not cancels
 
 
 def layers(dispatch):

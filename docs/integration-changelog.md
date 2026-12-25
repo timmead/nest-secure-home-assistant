@@ -2,6 +2,10 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.1.5
+
+- Fixed: the Guard's Problem sensor stayed OK when the Guard lost mains power. It now turns on, and its `issues` attribute lists "Mains power disconnected". This needs app 0.5.2, which also corrects the Mains power and Backup battery sensors while the Guard is unplugged.
+
 ## 0.1.4
 
 - Changed: arming and disarming now wait up to 60 seconds for an answer (was 20). If the Guard's link stalls and it reconnects, the app resends the command once, unless the Guard already carried it out; the longer wait lets that resend finish.

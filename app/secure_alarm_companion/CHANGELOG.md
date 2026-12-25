@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2
+
+- Fixed: with the Guard unplugged, Home Assistant kept showing mains power as
+  on, and the backup battery level became unknown. The app misread two of the
+  Guard's power reports. This is not yet tested on a real Guard.
+- The app log now shows the Guard's raw power fields when they change
+  (`[sac-api] guard power`).
+- Update the integration to 0.1.5 too, so that its Problem sensor turns on
+  when mains power is lost.
+
 ## 0.5.1
 
 - New: when a lock disarms the Guard, the Guard's activity in Home Assistant

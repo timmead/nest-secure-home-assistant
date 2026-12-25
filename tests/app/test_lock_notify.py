@@ -19,6 +19,11 @@ def message(kind="expired", number="m1", lock=LOCK):
 class Jobs:
     def __init__(self, current=None):
         self.current, self.sent = current, []
+        self.activity = None
+
+    def take_activity(self):
+        activity, self.activity = self.activity, None
+        return activity
 
     def snapshot(self):
         return {"job": None, "last": None,
@@ -59,9 +64,33 @@ class Send:
         return [data["message"] for _, _, data in self.calls]
 
 
-def build(current=None, phone=PHONE):
+class Registry:
+    """Home Assistant's lists of entities and devices."""
+
+    def __init__(self):
+        self.entities = [
+            {"entity_id": "lock.front_door", "platform": "zwave_js", "device_id": "front"},
+            {"entity_id": "sensor.guard_battery", "platform": "secure_alarm_companion",
+             "device_id": "guard"},
+            {"entity_id": "alarm_control_panel.alarmo", "platform": "alarmo"},
+            {"entity_id": "alarm_control_panel.hall", "platform": "secure_alarm_companion",
+             "device_id": "guard", "name": None, "disabled_by": None}]
+        self.devices = [{"id": "front", "name": "Yale"}, {"id": "guard", "name": "Nest Guard"}]
+
+    def panel(self):
+        return self.entities[-1]
+
+    def __call__(self, command):
+        answer = {"config/entity_registry/list": self.entities,
+                  "config/device_registry/list": self.devices}[command]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def build(current=None, phone=PHONE, registry=None):
     jobs, links, send = Jobs(current), Links(phone), Send()
-    return jobs, links, send, Notifier(jobs, links, send)
+    return jobs, links, send, Notifier(jobs, links, send, registry or Registry())
 
 
 @pytest.mark.parametrize("kind,text", [
@@ -219,7 +248,7 @@ def test_with_the_disarm_jobs(tmp_path):
     history.observe(ArmState(True, 3, 7, heard_at=990.0), now=900.0)
     jobs = DisarmJobs(tmp_path / "pending-disarm.json", history, None, clock=lambda: now[0])
     send = Send()
-    notifier = Notifier(jobs, Links(None), send)
+    notifier = Notifier(jobs, Links(None), send, Registry())
     jobs.submit(Unlock("front", LOCK, now[0], 2))
     notifier.tick()
     assert send.calls == []
@@ -233,3 +262,70 @@ def test_with_the_disarm_jobs(tmp_path):
         "Use the Guard's keypad if you're there.",
         "Front Door Lock no longer disarms the Guard, so the app stopped trying."]
     assert jobs.snapshot()["message"] is None
+
+
+# --- the Activity entry -----------------------------------------------------
+
+def entry(message, name="Nest Guard"):
+    return ("logbook", "log", {"name": name, "message": message, "domain": "alarm_control_panel",
+                               "entity_id": "alarm_control_panel.hall"})
+
+
+@pytest.mark.parametrize("slot,text", [(1, "disarmed by Front Door Lock (code slot 1)"),
+                                       (0, "disarmed by Front Door Lock (code slot 0)"),
+                                       (None, "disarmed by Front Door Lock")])
+def test_activity_entry_on_the_guard(slot, text):
+    jobs, _, send, notifier = build()
+    jobs.activity = {"lock_name": LOCK, "slot": slot}
+    notifier.tick()
+    notifier.tick()
+    assert send.calls == [entry(text)]
+
+
+@pytest.mark.parametrize("panel,device,name", [
+    ({"name": "Alarm"}, {"name_by_user": "Hall"}, "Alarm"),
+    ({}, {"name_by_user": "Hall"}, "Hall"),
+    ({"device_id": None}, {}, "Guard")])
+def test_activity_entry_uses_the_guards_name(panel, device, name):
+    registry = Registry()
+    registry.panel().update(panel)
+    registry.devices[1].update(device)
+    jobs, _, send, notifier = build(registry=registry)
+    jobs.activity = {"lock_name": LOCK, "slot": None}
+    notifier.tick()
+    assert send.calls == [entry("disarmed by Front Door Lock", name)]
+
+
+@pytest.mark.parametrize("change", [{"disabled_by": "user"}, {"platform": "other"}])
+def test_no_activity_entry_without_the_guards_panel(change):
+    registry = Registry()
+    registry.panel().update(change)
+    jobs, _, send, notifier = build(registry=registry)
+    jobs.activity = {"lock_name": LOCK, "slot": 1}
+    notifier.tick()
+    assert send.calls == []
+
+
+@pytest.mark.parametrize("where", ["registry", "logbook"])
+def test_activity_failure_is_logged_and_not_repeated(caplog, where):
+    registry = Registry()
+    jobs, _, send, notifier = build(message(), registry=registry)
+    if where == "registry":
+        registry.entities = RuntimeError("secret text")
+    else:
+        send.failing["logbook"] = RuntimeError("secret text")
+    jobs.activity = {"lock_name": LOCK, "slot": 1}
+    notifier.tick()
+    notifier.tick()
+    assert send.domains()[:2] == ["persistent_notification", "notify"]  # the message goes first
+    assert send.domains()[2:] == (["logbook"] if where == "logbook" else [])
+    assert [r.getMessage() for r in caplog.records] == [
+        "cannot write to the activity log: RuntimeError"]
+
+
+def test_a_message_that_cannot_be_sent_does_not_hold_back_the_activity_entry():
+    jobs, _, send, notifier = build(message())
+    send.failing["persistent_notification"] = HaError("http_500")
+    jobs.activity = {"lock_name": LOCK, "slot": 1}
+    notifier.tick()
+    assert send.domains() == ["persistent_notification", "logbook"]

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- New: when a lock disarms the Guard, the Guard's activity in Home Assistant
+  says which lock it was, and the code slot if the lock reported it. The app
+  now also uses its administrator access to write this entry.
+
 ## 0.5.0
 
 - New: unlocking a door with a keypad code can disarm the Guard, from Home or

@@ -67,6 +67,8 @@ You can get these messages although the alarm was already off:
 
 Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
 
+**Which lock it was.** When the app disarms the Guard, it adds an entry to the Guard's activity in Home Assistant, such as "disarmed by Front Door Lock (code slot 1)". Home Assistant's own "Disarmed" entry stays beside it. The slot is missing for an unlock that the app missed at first, for example while it was restarting. There is no entry if the Guard had last reported the alarm as off, if the Guard never confirmed the app's disarm, or if Home Assistant could not be reached at that moment.
+
 **The Guard is left armed when:**
 
 - it was armed again after the unlock, and the app is sure of the order: you armed it from Home Assistant after the unlock, or the app was in contact with the Guard when it was armed. You get a message only if you were already told that the app was still trying;
@@ -80,12 +82,13 @@ If you unlock with a code while an arm from Home Assistant is still waiting to b
 
 **When arming fails:** whenever Home Assistant shows that arming failed, with or without an unlock, the Guard may still act on it a little later. If you want the alarm off, check at the Guard that it is off.
 
-**Access to Home Assistant.** For this the app has administrator access to Home Assistant. It uses it for four things only:
+**Access to Home Assistant.** For this the app has administrator access to Home Assistant. It uses it for five things only:
 
-1. to read the lists of entities, devices, areas and notification actions, to show your locks and phones;
+1. to read the lists of entities, devices, areas and notification actions, to show your locks and phones and to find the Guard;
 2. to listen for Z-Wave JS notification events, which report code unlocks;
 3. to read the logbook, for unlocks it missed;
-4. to send you notifications.
+4. to send you notifications;
+5. to write the activity entry that says which lock disarmed the Guard.
 
 ## The Guard's logs
 

@@ -330,3 +330,10 @@ def test_0006_records_guard_addr_atomically(gateway_0006):
 def test_0006_applied_after_0005_in_dockerfile():
     text = DOCKERFILE.read_text()
     assert text.index("0005-tunnel-keepalive.patch") < text.index("0006-guard-address.patch")
+
+
+def test_0006_guards_null_connection_on_tun_open(gateway_0006):
+    src = (gateway_0006 / "openweave-src/src/test-apps/MockTunnelServer.cpp").read_text()
+    assert "if (ec->Con != NULL)\n                        ec->Con->PeerAddr.ToString(guardAddrStr" in src
+    assert 'strcpy(guardAddrStr, "?")' in src
+    assert "if (ec->Con != NULL)\n                        SacRecordGuardAddr(" in src

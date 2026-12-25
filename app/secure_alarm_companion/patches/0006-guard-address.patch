@@ -76,10 +76,12 @@ diff --git a/openweave-src/src/test-apps/MockTunnelServer.cpp b/openweave-src/sr
      va_start(ap, fmt);
      vsnprintf(body, sizeof(body), fmt, ap);
      va_end(ap);
-@@ -137,7 +147,47 @@
+@@ -135,6 +145,46 @@
+         return;
+     fprintf(f, "[sac-tunnel] %s %s\n", stamp, body);
      fclose(f);
- }
- 
++}
++
 +// Record the Guard's LAN address ($SAC_GUARD_ADDR_FILE), one JSON line:
 +// {"node_id":"<16 hex>","lan_addr":"<ip>","at_utc":"<ISO-8601 ms>"}.
 +// Written to <path>.tmp (mode 0600), then renamed. No-op when unset. Never
@@ -92,7 +94,7 @@ diff --git a/openweave-src/src/test-apps/MockTunnelServer.cpp b/openweave-src/sr
 +    char line[256];
 +    int saved = 0;
 +    int fd = -1;
- 
++
 +    if (path == NULL || path[0] == '\0')
 +        return;
 +    SacStamp(stamp, sizeof(stamp));
@@ -118,13 +120,10 @@ diff --git a/openweave-src/src/test-apps/MockTunnelServer.cpp b/openweave-src/sr
 +    }
 +    if (saved != 0)
 +        SacTunLog("guard-addr-write-failed errno=%d", saved);
-+}
-+
-+
- #if WEAVE_CONFIG_ENABLE_TUNNELING
+ }
  
- #define TOOL_NAME "TestWeaveTunnelServer"
-@@ -951,9 +1001,14 @@
+ 
+@@ -951,9 +1001,19 @@
                  WeaveLogDetail(WeaveTunnel, "Received TunOpenV2 message for Tunnel role :%u, type :%u, \
                                               srcIntf :%u, livenessStrategy :%u, livenessTimeout:%u\n",
                                              role, tunnelType, srcIntfType, livenessStrategy, livenessTimeout);
@@ -133,11 +132,16 @@ diff --git a/openweave-src/src/test-apps/MockTunnelServer.cpp b/openweave-src/sr
 -                          (unsigned)livenessTimeout);
 +                {
 +                    char guardAddrStr[64];
-+                    ec->Con->PeerAddr.ToString(guardAddrStr, sizeof(guardAddrStr));
++                    // ec->Con is NULL when the TunOpenV2 arrived over UDP: log "?", record nothing.
++                    if (ec->Con != NULL)
++                        ec->Con->PeerAddr.ToString(guardAddrStr, sizeof(guardAddrStr));
++                    else
++                        strcpy(guardAddrStr, "?");
 +                    SacTunLog("tun-open con=%p node=0x%016" PRIx64 " addr=%s liveness_strategy=%u liveness_timeout=%u",
 +                              (void *)ec->Con, msgInfo->SourceNodeId, guardAddrStr, (unsigned)livenessStrategy,
 +                              (unsigned)livenessTimeout);
-+                    SacRecordGuardAddr(msgInfo->SourceNodeId, guardAddrStr);
++                    if (ec->Con != NULL)
++                        SacRecordGuardAddr(msgInfo->SourceNodeId, guardAddrStr);
 +                }
  
                  // Set the buffer start pointer for the subsequent parsing of the fabric and routes

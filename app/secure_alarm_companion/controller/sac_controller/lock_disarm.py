@@ -134,8 +134,12 @@ class ArmWatch:
         command_file = args[0] if args else kwargs.get("command_file")
         refused = not accepted and detail == REFUSED
         if accepted or refused:  # commands get through, so an earlier arm is not stuck
+            key = str(command_file)
             with self._lock:
-                self._unanswered.pop(str(command_file), None)
+                stuck = self._unanswered.pop(key, None)
+                if stuck is not None and refused:
+                    # It may have landed just before the refusal: only a later report is news.
+                    self._sent[key] = max(self._clock(), self._sent[key])
         if refused or str(kwargs.get("args_tlv_hex")).startswith(DISARM_ARGS_PREFIX):
             return
         asked_at = self.note_arm(command_file, started)
@@ -155,7 +159,7 @@ class ArmWatch:
         return asked_at
 
     def last_arm(self, command_file: Any) -> tuple[float | None, float | None]:
-        """(when the last arm was asked for, when one was last sent)"""
+        """(when the last arm was asked for, when one was last sent or may have landed)"""
         key = str(command_file)
         with self._lock:
             return self._asked.get(key), self._sent.get(key)

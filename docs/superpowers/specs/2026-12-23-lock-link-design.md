@@ -121,11 +121,15 @@ For 60 seconds after an older arm that got no answer, only the Guard accepting a
 
 "Rose" means "is different", because a Guard restart may reset the counter. A change that leaves field 1 at 1 is a disarm and finishes the job once the Guard is confirmed disarmed.
 
-**When the Guard is silent**, the app retries blindly for the first minute after the unlock only. After that it sends only when the Guard has been heard from since both the unlock and the last unanswered attempt, so its counter has been read again. Otherwise a retry could reach a returning Guard before the app learns it was armed at the keypad. The first minute keeps a small risk: someone arms at the keypad, during an outage, within a minute of the unlock.
+**When the Guard is silent**, the app retries blindly for the first minute after the unlock only. After that it sends only when the Guard has been heard from since both the unlock and the last unanswered attempt, so its counter has been read again. Otherwise a retry could reach a returning Guard before the app learns it was armed at the keypad. The first minute keeps a small risk: a disarm sent up to a minute after the unlock can take effect about 30 seconds later, so it could switch off an alarm set at the keypad within about a minute and a half of the unlock, if the Guard has not reported that arm yet.
 
 **If the host's clock is set back,** the app does not count anything stamped in the future as recent: it sends nothing until the clock has passed the time of the unlock, and does not treat a future "last heard" time as confirmation. Two small risks remain: a clock set back to a time still later than the unlock makes the first minute of blind retries last longer; and an unlock found only in the logbook, after the clock has been set back and has caught up again, may be put in the wrong order.
 
 **Known limits around arming from Home Assistant.** Upstream answers "already armed" from its last report without sending anything. If someone presses Arm for the mode that is already on, after a disarm has gone out but before the Guard has reported it, the alarm ends up off although the press seemed to work; Home Assistant shows it as off once the report arrives. And if any other report from the Guard arrives between an arm through the app and the report of that arm, the app can take the alarm to be off and end the job, leaving it on.
+
+Field 7 is shown in the log only, unless hardware check 2 proves its clock can be trusted.
+
+The user chose holding back over disarming anyway (2026-12-23). It keeps an old unlock from switching off a newer alarm, at the cost of sometimes leaving the alarm on after a real unlock.
 
 ### Arms through the app that arrive late
 
@@ -137,18 +141,18 @@ Since 0.4.1 the app sends an arm or disarm from Home Assistant a second time if 
 
 **The 60-second rule.** The app remembers the last arm that got no answer, until the Guard answers any arm or disarm by accepting or refusing it. For 60 seconds from its `sent_at`, if it was asked for at or before the unlock:
 - a "disarmed" report does not end the job. If the counter is unchanged, a disarm is sent although the Guard says it is off, and the job ends when the Guard accepts it. Without a saved counter the job is cancelled and the user is told;
-- if the Guard turns out to be armed with a changed counter, the job is cancelled and the user is told. That may be the old arm or a new one at the keypad, and an unlock must never switch off an alarm set after it. This part also covers an arm that was answered.
+- if the Guard turns out to be armed with a changed counter, the job is cancelled and the user is told. That may be the old arm or a new one at the keypad, and an unlock must never switch off an alarm set after it. This part also covers an arm that was answered;
+- if the counter has changed and the Guard says it is off, the job waits until the 60 seconds are over. "Still trying" can therefore be sent although the Guard is off.
+
+If the Guard refuses a command while an arm is remembered, the arm may have landed just before the refusal, without its report. So `sent_at` moves up to the time of the refusal: an older "disarmed" report no longer counts, and the next attempt sends again, as the owner if the Guard refused the "Home Assistant" user. An acceptance does not move it.
 
 **Longer waits.** A lock disarm is sent once per attempt and is never resent by the 0.4.1 mechanism; the saved job does the retrying. But a disarm from Home Assistant, or an arm asked for after the unlock, may hold the command lock for up to about 45 seconds while it is resent. Attempts then answer "waiting" after 10 seconds and are repeated.
 
 **Not proven:**
-- That a real Guard carries out two commands in the order they were sent. If a stuck arm can arrive after a disarm that the Guard has accepted, the alarm still comes on. Hardware check 8 in the plan looks for this.
+- That a real Guard carries out two commands in the order they were sent. If a stuck arm can arrive after a disarm that the Guard has accepted, the alarm still comes on. Hardware check 8 in the plan looks for this after a reconnect. It does not cover a one-way stall, where reports arrive but commands do not.
+- That a late disarm cannot switch off a new alarm. The risk described under "When the Guard is silent" also exists while the Guard still reports "off" after an unanswered arm, because a disarm is then sent although nothing seems wrong: a keypad arm within about a minute and a half of the unlock could be switched off if the Guard has not reported it.
 - That 60 seconds is long enough. The longest delay seen is about 30 seconds.
 - The memory of arms is lost when the Guard API restarts. A stuck arm from before the restart is then not known.
-
-Field 7 is shown in the log only, unless hardware check 2 proves its clock can be trusted.
-
-The user chose holding back over disarming anyway (2026-12-23). It keeps an old unlock from switching off a newer alarm, at the cost of sometimes leaving the alarm on after a real unlock.
 
 ### The local disarm route
 

@@ -339,6 +339,23 @@ def test_a_reported_disarmed_after_a_reconnect_is_no_proof_either(app, monkeypat
     assert app.gateway.sent == [3, 1] and app.state()["mode"] == 1
 
 
+def test_a_refused_disarm_does_not_make_an_old_report_count(app, monkeypatch):
+    """The link recovers: the Guard carries out the arm, refuses the disarm, reports later."""
+    app.set_users(OWNER, SERVICE)
+    actors = spy_actors(monkeypatch, app.api)
+    unlock_at = stuck_arm(app)
+    heard_since(app, unlock_at)
+    old_report = app.layout.state_file.read_bytes()  # off, and from after the arm was sent
+    app.gateway.keypad_arm(3)
+    app.layout.state_file.write_bytes(old_report)
+    app.gateway.fail_arm_commands("command_rejected")
+    assert app.disarm(unlock_at)["outcome"] == "rejected"
+    app.gateway.fail_arm_commands(None)
+    answer = app.disarm(unlock_at)
+    assert answer["outcome"] == "disarmed" and answer["attempt_at"] is not None
+    assert actors == [SERVICE_ID, OWNER_ID] and app.state()["mode"] == 1
+
+
 def test_an_older_arm_that_lands_after_the_unlock_is_told_to_the_user(app):
     """Or a keypad arm after the unlock: they look the same, so the alarm stays on."""
     unlock_at = stuck_arm(app)
@@ -776,6 +793,9 @@ def test_polling_arm_state_is_not_logged(app, capsys):
 
 ARM = "1524010335"
 DISARM = "1524010135"
+LOST = {"ok": False, "detail": "timeout"}
+UNSENT = {"ok": False, "detail": "guard_not_connected"}
+NO = {"ok": False, "detail": "command_rejected"}
 
 
 def watched(result=None, error=None, **watch_kwargs):
@@ -905,6 +925,39 @@ def test_the_newest_times_are_kept_when_an_older_arm_is_sent_last():
     assert watch.last_arm("cmd") == (60.0, 65.0)
 
 
+@pytest.mark.parametrize("first, refused_at, args, expected", [
+    (LOST, 60.0, DISARM, (50.0, 60.0)),
+    (LOST, 60.0, ARM, (50.0, 60.0)),
+    (LOST, 40.0, DISARM, (50.0, 50.0)),  # the clock was set back
+    ({"ok": True}, 60.0, DISARM, (50.0, 50.0)),  # no stuck arm
+])
+def test_a_refusal_after_a_stuck_arm_makes_older_reports_worthless(first, refused_at, args, expected):
+    now, results = [50.0], [first, NO, {"ok": True}]
+
+    def dispatch(*a, **k):
+        if len(results) == 2:
+            now[0] = refused_at  # the answer took a while
+        return results.pop(0)
+
+    watch = ArmWatch(clock=lambda: now[0])
+    api = types.SimpleNamespace(dispatch_guard_command=watch.wrap(dispatch))
+    send(api), send(api, args=args)
+    assert watch.last_arm("cmd") == expected
+    now[0] = 70.0
+    send(api, args=DISARM)
+    assert watch.last_arm("cmd") == expected
+
+
+def test_an_accepted_disarm_after_a_stuck_arm_keeps_its_time():
+    now, results = [50.0], [LOST, {"ok": True}]
+    watch = ArmWatch(clock=lambda: now[0])
+    api = types.SimpleNamespace(dispatch_guard_command=watch.wrap(lambda *a, **k: results.pop(0)))
+    send(api)
+    now[0] = 60.0
+    send(api, args=DISARM)
+    assert watch.last_arm("cmd") == (50.0, 50.0)
+
+
 @pytest.mark.parametrize("then, args, expected", [
     (None, ARM, (50.0, 50.0)),
     ({"ok": True}, ARM, None),
@@ -964,15 +1017,10 @@ def arm_with_a_resend(tmp_path, *results):
     return watch.last_arm(command_file)
 
 
-LOST = {"ok": False, "detail": "timeout"}
-UNSENT = {"ok": False, "detail": "guard_not_connected"}
-NO = {"ok": False, "detail": "command_rejected"}
-
-
 @pytest.mark.parametrize("first, second, expected", [
     (LOST, {"ok": True}, (100.0, 110.0)),
     (LOST, LOST, (100.0, 110.0)),
-    (LOST, NO, (100.0, 101.0)),  # the first may still have reached the Guard
+    (LOST, NO, (100.0, 110.0)),  # the first may still have reached the Guard, up to the refusal
     (LOST, UNSENT, (100.0, 101.0)),
     (UNSENT, LOST, (100.0, 110.0)),
     (UNSENT, NO, (None, None)),

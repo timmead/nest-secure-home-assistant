@@ -56,7 +56,7 @@ Unlocking a door with a keypad code can disarm the Guard, whether it is armed Ho
 - **What does not disarm:** unlocking from inside, with a key or from Home Assistant.
 - **Who can disarm:** anyone with a working code for a ticked lock can disarm the alarm. They do not need a Guard passcode, and the lockout after wrong passcodes does not stop them.
 
-**If the Guard does not answer,** the app keeps trying for 15 minutes after the unlock, also across a restart of the app. If the Guard is still not disarmed after about 20 seconds, you get a message, and another one when it is disarmed or the app stops trying. Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
+**If the Guard does not answer,** the app keeps trying for 15 minutes after the unlock, also across a restart of the app. If the Guard is still not disarmed after about 20 seconds, you get a message, and another one when it is disarmed or the app stops trying. You can get the first message although the Guard is already off, if an arm sent from Home Assistant shortly before got no answer: the app then waits until it is sure. Messages appear in Home Assistant's notifications. To get them on a phone too, choose it under *Notify*.
 
 **The Guard is left armed when:**
 

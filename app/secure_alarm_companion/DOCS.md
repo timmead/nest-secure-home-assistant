@@ -60,14 +60,16 @@ Unlocking a door with a keypad code can disarm the Guard, whether it is armed Ho
 
 **The Guard is left armed when:**
 
-- it was armed again after the unlock. You get a message only if you were already told that the app was still trying;
-- the app cannot tell whether it was armed before or after the unlock, for example because the Guard was out of contact, or because you have only just ticked the lock. You get a message;
+- it was armed again after the unlock, and the app is sure of the order: you armed it from Home Assistant after the unlock, or the app was in contact with the Guard when it was armed. You get a message only if you were already told that the app was still trying;
+- the app cannot tell whether it was armed before or after the unlock, for example because the Guard was out of contact, because you have only just ticked the lock, or because an arm was sent from Home Assistant less than a minute earlier. You get a message;
 - 15 minutes have passed without success. You get a message;
 - the app never learned of the unlock. After a restart, an update or a backup, the app looks in Home Assistant's logbook for code unlocks in the last 15 minutes. An unlock while Home Assistant or Z-Wave JS is down is missed, and so is an older one. The app does not guess from the door being unlocked.
 
 So do not rely on this alone: know your Guard passcode, and check the Guard if the door was unlocked during an outage.
 
-If you unlock with a code while an arm from Home Assistant is still waiting to be resent to the Guard, the app does not send that arm again, and Home Assistant shows an error for it. The Guard may still act on the first try, so check that it is off.
+If you unlock with a code while an arm from Home Assistant is still waiting to be sent to the Guard, the app gives up that arm, and Home Assistant shows an error for it.
+
+**When arming fails:** whenever Home Assistant shows that arming failed, with or without an unlock, the Guard may still act on it a little later. If you want the alarm off, check at the Guard that it is off.
 
 **Access to Home Assistant.** For this the app has administrator access to Home Assistant. It uses it for four things only:
 

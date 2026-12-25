@@ -17,8 +17,10 @@
 - Unlocks while the app is stopped are picked up if it is back within 15
   minutes of the unlock. Unlocks while Home Assistant or Z-Wave JS is down are
   missed.
-- If you unlock with a code while an arm from Home Assistant is waiting to be
-  resent, the app does not send that arm again.
+- If you unlock with a code while an arm from Home Assistant is still waiting
+  to be sent, the app gives up that arm.
+- If Home Assistant shows an arm as failed, the Guard may still act on it a
+  little later. Check that the alarm is off.
 - Fixed: the old setup forms no longer stay on the app page after setup.
 
 ## 0.4.1

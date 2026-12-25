@@ -219,7 +219,7 @@ Domain `secure_alarm_companion`, `iot_class: local_push`, `integration_type: hub
 | Entity | Notes |
 |---|---|
 | `alarm_control_panel` | Off → `disarmed`, Home → `armed_home`, Away → `armed_away`, exit countdown → `arming`, entry countdown → `pending`, alarm or panic → `triggered`. Features: arm home, arm away, trigger (panic). `code_format: number`. `changed_by` set from the structured actor. |
-| `binary_sensor` | tamper, mains power, connectivity, ambient motion, problem (blocking issues, with labels as attributes), backup battery low |
+| `binary_sensor` | tamper, mains power, connectivity, ambient motion, problem (blocking issues or mains loss, with labels as attributes), backup battery low |
 | `sensor` | backup battery %, last change method (enum), countdown end (timestamp); diagnostic: battery voltage, firmware |
 | `event` | alarm activity. Types: `armed_home`, `armed_away`, `disarmed`, `entry_delay`, `alarm`, `panic`, `tamper`, `glass_break`. Attributes: person, Guard user, method, tag. |
 | `switch` (config) | motion detection, glass-break listening, ignore pets, require passcode to arm, quiet open |

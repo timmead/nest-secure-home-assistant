@@ -24,16 +24,29 @@ class SacBinaryDescription(BinarySensorEntityDescription):
     is_on: Callable[[dict[str, Any]], bool]
 
 
+MAINS_LOST = {"code": None, "label": "Mains power disconnected"}
+
+
+def _mains(status: dict[str, Any]) -> bool:
+    return bool((status.get("power") or {}).get("ac_present"))
+
+
+def _problems(status: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Guard's own issues, and mains loss, which it does not list among them."""
+    issues = list(status.get("blocking_issues") or [])
+    return issues if _mains(status) else [*issues, MAINS_LOST]
+
+
 GUARD_SENSORS = (
     SacBinaryDescription(key="tamper", translation_key="tamper",
                          device_class=BinarySensorDeviceClass.TAMPER,
                          is_on=lambda s: s.get("tamper_state") == "TAMPERED"),
     SacBinaryDescription(key="power", translation_key="mains_power",
                          device_class=BinarySensorDeviceClass.POWER,
-                         is_on=lambda s: bool((s.get("power") or {}).get("ac_present"))),
+                         is_on=_mains),
     SacBinaryDescription(key="problem", translation_key="problem",
                          device_class=BinarySensorDeviceClass.PROBLEM,
-                         is_on=lambda s: bool(s.get("blocking_issues"))),
+                         is_on=lambda s: bool(_problems(s))),
     SacBinaryDescription(key="battery_low", translation_key="backup_battery_low",
                          device_class=BinarySensorDeviceClass.BATTERY,
                          is_on=lambda s: (s.get("power") or {}).get("battery_health") in ("LOW", "VERY_LOW")),
@@ -83,7 +96,7 @@ class GuardBinary(GuardEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         if self.entity_description.key == "problem":
-            return {"issues": list(self.status.get("blocking_issues") or [])}
+            return {"issues": _problems(self.status)}
         return None
 
 

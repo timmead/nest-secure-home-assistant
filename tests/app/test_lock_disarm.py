@@ -1167,7 +1167,9 @@ def test_wrappers_install_once_in_order():
     lines = []
     api = types.SimpleNamespace(
         dispatch_guard_command=dispatch,
-        guard_alarm=types.SimpleNamespace(read_status=lambda *a, **k: {}))
+        guard_alarm=types.SimpleNamespace(
+            read_status=lambda *a, **k: {}, reconstruct_guard_state=lambda *a, **k: {},
+            _apply_data_element=lambda *a: None))
     watch = install_wrappers(api, lines.append)
     outer = api.dispatch_guard_command
     assert install_wrappers(api) is watch and api.dispatch_guard_command is outer

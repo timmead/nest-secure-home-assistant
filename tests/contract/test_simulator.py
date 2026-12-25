@@ -150,6 +150,7 @@ def test_offline_and_mains(sim):
     sim.gateway.set_guard(online=False, ac_present=False)
     st = _until(lambda: (s := _get(sim, "/api/v1/status")[1]) and not s["online"] and s)
     assert st["power"]["ac_present"] is False
+    assert st["power"]["battery_pct"] == 100
     sim.gateway.set_guard(online=True, ac_present=True)
     _until(lambda: _get(sim, "/api/v1/status")[1]["online"])
 

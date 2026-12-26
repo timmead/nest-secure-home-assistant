@@ -57,8 +57,10 @@ class Commands:
             raise InvalidRequest("The parameters must be a JSON object")
         known = {**command.params, **command.optional}
         for key, value in params.items():
-            if key not in known:  # not ignored: the caller would think it was used
-                raise InvalidRequest(f"Unknown parameter {key[:40]!r}", field=key[:40])
+            if key not in known:
+                # Not ignored: the caller would think it was used. Not repeated: it could be a
+                # misplaced PIN.
+                raise InvalidRequest("There is a parameter this command does not have")
             if type(value) is not known[key]:
                 raise InvalidRequest(f"{key} must be {_TYPE_NAMES[known[key]]}", field=key)
         for key in command.params:

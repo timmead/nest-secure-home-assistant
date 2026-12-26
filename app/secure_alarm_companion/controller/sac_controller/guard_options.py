@@ -76,7 +76,7 @@ class GuardOptions:
     def set(self, revision: str, values: dict) -> dict:
         for name, value in values.items():
             if name not in FIELDS:
-                raise InvalidRequest(f"There is no option {name[:40]!r}", field="values")
+                raise InvalidRequest("There is an option this app does not have", field="values")
             if not _allowed(name, value):
                 raise InvalidRequest(f"{name} cannot have this value", field=name)
         with self._lock:

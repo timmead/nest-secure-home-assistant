@@ -85,7 +85,7 @@ def test_commands_reach_their_part(commands, fake):
 @pytest.mark.parametrize("name,params,field", [
     ("setup/enrol", {"guard_ip": "a"}, "entry_key"),
     ("setup/enrol", {"guard_ip": 5, "entry_key": "b"}, "guard_ip"),
-    ("setup/get", {"extra": 1}, "extra"),
+    ("setup/get", {"extra": 1}, None),
     ("options/set", {"revision": "r", "values": []}, "values"),
     ("setup/get", [], None),
 ])

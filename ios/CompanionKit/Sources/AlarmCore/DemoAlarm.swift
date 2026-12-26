@@ -1,0 +1,119 @@
+import CompanionAPI
+import Foundation
+
+/// An alarm without a Home Assistant, for previews, screenshots and trying the app out.
+/// Its PIN is 1234.
+public actor DemoAlarm: AlarmService {
+    public static let pin = "1234"
+
+    public enum Scene: String, CaseIterable, Sendable {
+        case disarmed, arming, home, away
+        case entryDelay = "entry_delay"
+        case alarm, offline
+        /// Home Assistant itself does not answer.
+        case lost
+        /// Home Assistant is there, but has no Guard yet.
+        case setup
+    }
+
+    private let exitDelay: TimeInterval
+    private let right: Right
+    private let answersAfter: Duration
+    private let scene: Scene
+    private var state: Guard
+    private var stream: AsyncStream<ServiceUpdate>.Continuation?
+    private var countdown: Task<Void, Never>?
+
+    public init(scene: Scene = .disarmed, right: Right = .yes, exitDelay: TimeInterval = 30,
+                answersAfter: Duration = .milliseconds(700)) {
+        self.scene = scene
+        self.right = right
+        self.exitDelay = exitDelay
+        self.answersAfter = answersAfter
+        state = Self.house(scene)
+    }
+
+    public static func house(_ scene: Scene) -> Guard {
+        let soon = Int64((Date().timeIntervalSince1970 + 24) * 1000)
+        var house = Guard(id: "18b4300000000001", name: "Hallway", mode: .disarmed, phase: .disarmed, detects: [
+            Detect(id: "18b4300000000002", name: "Front door", room: "Hallway", placement: .door, open: false),
+            Detect(id: "18b4300000000003", name: "Kitchen window", room: "Kitchen", placement: .window, open: false),
+            Detect(id: "18b4300000000004", name: "Patio door", room: "Living room", placement: .door, open: true),
+            Detect(id: "18b4300000000005", name: "Landing", room: "Upstairs", placement: .wall, open: nil,
+                   battery: "low"),
+        ])
+        switch scene {
+        case .disarmed, .setup: break
+        case .arming: (house.mode, house.phase, house.countdownEnds) = (.away, .arming, soon)
+        case .home, .lost: (house.mode, house.phase) = (.home, .armed)
+        case .away: (house.mode, house.phase) = (.away, .armed)
+        case .entryDelay:
+            (house.mode, house.phase, house.countdownEnds) = (.away, .entryDelay, soon)
+            house.detects[0].open = true
+        case .alarm:
+            (house.mode, house.phase) = (.away, .alarm)
+            house.detects[0].open = true
+        case .offline:
+            (house.mode, house.phase, house.online) = (.home, .armed, false)
+        }
+        return house
+    }
+
+    public func updates() -> AsyncStream<ServiceUpdate> {
+        let (updates, stream) = AsyncStream.makeStream(of: ServiceUpdate.self)
+        self.stream = stream
+        stream.yield(.connected(answer()))
+        stream.yield(.event(Event(serverTime: Self.time(), guardian: .set(scene == .setup ? nil : state),
+                                  app: .set(AppState(setupStep: scene == .setup ? .provision : .done)))))
+        if scene == .lost { stream.yield(.interrupted(.unreachable)) }
+        return updates
+    }
+
+    public func retryNow() {}
+
+    public func info() -> Info { answer() }
+
+    private func answer() -> Info {
+        Info(versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
+             disarm: right)
+    }
+
+    public func arm(_ mode: Mode, pin: String?) async throws -> Outcome {
+        try? await Task.sleep(for: answersAfter)
+        countdown?.cancel()
+        (state.mode, state.phase) = (mode, .arming)
+        state.countdownEnds = Self.time() + Int64(exitDelay * 1000)
+        report()
+        countdown = Task {
+            guard (try? await Task.sleep(for: .seconds(exitDelay))) != nil else { return }
+            (state.phase, state.countdownEnds) = (.armed, nil)
+            report()
+        }
+        return Outcome(.confirmed)
+    }
+
+    public func disarm(pin: String?) async throws -> Outcome {
+        try? await Task.sleep(for: answersAfter)
+        if right != .yes {
+            guard right != .no else { throw CommandError(code: .notAllowed) }
+            guard let pin else { throw CommandError(code: .pinRequired) }
+            guard pin == Self.pin else { throw CommandError(code: .pinInvalid) }
+        }
+        countdown?.cancel()
+        (state.mode, state.phase, state.countdownEnds) = (.disarmed, .disarmed, nil)
+        report()
+        return Outcome(.confirmed)
+    }
+
+    public func panic() async throws -> Outcome {
+        try? await Task.sleep(for: answersAfter)
+        countdown?.cancel()
+        (state.phase, state.countdownEnds) = (.alarm, nil)
+        report()
+        return Outcome(.confirmed)
+    }
+
+    private func report() { stream?.yield(.event(Event(serverTime: Self.time(), guardian: .set(state)))) }
+
+    private static func time() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+}

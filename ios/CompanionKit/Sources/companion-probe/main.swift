@@ -1,0 +1,82 @@
+// Runs the app's own client against a real Home Assistant, driven by tests/ios. Reads one command
+// a line from standard input and writes one line of JSON for each thing that happens.
+import AlarmCore
+import CompanionAPI
+import Foundation
+import HAClient
+
+func say(_ what: String, _ values: [String: String] = [:]) {
+    let line = try! JSONEncoder().encode(values.merging(["what": what]) { $1 })
+    FileHandle.standardOutput.write(line + Data("\n".utf8))
+}
+
+let http = URLSessionHTTP()
+guard let address = InstanceAddress(CommandLine.arguments.dropFirst().first ?? "") else {
+    say("usage: companion-probe <address>")
+    exit(2)
+}
+
+let session: Session
+do {
+    try await SignIn.check(address, http: http)
+    let signIn = SignIn(address: address)
+    say("page", ["url": signIn.page.absoluteString])
+    guard let callback = readLine().flatMap({ URL(string: $0) }) else { exit(2) }
+    session = try await signIn.finish(callback, http: http)
+    say("signed_in")
+} catch {
+    say("sign_in_failed", ["error": "\(error)"])
+    exit(1)
+}
+
+/// Prints the state whenever it differs from the last one printed.
+@MainActor
+final class Reporter {
+    let store: AlarmStore
+    var last: [String: String] = [:]
+    init(store: AlarmStore) { self.store = store }
+
+    func watch() async {
+        while !Task.isCancelled {
+            var state = ["connection": "\(store.connection)", "current": "\(store.isCurrent)",
+                         "disarm": store.rights?.disarm?.rawValue ?? "nil"]
+            if case .setup(let step) = store.screen { state["screen"] = "setup(\(step))" }
+            state["mode"] = store.guardian?.mode?.rawValue
+            state["phase"] = store.guardian?.phase?.rawValue
+            state["notice"] = store.notice.map { "\($0)" }
+            state["pin"] = store.pinRequest.map { $0.problem?.rawValue ?? "asked" }
+            state["pending"] = store.pending.map { "\($0)" }
+            if state != last {
+                last = state
+                say("state", state)
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+}
+
+let store = AlarmStore(service: HomeAssistantAlarm(session: session, http: http))
+let reporter = Reporter(store: store)
+Task { await store.run() }
+Task { await reporter.watch() }
+
+let commands = AsyncStream<String> { stream in
+    Thread.detachNewThread {
+        while let line = readLine() { stream.yield(line) }
+        stream.finish()
+    }
+}
+for await line in commands {
+    let words = line.split(separator: " ").map(String.init)
+    switch words.first {
+    case "home": await store.arm(.home)
+    case "away": await store.arm(.away)
+    case "disarm": await store.disarm()
+    case "panic": await store.panic()
+    case "pin": await store.enter(pin: words.last ?? "")
+    case "revoke": await revoke(session, http: http)
+    default: say("unknown_command")
+    }
+    say("done", ["command": words.first ?? ""])
+}
+exit(0)

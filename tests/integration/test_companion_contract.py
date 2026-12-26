@@ -212,7 +212,7 @@ async def test_a_day_of_use(hass, client, app_sim, caplog):
     examples.take("arm", "Outcome", await client.call("arm", {"mode": "away", "pin": OWNER_PIN}))
     armed = await client.until(lambda s: s["guard"]["phase"] == "armed")
     examples.take("event_guard", "Event", {"server_time": client.events[-1]["server_time"],
-                                           "sections": {"guard": armed["guard"], "app": armed["app"]}})
+                                           "sections": {"guard": armed["guard"], "app": armed["app"], "me": armed["me"]}})
     wrong = await client.call("disarm", {"pin": WRONG_PIN})
     examples.take("error_pin", "Error", wrong)
     assert wrong["code"] == "pin_invalid"

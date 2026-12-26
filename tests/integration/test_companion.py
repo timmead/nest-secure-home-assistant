@@ -49,7 +49,7 @@ async def test_a_user_who_may_only_look(entry, user_client):
     client = await user_client(GROUP_ID_READ_ONLY)
     assert (await client.call("info"))["may"] == {"view": True, "control": False, "manage": False}
     await client.call("subscribe")
-    assert set(await client.until(lambda s: s["guard"])) == {"guard", "app"}
+    assert set(await client.until(lambda s: s["guard"])) == {"guard", "app", "me"}
     for name, params in {**CONTROL, **{name: {} for name in websocket.FORWARDED}}.items():
         assert (await client.call(name, params))["code"] == "unauthorized", name
 
@@ -78,7 +78,7 @@ async def test_rights_taken_away_end_the_updates(hass, entry, user_client, hass_
     client = await user_client()
     await client.call("subscribe")
     seen = await client.until(lambda s: s["guard"] and s.get("setup"))
-    assert set(seen) == {"guard", "app", "setup", "settings", "job"}
+    assert set(seen) == {"guard", "app", "me", "setup", "settings", "job"}
     await hass.auth.async_update_user(hass_admin_user, group_ids=[GROUP_ID_USER])
     async_get_hub(hass).notify()
     seen = await client.until(lambda s: s["setup"] is None)

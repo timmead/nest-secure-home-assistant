@@ -6,4 +6,4 @@ requires-python = ">=3.10"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "app/secure_alarm_companion/controller"]
-addopts = "--ignore=tests/integration"
+addopts = "--ignore=tests/integration --ignore=tests/ios"

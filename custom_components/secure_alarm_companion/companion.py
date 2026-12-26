@@ -180,6 +180,7 @@ class Subscription:
         now = {}
         if self._hub.may(user, POLICY_READ):
             now = self._hub.sections(admin=user.is_admin, last_guard=self._last.get("guard"))
+            now["me"] = {"may": self._hub.rights(user), "disarm": self._hub.right_to_disarm(user)}
         gone = {name: None for name, value in self._last.items() if name not in now and value is not None}
         changed = {name: value for name, value in now.items()
                    if name not in self._last or self._last[name] != value}

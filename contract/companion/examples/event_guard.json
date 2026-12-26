@@ -38,6 +38,14 @@
         "problems": [],
         "stale": false,
         "tampered": false
+      },
+      "me": {
+        "disarm": "yes",
+        "may": {
+          "control": true,
+          "manage": true,
+          "view": true
+        }
       }
     },
     "server_time": 1800000000000

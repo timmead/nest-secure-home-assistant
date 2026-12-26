@@ -191,15 +191,22 @@ $defs:
         required: [integration, app]
         properties: {integration: {type: string}, app: {type: [string, "null"]}}
       app: {$ref: "#/$defs/App"}
-      may:
-        type: object
-        required: [view, control, manage]
-        properties: {view: {type: boolean}, control: {type: boolean}, manage: {type: boolean}}
-      disarm:
-        anyOf: [{$ref: "#/$defs/Right"}, {type: "null"}]
-        description: >-
-          What the user who asks may do. It can change at any time, so expect not_allowed and
-          pin_required. null: the app is too old to decide, so always send a PIN.
+      may: {$ref: "#/$defs/May"}
+      disarm: {$ref: "#/$defs/MyRight"}
+  May:
+    type: object
+    required: [view, control, manage]
+    properties: {view: {type: boolean}, control: {type: boolean}, manage: {type: boolean}}
+  MyRight:
+    anyOf: [{$ref: "#/$defs/Right"}, {type: "null"}]
+    description: >-
+      What the user who asks may do. It can change at any time, so expect not_allowed and
+      pin_required. null: the app is too old to decide, so always send a PIN.
+  Me:
+    description: The same as in info, for as long as the subscription runs.
+    type: object
+    required: [may, disarm]
+    properties: {may: {$ref: "#/$defs/May"}, disarm: {$ref: "#/$defs/MyRight"}}
 
   Event:
     type: object
@@ -214,6 +221,7 @@ $defs:
         properties:
           guard: {anyOf: [{$ref: "#/$defs/Guard"}, {type: "null", description: No Guard yet}]}
           app: {anyOf: [{$ref: "#/$defs/App"}, {type: "null"}]}
+          me: {anyOf: [{$ref: "#/$defs/Me"}, {type: "null"}], description: Missing before integration 0.3.1.}
           setup: {anyOf: [{$ref: "#/$defs/Setup"}, {type: "null"}]}
           settings: {anyOf: [{$ref: "#/$defs/Settings"}, {type: "null"}]}
           job: {anyOf: [{$ref: "#/$defs/Job"}, {type: "null"}]}

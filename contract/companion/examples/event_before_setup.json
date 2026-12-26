@@ -10,6 +10,14 @@
       },
       "guard": null,
       "job": null,
+      "me": {
+        "disarm": "yes",
+        "may": {
+          "control": true,
+          "manage": true,
+          "view": true
+        }
+      },
       "settings": {
         "core": 0,
         "detects": [],

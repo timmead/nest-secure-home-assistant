@@ -7,6 +7,7 @@ import pytest
 from sac_controller import outbox as ob
 from sac_controller.arm_decision import ArmState
 from sac_controller.guard_api import GuardApiError
+from sac_controller.jobs import Hardware
 from sac_controller.outbox import Outbox, load_record, make_gate
 from sac_controller.provisioning import Provisioning
 from sac_controller.settings_groups import CORE_TRAITS, GROUPS
@@ -391,12 +392,36 @@ class Live:
     (Api(), False, (ob.OFFLINE, ob.OFFLINE)),
 ])
 def test_gate(layout, api, live, want):
-    assert make_gate(layout, Live(live), api)() == want
+    assert make_gate(layout, Live(live), api, Hardware())() == want
 
 
 def test_gate_waits_after_a_command(layout):
     layout.command_result_file.parent.mkdir(parents=True)
     layout.command_result_file.write_text("{}")
     at = layout.command_result_file.stat().st_mtime
-    assert make_gate(layout, Live(), Api(), clock=lambda: at + 9)() == (ob.BUSY, ob.BUSY)
-    assert make_gate(layout, Live(), Api(), clock=lambda: at + 10)() == (None, None)
+    assert make_gate(layout, Live(), Api(), Hardware(), clock=lambda: at + 9)() == (ob.BUSY, ob.BUSY)
+    assert make_gate(layout, Live(), Api(), Hardware(), clock=lambda: at + 10)() == (None, None)
+
+
+def test_gate_waits_for_a_job(layout):
+    hardware = Hardware()
+    with hardware.job():
+        assert make_gate(layout, Live(), Api(), hardware)() == (ob.BUSY, ob.BUSY)
+    assert make_gate(layout, Live(), Api(), hardware)() == (None, None)
+
+
+def test_no_push_beside_a_job_and_the_hardware_is_free_after_one(settled):
+    settled.settings["users"] = [ANN, BOB]
+    with settled.box._hardware.job():
+        assert settled.box.tick() is False and settled.sent == []
+    held = []
+    settled.answer = lambda s, t: (held.append(settled.box._hardware.try_push()), ("accepted", ""))[1]
+    assert settled.box.tick() is True
+    assert held == [False] and settled.box._hardware.try_push() is True
+
+
+def test_refresh_shows_a_save_at_once(settled):
+    settled.settings["users"] = [ANN, BOB]
+    assert settled.box.status()["state"] == "delivered"
+    settled.box.refresh()
+    assert settled.box.status()["state"] == "pending"

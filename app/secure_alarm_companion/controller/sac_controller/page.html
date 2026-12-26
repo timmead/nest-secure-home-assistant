@@ -19,6 +19,7 @@
   .code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
   form[hidden], .panel[hidden] { display: none; }
   #locklist .note { display: block; }
+  #optionlist label { display: block; margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -75,6 +76,12 @@
   <button id="setupbutton" type="button">Finish setup</button>
   <ol id="setupsteps" class="note"></ol>
 </div>
+<div id="options" class="panel" role="group" aria-labelledby="optionstitle" hidden>
+  <strong id="optionstitle">Guard options</strong>
+  <div id="optionlist"></div>
+  <button id="optionsave" type="button">Save options</button>
+  <span id="optionresult" class="note"></span>
+</div>
 <div id="delivery" class="panel" role="group" aria-labelledby="deliverytitle" hidden>
   <strong id="deliverytitle">Settings on the Guard</strong>
   <span class="note">Changes reach the Guard by themselves. "On the Guard" means that the Guard confirmed it.</span>
@@ -103,6 +110,24 @@
 <p class="note">Not affiliated with Google. "Nest" names identify the supported hardware only.</p>
 <script>
 const $ = (id) => document.getElementById(id);
+const element = (tag, properties) => Object.assign(document.createElement(tag), properties);
+const LOST = "Could not reach the app. Try again.";
+// Runs one of the app's commands. Fails with the app's own message, and its code.
+async function command(name, params = {}) {
+  let r, body;
+  try {
+    r = await fetch(`controller/v2/commands/${name}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+      body: JSON.stringify(params),
+    });
+    body = await r.json();
+  } catch (err) {
+    throw Object.assign(new Error(LOST), { code: "lost" });
+  }
+  if (r.ok) return body.result;
+  const error = body.error || {};
+  throw Object.assign(new Error(error.message || "That did not work. Try again."), { code: error.code });
+}
 function render(s) {
   $("state").textContent = s.state; $("state").className = "state " + s.state;
   $("problems").replaceChildren(...s.problems.map((p) => { const li = document.createElement("li"); li.textContent = p; return li; }));
@@ -126,55 +151,77 @@ function render(s) {
   if (enrolled && !was) pollLocks();
 }
 async function load() {
-  const r = await fetch("controller/v1/state", { cache: "no-store" });
-  if (r.ok) render(await r.json());
+  try {
+    show(await command("setup/get"));
+  } catch (err) { /* the next one may work */ }
+}
+let loadTimer = null;
+function show(answer) {
+  render(answer.setup);
+  renderJob(answer.setup, answer.job);
+}
+function followJob(ms) {  // more often than the regular refresh while something is running
+  if (loadTimer) return;
+  loadTimer = setTimeout(() => { loadTimer = null; load(); }, ms);
 }
 $("provision").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   $("result").textContent = "Provisioning…";
-  const r = await fetch("controller/v1/provision", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ guard_node_id: f.get("guard_node_id"), fabric_id: f.get("fabric_id"),
-                           advertise_host: window.currentHost }),
-  });
-  const body = await r.json();
-  $("result").textContent = r.ok ? "" : body.error;
-  if (r.ok) render(body);
+  const params = { guard_node_id: f.get("guard_node_id"), fabric_id: f.get("fabric_id") };
+  if (window.currentHost) params.advertise_host = window.currentHost;
+  try {
+    show(await command("setup/provision", params));
+    $("result").textContent = "";
+  } catch (err) {
+    $("result").textContent = err.message;
+  }
 });
-function renderEnrol(j) {
-  const btn = $("enrolbutton");
-  btn.disabled = j.state === "running";
-  const text = { idle: "", running: "Enrolling… this can take two minutes.",
-                 succeeded: "Enrolled. The Guard should connect within a minute.",
-                 failed: "Enrolment failed" + (j.result && j.result.stage ? ` at step "${j.result.stage}"` : "")
-                         + (j.result && j.result.error ? `: ${j.result.error}` : ".") }[j.state] || "";
-  $("enrolresult").textContent = text;
-  $("enroldetails").hidden = !j.result;
-  if (j.result) $("enrollog").textContent = JSON.stringify(j.result, null, 2);
-  if (j.state === "running") setTimeout(pollEnrol, 2000);
-}
-async function pollEnrol() {
+// Another browser or phone may have started the same thing first.
+const ATTACHED = "This was already running, so what you just entered was not used.";
+let attachedTo = null;       // the job that was already running
+const refused = new Set();   // panels that show why nothing was started, until something is
+async function start(name, params, kind, out) {
   try {
-    const r = await fetch("controller/v1/enrol", { cache: "no-store" });
-    if (!r.ok) throw new Error("status " + r.status);
-    renderEnrol(await r.json());
+    const job = await command(name, params);
+    attachedTo = job.attached ? job.id : null;
+    refused.delete(kind);
+    await load();
   } catch (err) {
-    setTimeout(pollEnrol, 5000);
+    refused.add(kind);
+    out(err.message);
+    followJob(2000);
   }
 }
-async function enrol() {
-  const payload = JSON.stringify({ guard_ip: $("guardaddr").value, entry_key: $("guardcode").value });
+function renderJob(setup, job) {
+  const running = !!job && job.state === "running";
+  if (running) refused.delete(job.kind);
+  const said = job && attachedTo === job.id ? ` ${ATTACHED}` : "";
+  $("enrolbutton").disabled = $("setupbutton").disabled = running;
+  if (job && job.kind === "enrol" && !refused.has("enrol")) {
+    $("enrolresult").textContent = { running: "Enrolling… this can take two minutes.",
+      succeeded: "Enrolled. The Guard should connect within a minute.",
+      failed: `Enrolment failed: ${job.error ? job.error.message : ""}` }[job.state] + said;
+    renderLog(job);
+  }
+  renderSetup(setup.checklist, job && job.kind === "finish_setup" && !refused.has("finish_setup") ? job : null, said);
+  if (running) followJob(2000);
+}
+let logOf = null;  // the finished job whose log is shown
+async function renderLog(job) {
+  $("enroldetails").hidden = job.state === "running" || logOf !== job.id;
+  if (job.state === "running" || logOf === job.id) return;
+  try {
+    const whole = await command("jobs/get", { id: job.id });
+    logOf = job.id;
+    $("enrollog").textContent = JSON.stringify(whole, null, 2);
+    $("enroldetails").hidden = false;
+  } catch (err) { /* the next refresh tries again */ }
+}
+function enrol() {
+  const params = { guard_ip: $("guardaddr").value, entry_key: $("guardcode").value };
   $("guardcode").value = "";
-  try {
-    const r = await fetch("controller/v1/enrol", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
-    });
-    const body = await r.json();
-    if (r.ok) renderEnrol(body); else $("enrolresult").textContent = body.error;
-  } catch (err) {
-    $("enrolresult").textContent = "Could not reach the app. Try again.";
-  }
+  return start("setup/enrol", params, "enrol", (text) => { $("enrolresult").textContent = text; });
 }
 $("enrolbutton").addEventListener("click", enrol);
 for (const id of ["guardaddr", "guardcode"]) {
@@ -183,53 +230,25 @@ for (const id of ["guardaddr", "guardcode"]) {
 const CHECK_LABELS = { settings_saved: "Settings saved", fabric_secret: "Keypad secret copied",
   owner: "Owner created", config_done: "Guard left setup mode", pincodes_configured: "Passcodes sent to the Guard",
   settings_accepted: "All settings accepted" };
-let setupTimer = null;
-function schedulePoll(ms) {
-  if (setupTimer) return;
-  setupTimer = setTimeout(() => { setupTimer = null; pollSetup(); }, ms);
-}
-function renderSetup(j) {
-  const c = j.checklist || {};
-  const items = Object.entries(CHECK_LABELS).map(([k, label]) => {
-    const li = document.createElement("li");
-    li.textContent = `${c[k] === true ? "✓" : c[k] === false ? "✗" : "–"} ${label}`;
-    return li;
-  });
-  const hint = document.createElement("li");
-  hint.textContent = "Then test the Master Passcode at the Guard's keypad.";
+function renderSetup(checklist, job, said) {
+  const c = checklist || {};
+  const items = Object.entries(CHECK_LABELS).map(([k, label]) =>
+    element("li", { textContent: `${c[k] === true ? "✓" : c[k] === false ? "✗" : "–"} ${label}` }));
+  const hint = element("li", { textContent: "Then test the Master Passcode at the Guard's keypad." });
   $("setupchecklist").replaceChildren(...items, hint);
-  $("setupsteps").replaceChildren(...(j.steps || []).map((st) => {
-    const li = document.createElement("li");
-    li.textContent = `${st.name}: ${st.state}${st.detail ? " (" + st.detail + ")" : ""}`;
-    return li;
-  }));
-  $("setupbutton").disabled = j.state === "running";
-  if (j.state === "running") schedulePoll(2000);
+  if (!job) return;
+  const steps = job.steps.map((st) =>
+    element("li", { textContent: `${st.name}: ${st.state}${st.detail ? " (" + st.detail + ")" : ""}` }));
+  if (job.error && job.error.code === "interrupted") steps.push(element("li", { textContent: job.error.message }));
+  if (said) steps.push(element("li", { textContent: said.trim() }));
+  $("setupsteps").replaceChildren(...steps);
 }
-async function pollSetup() {
-  try {
-    const r = await fetch("controller/v1/setup", { cache: "no-store" });
-    if (r.ok) renderSetup(await r.json());
-  } catch (err) { /* the next state refresh retries */ }
-}
-async function finishSetup() {
-  const payload = JSON.stringify({ owner_name: $("ownername").value, pin: $("ownerpin").value });
+function finishSetup() {
+  const params = { owner_name: $("ownername").value, pin: $("ownerpin").value };
   $("ownerpin").value = "";
-  $("setupbutton").disabled = true;
-  try {
-    const r = await fetch("controller/v1/setup", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: payload,
-    });
-    const body = await r.json();
-    if (r.ok) renderSetup(body);
-    else {
-      $("setupsteps").replaceChildren(Object.assign(document.createElement("li"), { textContent: body.error }));
-      if (r.status === 409) schedulePoll(2000); else $("setupbutton").disabled = false;
-    }
-  } catch (err) {
-    $("setupbutton").disabled = false;
-    $("setupsteps").replaceChildren(Object.assign(document.createElement("li"), { textContent: "Could not reach the app. Try again." }));
-  }
+  return start("setup/finish", params, "finish_setup", (text) => {
+    $("setupsteps").replaceChildren(element("li", { textContent: text }));
+  });
 }
 $("setupbutton").addEventListener("click", finishSetup);
 for (const id of ["ownername", "ownerpin"]) {
@@ -258,18 +277,98 @@ function renderDelivery(d) {
   $("deliveryusers").replaceChildren(...items(d.users, (u) => `${u.name}: ${USER_STATES[u.state] || u.state}`));
   $("deliverygroups").replaceChildren(...items(d.groups, groupText));
 }
-async function delivery(path, method) {
+async function delivery(action = "get") {
   try {
-    const r = await fetch(`controller/v1/settings${path}`, { method, cache: "no-store",
-      ...(method === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
-    if (r.ok) renderDelivery(await r.json());
-    if (method === "POST") $("deliveryerror").textContent = r.ok ? "" : "That did not work. Try again.";
+    renderDelivery(await command(`settings/${action}`));
+    if (action !== "get") $("deliveryerror").textContent = "";
   } catch (err) {
-    if (method === "POST") $("deliveryerror").textContent = "Could not reach the app. Try again.";
+    if (action !== "get") $("deliveryerror").textContent = err.message;
   }
 }
-$("deliveryretry").addEventListener("click", () => delivery("/retry", "POST"));
-$("deliveryresend").addEventListener("click", () => delivery("/resend", "POST"));
+$("deliveryretry").addEventListener("click", () => delivery("retry"));
+$("deliveryresend").addEventListener("click", () => delivery("resend"));
+const OPTION_LABELS = { exit_allowance_sec: "Arming countdown", prealarm_home_sec: "Entry delay, Home",
+  prealarm_away_sec: "Entry delay, Away", arming_requires_auth: "Ask for a PIN to arm",
+  motion_detection_enabled: "Guard motion sensing", home_motion_enabled: "Motion sets off the alarm, Home",
+  away_motion_enabled: "Motion sets off the alarm, Away", pet_rejection_enabled: "Reduced motion sensitivity (pets)",
+  bypass_feature_enabled: "Quiet Open", microphone_enabled: "Guard microphone",
+  home_glass_break_enabled: "Breaking glass sets off the alarm, Home",
+  away_glass_break_enabled: "Breaking glass sets off the alarm, Away", where_id: "The Guard's room" };
+let optionData = null;       // as last loaded or saved
+let optionInputs = new Map();
+const optionValue = (name) => {
+  const input = optionInputs.get(name);
+  return input.type === "checkbox" ? input.checked : input.value === "" ? null : Number(input.value);
+};
+const optionChanges = () => Object.fromEntries([...optionInputs.keys()]
+  .filter((name) => optionValue(name) !== optionData.values[name]).map((name) => [name, optionValue(name)]));
+function seconds(value) {
+  return value === 0 ? "none" : value % 60 ? `${value} seconds` : `${value / 60} min`;
+}
+function optionInput(name, field, value) {
+  if (field.type === "boolean") return element("input", { type: "checkbox", checked: value === true });
+  const select = element("select", {});
+  const labels = field.labels || {};
+  const choices = field.choices.map((c) =>
+    element("option", { value: String(c), textContent: labels[c] || seconds(c) }));
+  if (value === null) choices.unshift(element("option", { value: "", textContent: "Not chosen" }));
+  select.replaceChildren(...choices);
+  select.value = value === null ? "" : String(value);
+  return select;
+}
+function requireInputs() {
+  for (const [name, input] of optionInputs) {
+    const needs = optionData.fields[name].requires;
+    if (!needs) continue;
+    input.disabled = !optionValue(needs);
+    if (input.disabled) input.checked = false;
+  }
+}
+function renderOptions(data) {
+  optionData = data;
+  optionInputs = new Map();
+  const rows = Object.entries(data.fields).filter(([name]) => OPTION_LABELS[name]).map(([name, field]) => {
+    const input = optionInput(name, field, data.values[name]);
+    input.addEventListener("change", requireInputs);
+    optionInputs.set(name, input);
+    const label = element("label", {});
+    label.append(...(field.type === "boolean" ? [input, ` ${OPTION_LABELS[name]}`]
+                                              : [`${OPTION_LABELS[name]} `, input]));
+    return label;
+  });
+  $("optionlist").replaceChildren(...rows);
+  requireInputs();
+  $("options").hidden = false;
+}
+async function loadOptions() {
+  if (optionData && Object.keys(optionChanges()).length) return;  // someone is editing
+  try {
+    const data = await command("options/get");
+    if (!optionData || (data.revision !== optionData.revision && !Object.keys(optionChanges()).length)) {
+      renderOptions(data);
+    }
+  } catch (err) {
+    if (err.code === "not_ready") { $("options").hidden = true; optionData = null; }
+  }
+}
+async function saveOptions() {
+  const values = optionChanges();
+  if (!Object.keys(values).length) { $("optionresult").textContent = "Nothing was changed."; return; }
+  $("optionsave").disabled = true;
+  try {
+    renderOptions(await command("options/set", { revision: optionData.revision, values }));
+    $("optionresult").textContent = "Saved. See below for when the Guard has it.";
+    delivery();
+  } catch (err) {
+    $("optionresult").textContent = err.message;
+    if (err.code === "conflict") {
+      try { renderOptions(await command("options/get")); } catch (again) { /* still shows the old ones */ }
+    }
+  } finally {
+    $("optionsave").disabled = false;
+  }
+}
+$("optionsave").addEventListener("click", saveOptions);
 let enrolled = false;
 let lockData = null;     // the last status; null until there is one, or if the app has no lock link
 let lockSaving = false;
@@ -282,7 +381,6 @@ const OUTCOMES = {
   order_unknown: "left armed, because the Guard may have been armed since the unlock",
   expired: "the Guard could not be disarmed",
 };
-const element = (tag, properties) => Object.assign(document.createElement(tag), properties);
 function showLocks() { $("locks").hidden = !(enrolled && lockData); }
 function when(seconds) {
   const at = new Date(seconds * 1000);
@@ -411,10 +509,8 @@ async function saveLocks(change) {
 }
 $("locknotify").addEventListener("change", () => saveLocks({ phone: $("locknotify").value || null }));
 setInterval(pollLocks, 5000);
-setInterval(() => { if (!setupTimer && !$("setup").hidden) pollSetup(); }, 5000);
-pollSetup();
-delivery("", "GET"); setInterval(() => delivery("", "GET"), 5000);
-pollEnrol();
+delivery(); setInterval(delivery, 5000);
+loadOptions(); setInterval(loadOptions, 5000);
 load(); setInterval(load, 5000);
 </script>
 </body>

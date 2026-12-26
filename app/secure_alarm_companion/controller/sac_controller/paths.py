@@ -124,6 +124,11 @@ class Layout:
         return self.sac_dir / "delivery.json"
 
     @property
+    def jobs_file(self) -> Path:
+        # The last job of each kind, without its parameters; written by jobs.
+        return self.sac_dir / "jobs.json"
+
+    @property
     def push_result_file(self) -> Path:
         return self.sac_dir / "settings-push.json"
 

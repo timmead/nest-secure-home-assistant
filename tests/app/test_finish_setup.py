@@ -5,6 +5,7 @@ import pytest
 from sac_controller import finish_setup, outbox as ob, provisioning
 from sac_controller.controller import InvalidRequest, NotReady
 from sac_controller.guard_api import GuardApiError
+from sac_controller.jobs import Hardware, Jobs
 from sac_controller.provisioning import Provisioning
 from tests.app.test_outbox import ANN, World, traits
 
@@ -63,9 +64,23 @@ class FakeOutbox:
                 "pins": {"delivered": True, "refused": False, "overdue": False}}
 
 
-def make(layout, api, tz="Australia/Sydney", outbox=None, **kw):
-    return finish_setup.FinishSetup(layout, api, timezone=lambda: tz, spawn=lambda fn, *a: fn(*a),
-                                    outbox=outbox or FakeOutbox(), **kw)
+class Runner:
+    """Finish setup with its jobs. `status()` is the job, and the checklist beside it."""
+
+    def __init__(self, layout, api, tz, outbox, spawn, **kw):
+        self.api, self.jobs = api, Jobs(layout, spawn=spawn)
+        self.setup = finish_setup.FinishSetup(layout, api, self.jobs, Hardware(), timezone=lambda: tz,
+                                              outbox=outbox or FakeOutbox(), **kw)
+
+    def start(self, name, pin):
+        return self.setup.start(name, pin)
+
+    def status(self):
+        return {**(self.jobs.latest() or {"state": "idle"}), "checklist": self.setup.checklist()}
+
+
+def make(layout, api, tz="Australia/Sydney", outbox=None, spawn=lambda fn, *a: fn(*a), **kw):
+    return Runner(layout, api, tz, outbox, spawn, **kw)
 
 
 def test_runs_all_steps_in_order(layout):
@@ -140,15 +155,12 @@ def test_requires_enrolment(layout):
         make(layout, FakeApi(layout)).start("Tim", PIN)
 
 
-def test_one_job_at_a_time(layout):
+def test_a_second_start_joins_the_first(layout):
     enrolled(layout)
-    pending = []
-    job = finish_setup.FinishSetup(layout, FakeApi(layout), timezone=lambda: "UTC",
-                                   spawn=lambda fn, *a: pending.append((fn, a)),
-                                   outbox=FakeOutbox())
-    job.start("Tim", PIN)
-    with pytest.raises(finish_setup.SetupBusy):
-        job.start("Tim", PIN)
+    job = make(layout, FakeApi(layout), spawn=lambda *a: None)
+    first = job.start("Tim", PIN)
+    second = job.start("", "")  # ignored, so not checked either
+    assert second["attached"] is True and second["id"] == first["id"]
 
 
 def write_files(layout, secret="ab" * 36, owner=True):
@@ -203,16 +215,6 @@ def test_owner_with_dict_key_1_counts(layout):
     job = make(layout, api)
     job.start("Tim", PIN)
     assert job.status()["steps"][2]["state"] == "skipped"
-
-
-def test_busy_reported_before_validation(layout):
-    enrolled(layout)
-    job = finish_setup.FinishSetup(layout, FakeApi(layout), timezone=lambda: "UTC",
-                                   spawn=lambda fn, *a: None,
-                                   outbox=FakeOutbox())
-    job.start("Tim", PIN)
-    with pytest.raises(finish_setup.SetupBusy):
-        job.start("", "")
 
 
 def test_rerun_without_passcode_when_owner_exists(layout):
@@ -304,7 +306,7 @@ def test_send_says_so_when_the_guard_is_armed(world):
 
 
 def test_nothing_is_sent_before_an_owner_exists(world):
-    world.setup._api.fail["owner"] = GuardApiError(500, "no")
+    world.setup.api.fail["owner"] = GuardApiError(500, "no")
     state, _, _ = finish(world)
     assert state == "failed" and world.run() == []
 

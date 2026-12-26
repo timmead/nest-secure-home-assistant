@@ -89,7 +89,7 @@ const reply = (status, body) =>
 const lock = (device_id, name, more = {}) =>
   ({ device_id, name, area: null, supported: true, linked: false, found: true, ...more });
 const server = {
-  settings: null, settingsDown: false, settingsCalls: [],
+  job: null, answers: {}, commands: [], down: false,
   state: "ENROLLED", route: 200, get: null, post: null, hold: null, posts: [], gets: 0,
   locks: {
     listening: true, reason: null, phone: null, phones: ["mobile_app_tims_i_phone"], job: null,
@@ -103,13 +103,19 @@ const server = {
   },
 };
 const fetch = async (url, options = {}) => {
-  if (url === "controller/v1/state") {
-    return reply(200, { state: server.state, problems: [], version: "1" });
-  }
-  if (url.startsWith("controller/v1/settings")) {
-    server.settingsCalls.push(url.slice(22));
-    if (server.settingsDown) throw new Error("down");
-    return server.settings ? reply(200, server.settings) : reply(404, { error: "Not found" });
+  if (url.startsWith("controller/v2/commands/")) {
+    const name = url.slice(23);
+    const params = JSON.parse(options.body);
+    if (name === "setup/get") {
+      return reply(200, { result: { setup: { state: server.state, problems: [], version: "1", checklist: {} },
+                                    job: server.job } });
+    }
+    server.commands.push([name, params]);
+    if (server.down) throw new Error("down");
+    const answer = server.answers[name];
+    if (!answer) return reply(404, { error: { code: "unknown_command", message: "No such command" } });
+    const result = typeof answer === "function" ? answer(params) : answer;
+    return result.error ? reply(400, result) : reply(200, { result });
   }
   if (url !== "controller/v1/lock-links") return reply(404, { error: "Not found" });
   if (options.method === "POST") {
@@ -423,20 +429,26 @@ def test_page_copy_matches_the_spec():
             "this address once. If this host's address ever changes, the Guard must be enrolled again.") in page
 
 
-def test_the_settings_panel(tmp_path):
-    in_stub_browser(tmp_path, """
+PANELS = """
 const lines = (id) => elements[id].children.map((li) => li.textContent);
+const calls = (prefix) => server.commands.filter(([name]) => name.startsWith(prefix) && !name.endsWith("/get"));
+"""
+
+
+def test_the_settings_panel(tmp_path):
+    in_stub_browser(tmp_path, PANELS + """
 const group = (name, state, reason = null, detail = "") => ({ name, state, reason, detail });
 run(async () => {
-  server.settings = { state: "inactive", groups: [], users: [], pins: null };
-  await delivery("", "GET");
+  server.answers["settings/get"] = { state: "inactive", groups: [], users: [], pins: null };
+  await delivery();
   assert.strictEqual(elements.delivery.hidden, true);
-  server.settings = { state: "pending", pins: {},
+  const pending = { state: "pending", pins: {},
     users: [{ id: "1", name: "<b>Ann</b>", state: "active" }, { id: "2", name: "Bob", state: "removing" }],
     groups: [group("passcodes", "delivered"), group("motion", "pending", "armed"), group("chimes", "sending"),
              group("location", "refused", null, "Guard answered x"), group("detects", "pending"),
              group("new_one", "pending", "retrying", "No answer")] };
-  await delivery("", "GET");
+  server.answers["settings/get"] = server.answers["settings/retry"] = server.answers["settings/resend"] = pending;
+  await delivery();
   assert.strictEqual(elements.delivery.hidden, false);
   assert.deepStrictEqual(lines("deliveryusers"),
     ["<b>Ann</b>: PIN works", "Bob: removed, but the PIN may still work"]);
@@ -444,13 +456,108 @@ run(async () => {
     "Guard motion sensing: waiting until the alarm is off", "Chimes: sending",
     "Rooms and names: the Guard refused it (Guard answered x)", "List of Detects: about to be sent",
     "new_one: will try again (No answer)"]);
-  server.settingsCalls.length = 0;
   elements.deliveryretry.listeners.click(); await settle();
   elements.deliveryresend.listeners.click(); await settle();
-  assert.deepStrictEqual(server.settingsCalls, ["/retry", "/resend"]);
+  assert.deepStrictEqual(calls("settings/"), [["settings/retry", {}], ["settings/resend", {}]]);
   assert.strictEqual(text("deliveryerror"), "");
-  server.settingsDown = true;
+  server.down = true;
   elements.deliveryretry.listeners.click(); await settle();
   assert.strictEqual(text("deliveryerror"), "Could not reach the app. Try again.");
+});
+""")
+
+
+JOBS = """
+const job = (kind, state, more = {}) => ({ id: "j-1", kind, state, error: null, steps: [], ...more });
+"""
+
+
+def test_enrolment_on_the_page(tmp_path):
+    in_stub_browser(tmp_path, PANELS + JOBS + """
+run(async () => {
+  server.state = "PROVISIONED";
+  server.answers["setup/enrol"] = () => ({ ...(server.job = job("enrol", "running")), attached: false });
+  server.answers["jobs/get"] = { id: "j-1", log: ["line <b>one</b>"] };
+  elements.guardaddr.value = "192.168.1.50"; elements.guardcode.value = "AB12CD";
+  elements.enrolbutton.listeners.click(); await settle();
+  assert.deepStrictEqual(calls("setup/"), [["setup/enrol", { guard_ip: "192.168.1.50", entry_key: "AB12CD" }]]);
+  assert.strictEqual(elements.guardcode.value, "");
+  assert.strictEqual(elements.enrolbutton.disabled, true);
+  assert.strictEqual(text("enrolresult"), "Enrolling… this can take two minutes.");
+  assert.strictEqual(elements.enroldetails.hidden, true);
+  server.job = job("enrol", "failed", { error: { code: "enrol_failed", message: "connect: x" } });
+  await load(); await settle();
+  assert.strictEqual(text("enrolresult"), "Enrolment failed: connect: x");
+  assert.strictEqual(elements.enrolbutton.disabled, false);
+  assert.strictEqual(elements.enroldetails.hidden, false);
+  assert.ok(text("enrollog").includes("line <b>one</b>"));
+  // refused before it starts: the reason stays although the last job is still there
+  server.answers["setup/enrol"] = { error: { code: "invalid", message: "The Entry Key is wrong" } };
+  elements.enrolbutton.listeners.click(); await settle();
+  await load();
+  assert.strictEqual(text("enrolresult"), "The Entry Key is wrong");
+});
+""")
+
+
+def test_finish_setup_on_the_page(tmp_path):
+    in_stub_browser(tmp_path, PANELS + JOBS + """
+run(async () => {
+  const running = job("finish_setup", "running", { steps: [{ name: "send", state: "running", detail: "" }] });
+  server.answers["setup/finish"] = () => ({ ...(server.job = running), attached: true });
+  elements.ownername.value = "Tim"; elements.ownerpin.value = "482915";
+  elements.setupbutton.listeners.click(); await settle();
+  assert.strictEqual(elements.ownerpin.value, "");
+  assert.strictEqual(elements.setupbutton.disabled, true);
+  assert.deepStrictEqual(lines("setupsteps"),
+    ["send: running", "This was already running, so what you just entered was not used."]);
+  server.job = { ...running, id: "j-2", state: "failed", steps: [{ name: "send", state: "failed", detail: "" }],
+                 error: { code: "interrupted", message: "The app restarted" } };
+  await load();
+  assert.deepStrictEqual(lines("setupsteps"), ["send: failed", "The app restarted"]);
+  assert.strictEqual(elements.setupbutton.disabled, false);
+});
+""")
+
+
+def test_the_options_panel(tmp_path):
+    in_stub_browser(tmp_path, PANELS + """
+const fields = { exit_allowance_sec: { type: "choice", choices: [0, 30, 60] },
+  microphone_enabled: { type: "boolean" },
+  home_glass_break_enabled: { type: "boolean", requires: "microphone_enabled" },
+  where_id: { type: "choice", choices: [0, 1], labels: { 0: "Entryway", 1: "Basement" } },
+  from_a_newer_app: { type: "boolean" } };
+const options = (revision, values) => ({ revision, fields, values: { exit_allowance_sec: 60,
+  microphone_enabled: true, home_glass_break_enabled: true, where_id: null, from_a_newer_app: true, ...values } });
+const input = (name) => optionInputs.get(name);
+run(async () => {
+  server.answers["options/get"] = { error: { code: "not_ready", message: "Finish setup first" } };
+  await loadOptions();
+  assert.strictEqual(elements.options.hidden, true);
+  server.answers["options/get"] = options("r1", {});
+  await loadOptions();
+  assert.strictEqual(elements.options.hidden, false);
+  assert.deepStrictEqual(input("exit_allowance_sec").children.map((o) => o.textContent), ["none", "30 seconds", "1 min"]);
+  assert.strictEqual(input("where_id").value, "");
+  await saveOptions();
+  assert.strictEqual(text("optionresult"), "Nothing was changed.");
+  // switching the microphone off takes the glass sensing with it
+  input("microphone_enabled").checked = false; input("microphone_enabled").listeners.change();
+  assert.strictEqual(input("home_glass_break_enabled").disabled, true);
+  // a refresh leaves an edit alone
+  server.answers["options/get"] = options("r2", { exit_allowance_sec: 30 });
+  await loadOptions();
+  assert.strictEqual(input("microphone_enabled").checked, false);
+  server.answers["options/set"] = { error: { code: "conflict", message: "Changed in the meantime" } };
+  await saveOptions();
+  assert.deepStrictEqual(calls("options/"), [["options/set", { revision: "r1",
+    values: { microphone_enabled: false, home_glass_break_enabled: false } }]]);
+  assert.strictEqual(text("optionresult"), "Changed in the meantime");
+  assert.strictEqual(input("exit_allowance_sec").value, "30");  // now shows what is saved
+  input("where_id").value = "1";
+  server.answers["options/set"] = ({ values }) => options("r3", { exit_allowance_sec: 30, ...values });
+  await saveOptions();
+  assert.strictEqual(input("where_id").value, "1");
+  assert.strictEqual(elements.optionsave.disabled, false);
 });
 """)

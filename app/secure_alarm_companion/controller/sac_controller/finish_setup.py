@@ -12,14 +12,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
 import time
 from typing import Any, Callable, Optional
 
 from . import provisioning
-from .controller import InvalidRequest, NotReady, ProvisionError
-from .enrolment import thread_spawn
+from .controller import InvalidRequest, NotReady
 from .guard_api import GuardApiError
+from .jobs import Hardware, Job, JobFailed, Jobs
 from .paths import Layout
 from .provisioning import Provisioning
 from .outbox import AFTER_PASSCODES, ARMED, RETRYING, Outbox
@@ -31,10 +30,6 @@ OWNER_ROLE = "Owner"
 SEND_IDLE_S = 300.0  # give up waiting, not sending, after this long without progress
 SEND_POLL_S = 1.0
 _PIN = re.compile(r"[0-9]{4,8}")
-
-
-class SetupBusy(ProvisionError):
-    status = 409
 
 
 def _read_json(path) -> dict:
@@ -91,14 +86,10 @@ def _validate(owner_name: str, pin: str, owner_exists: bool = False) -> tuple[st
     if owner_exists and not pin.strip():
         return name, ""
     if not 1 <= len(name) <= 32:
-        raise InvalidRequest("Enter the owner's name (up to 32 characters)")
+        raise InvalidRequest("Enter the owner's name (up to 32 characters)", field="owner_name")
     if not _PIN.fullmatch(pin.strip()):
-        raise InvalidRequest("The Master Passcode is 4 to 8 digits")
+        raise InvalidRequest("The Master Passcode is 4 to 8 digits", field="pin")
     return name, pin.strip()
-
-
-def _redact(detail: str, pin: str) -> str:
-    return re.sub(re.escape(pin), "****", detail) if pin else detail
 
 
 def _stuck(left: list[dict]) -> bool:
@@ -108,41 +99,68 @@ def _stuck(left: list[dict]) -> bool:
 
 
 class FinishSetup:
-    def __init__(self, layout: Layout, api, *, timezone: Callable[[], Optional[str]],
-                 outbox: Outbox, spawn: Callable = thread_spawn,
+    KIND = "finish_setup"
+
+    def __init__(self, layout: Layout, api, jobs: Jobs, hardware: Hardware, *,
+                 timezone: Callable[[], Optional[str]], outbox: Outbox,
                  mono: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
-        self._layout = layout
-        self._api = api
+        self._layout, self._api, self._jobs, self._hardware = layout, api, jobs, hardware
         self._timezone = timezone
         self._outbox = outbox
         self._mono, self._sleep = mono, sleep
-        self._spawn = spawn
-        self._lock = threading.Lock()
-        self._job: dict = {"state": "idle", "steps": []}
 
-    def status(self) -> dict:
-        with self._lock:
-            job = {"state": self._job["state"], "steps": [dict(s) for s in self._job["steps"]]}
-        job["checklist"] = checklist(self._layout, self._outbox.status())
-        return job
+    def checklist(self) -> dict:
+        return checklist(self._layout, self._outbox.status())
 
     def start(self, owner_name: str, pin: str) -> dict:
-        with self._lock:
-            if self._job["state"] == "running":
-                raise SetupBusy("Setup is already running")
-            name, pin = _validate(owner_name, pin, _has_owner(_read_json(self._layout.settings_file).get("users")))
-            if provisioning.load(self._layout) is None or not self._layout.enrolled_file.exists():
-                raise NotReady("Enrol the Guard first")
-            self._job = {"state": "running",
-                         "steps": [{"name": n, "state": "pending", "detail": ""} for n in STEPS],
-                         }
-        log.info("finish setup started")
-        self._spawn(self._run, name, pin)
-        return self.status()
+        running = self._jobs.attach(self.KIND)
+        if running is not None:
+            return running
+        name, pin = _validate(owner_name, pin, _has_owner(_read_json(self._layout.settings_file).get("users")))
+        if provisioning.load(self._layout) is None or not self._layout.enrolled_file.exists():
+            raise NotReady("Enrol the Guard first")
+        return self._jobs.start(self.KIND, STEPS, lambda job: self._run(job, name, pin), secrets=(pin,))
 
-    def _send(self, index: int) -> None:
+    def _run(self, job: Job, name: str, pin: str) -> str:
+        state = "succeeded"
+        for step, work in (("settings", self._settings), ("fabric_secret", self._fabric_secret),
+                           ("owner", lambda: self._owner(name, pin)), ("send", self._send)):
+            job.step(step, "running")
+            try:
+                result, detail = work()
+            except GuardApiError as err:
+                result, detail = "failed", err.message
+            except Exception as err:
+                # the send step handles the settings file, so its errors never echo a message
+                result = "failed"
+                detail = type(err).__name__ if step == "send" else f"{type(err).__name__}: {err}"
+            job.step(step, result, detail)
+            if result == "failed":
+                raise JobFailed("not_delivered" if step == "send" else "setup_failed", detail)
+            if result == "partial":
+                state = "partial"
+        return state
+
+    def _settings(self) -> tuple[str, str]:
+        tz = self._timezone() or None
+        self._api.put_settings(tz)
+        return "done", f"Time zone {tz}" if tz else "Time zone unchanged"
+
+    def _fabric_secret(self) -> tuple[str, str]:
+        if _SECRET.fullmatch(str(_read_json(self._layout.settings_file).get("fabric_secret_hex"))):
+            return "skipped", "Already synced"
+        with self._hardware.job():
+            self._api.sync_fabric_secret()
+        return "done", "Synced from the Guard"
+
+    def _owner(self, name: str, pin: str) -> tuple[str, str]:
+        if _has_owner(self._api.list_users()):
+            return "skipped", "An owner already exists"
+        self._api.create_user(name, pin, OWNER_ROLE)
+        return "done", f"Created {name}"
+
+    def _send(self) -> tuple[str, str]:
         """Wait for the outbox, which does the sending, and keeps trying after this gives up."""
-        self._set(index, "running")
         self._outbox.retry_now()
         last, since = None, self._mono()
         while True:
@@ -154,58 +172,9 @@ class FinishSetup:
                 break
             self._sleep(SEND_POLL_S)
         if groups and not left:
-            return self._set(index, "done", "All settings accepted")
+            return "done", "All settings accepted"
         why = "; ".join(f"{g['name']}: {g['detail'] or g['reason'] or g['state']}" for g in left
                         if g["reason"] != AFTER_PASSCODES) or "Nothing was sent"
         core_left = not groups or any(g["name"] == CORE for g in left)
-        self._set(index, "failed" if core_left else "partial",
-                  f"{why}. The app keeps trying; see Settings on the Guard")
-
-    def _set(self, index: int, state: str, detail: str = "") -> None:
-        with self._lock:
-            self._job["steps"][index] = {"name": STEPS[index], "state": state, "detail": detail}
-
-    def _step(self, index: int, name: str, pin: str) -> None:
-        if STEPS[index] == "settings":
-            tz = self._timezone() or None
-            self._api.put_settings(tz)
-            self._set(index, "done", f"Time zone {tz}" if tz else "Time zone unchanged")
-        elif STEPS[index] == "fabric_secret":
-            if _SECRET.fullmatch(str(_read_json(self._layout.settings_file).get("fabric_secret_hex"))):
-                self._set(index, "skipped", "Already synced")
-            else:
-                self._api.sync_fabric_secret()
-                self._set(index, "done", "Synced from the Guard")
-        elif STEPS[index] == "send":
-            self._send(index)
-        else:
-            if _has_owner(self._api.list_users()):
-                self._set(index, "skipped", "An owner already exists")
-            else:
-                self._api.create_user(name, pin, OWNER_ROLE)
-                self._set(index, "done", _redact(f"Created {name}", pin))
-
-    def _run(self, name: str, pin: str) -> None:
-        state = "succeeded"
-        for index in range(len(STEPS)):
-            try:
-                self._step(index, name, pin)
-            except GuardApiError as err:
-                self._set(index, "failed", _redact(err.message, pin))
-                state = "failed"
-            except Exception as err:  # never leave the job "running"
-                # the send step handles the settings file, so its errors never echo a message
-                detail = type(err).__name__ if STEPS[index] == "send" else f"{type(err).__name__}: {err}"
-                self._set(index, "failed", _redact(detail, pin))
-                state = "failed"
-            if state != "failed" and self._job["steps"][index]["state"] == "failed":
-                state = "failed"
-            if state == "failed":
-                log.info("finish setup failed at %s", STEPS[index])
-                break
-        with self._lock:
-            if state == "succeeded" and any(st["state"] == "partial" for st in self._job["steps"]):
-                state = "partial"
-            self._job["state"] = state
-        if state == "succeeded":
-            log.info("finish setup succeeded")
+        return ("failed" if core_left else "partial",
+                f"{why}. The app keeps trying; see Settings on the Guard")

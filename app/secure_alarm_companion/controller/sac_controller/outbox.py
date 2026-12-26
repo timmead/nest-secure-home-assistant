@@ -16,9 +16,10 @@ from typing import Any, Callable, Optional
 
 from .arm_decision import DISARMED_MODE
 from .guard_api import GuardApiError
+from .jobs import Hardware
 from .paths import Layout
 from .provisioning import Provisioning, write_private_json
-from .settings_groups import BY_NAME, CORE, CORE_STEPS, GROUPS, Group, fingerprints, user_marks
+from .settings_groups import CORE, CORE_STEPS, GROUPS, Group, fingerprints, user_marks
 from .settings_push import GatewayPush
 
 log = logging.getLogger("sac.outbox")
@@ -36,7 +37,7 @@ RETRYING, AFTER_PASSCODES = "retrying", "after_passcodes"
 Hold = tuple[Optional[str], Optional[str]]  # for PINs and Tags, for everything else; None allows
 
 
-def make_gate(layout: Layout, push: GatewayPush, api: Any, *,
+def make_gate(layout: Layout, push: GatewayPush, api: Any, hardware: Hardware, *,
               clock: Callable[[], float] = time.time) -> Callable[[], Hold]:
     """What the Guard's state allows. Anything unclear holds everything."""
     def command_age() -> float:
@@ -51,7 +52,7 @@ def make_gate(layout: Layout, push: GatewayPush, api: Any, *,
     def gate() -> Hold:
         if not push.live():
             return OFFLINE, OFFLINE
-        if command_age() < COMMAND_GAP_S:
+        if hardware.wanted() or command_age() < COMMAND_GAP_S:
             return BUSY, BUSY
         try:
             arm, status = api.arm_state(), api.status()
@@ -89,10 +90,12 @@ def load_record(layout: Layout) -> dict:
 class Outbox:
     def __init__(self, layout: Layout, push: GatewayPush, *, read_settings: Callable[[], dict],
                  target: Callable[[], Optional[Provisioning]], gate: Callable[[], Hold],
+                 hardware: Optional[Hardware] = None,
                  clock: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep):
         self._layout, self._push = layout, push
         self._read_settings, self._target, self._gate = read_settings, target, gate
+        self._hardware = hardware or Hardware()
         self._clock, self._mono, self._sleep = clock, mono, sleep
         self._lock = threading.RLock()  # guards everything below; never held during a push
         self._rec = load_record(layout)
@@ -148,10 +151,18 @@ class Outbox:
         with self._lock:
             settings = self._refresh()
             choice = self._choose() if settings else None
-            if choice is None:
+            if choice is None or not self._hardware.try_push():  # a job may have come first just now
                 return False
-            name, traits, fps, marks = choice
-            again, self._sending = self._again, name
+            again = self._again
+        try:
+            self._send(settings, again, *choice)
+        finally:
+            self._hardware.push_done()
+        return True
+
+    def _send(self, settings: dict, again: int, name: str, traits: str, fps: dict, marks: list) -> None:
+        with self._lock:
+            self._sending = name
             self._doubt(name, traits, fps, marks)
             self._refresh_view()
             subscribed = self._push.subscribed_at()
@@ -164,7 +175,6 @@ class Outbox:
                 if again == self._again:
                     self._record(name, verdict, detail, fps, marks, subscribed)
                 self._refresh()
-        return True
 
     # -- everything below runs with the lock held --
 

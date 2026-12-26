@@ -111,6 +111,24 @@ paths:
       description: Served by the controller on controller_port (discovery), to ingress or the bearer token.
       responses:
         "200": {description: Lifecycle, content: {application/json: {schema: {$ref: "#/components/schemas/ControllerState"}}}}
+  /controller/v2/commands/{name}:
+    post:
+      description: >-
+        Runs one named command, for example setup/get. Served by the controller on controller_port, to
+        ingress or the bearer token. The body holds the parameters.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses:
+        "200": {description: Result, content: {application/json: {schema: {$ref: "#/components/schemas/CommandAnswer"}}}}
+        default: {description: Refused, content: {application/json: {schema: {$ref: "#/components/schemas/ControllerError"}}}}
+  /controller/v2/events:
+    get:
+      description: >-
+        Event stream. Sends the whole state as `event: state` at connect and after each change, and a
+        comment every 15 seconds. To ingress or the bearer token.
+      responses:
+        "200": {description: Events, content: {text/event-stream: {schema: {type: string}}}}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
@@ -206,6 +224,22 @@ components:
         outcome: {enum: [INVALID_PIN, PASSCODE_DISABLED, OUTSIDE_SCHEDULE, PIN_REQUIRED, FAILED, BLOCKED_BY_ISSUES, PIN_LOCKED_OUT]}
         error: {type: string}
         retry_after: {type: integer, description: "Seconds until the lockout ends (PIN_LOCKED_OUT only)"}
+    CommandAnswer:
+      type: object
+      required: [result]
+      properties: {result: {type: object}}
+    ControllerError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string, description: "For programs. The message is for people and may change."}
+            message: {type: string}
+            field: {type: string, description: The parameter that was wrong}
+            job: {type: string, description: The job that is in the way}
     ControllerState:
       type: object
       required: [state, problems, version]

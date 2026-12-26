@@ -1,0 +1,98 @@
+import pytest
+
+from sac_controller.commands import Commands, NotFound, UnknownCommand
+from sac_controller.controller import InvalidRequest
+from sac_controller.jobs import Jobs
+
+
+class Fake:
+    """Stands in for the controller, enrolment, setup, outbox and options; notes the calls."""
+
+    def __init__(self):
+        self.calls, self.app_state = [], "ENROLLED"
+        self.checks = {"owner": True, "fabric_secret": True}
+
+    def snapshot(self):
+        return {"state": self.app_state, "problems": []}
+
+    def provision(self, *args, **kw):
+        self.calls.append(("provision", args, kw))
+
+    def checklist(self):
+        return self.checks
+
+    def start(self, **kw):
+        self.calls.append(("start", kw))
+        return {"id": "j-1"}
+
+    def status(self):
+        return {"state": "delivered"}
+
+    def retry_now(self):
+        self.calls.append("retry")
+
+    def resend_all(self):
+        self.calls.append("resend")
+
+    def get(self):
+        return {"revision": "r"}
+
+    def set(self, revision, values):
+        return {"revision": revision, "values": values}
+
+
+@pytest.fixture
+def fake():
+    return Fake()
+
+
+@pytest.fixture
+def commands(layout, fake):
+    return Commands(controller=fake, enrolment=fake, setup=fake, outbox=fake, options=fake, jobs=Jobs(layout))
+
+
+@pytest.mark.parametrize("state,checks,step", [
+    ("UNPROVISIONED", {}, "provision"), ("PROVISIONED", {}, "enrol"), ("FAULT", {}, None),
+    ("ENROLLED", {"owner": False, "fabric_secret": True}, "finish"),
+    ("ENROLLED", {"owner": True, "fabric_secret": True}, "done"),
+])
+def test_setup_step(commands, fake, state, checks, step):
+    fake.app_state, fake.checks = state, {"owner": False, "fabric_secret": False, **checks}
+    assert commands.run("setup/get", {})["setup"]["step"] == step
+
+
+def test_the_state_document(commands):
+    state = commands.state()
+    assert set(state) == {"version", "setup", "settings", "job"} and state["job"] is None
+
+
+def test_commands_reach_their_part(commands, fake):
+    commands.run("setup/provision", {"guard_node_id": "1", "fabric_id": "2"})
+    commands.run("setup/enrol", {"guard_ip": "a", "entry_key": "b"})
+    commands.run("setup/finish", {"owner_name": "a", "pin": "b"})
+    commands.run("settings/retry", {})
+    commands.run("settings/resend", {})
+    assert fake.calls == [("provision", ("1", "2"), {"advertise_host": None}),
+                          ("start", {"guard_ip": "a", "entry_key": "b"}),
+                          ("start", {"owner_name": "a", "pin": "b"}), "retry", "resend"]
+    assert commands.run("options/set", {"revision": "r", "values": {"a": 1}})["values"] == {"a": 1}
+
+
+@pytest.mark.parametrize("name,params,field", [
+    ("setup/enrol", {"guard_ip": "a"}, "entry_key"),
+    ("setup/enrol", {"guard_ip": 5, "entry_key": "b"}, "guard_ip"),
+    ("setup/get", {"extra": 1}, "extra"),
+    ("options/set", {"revision": "r", "values": []}, "values"),
+    ("setup/get", [], None),
+])
+def test_wrong_parameters(commands, fake, name, params, field):
+    with pytest.raises(InvalidRequest) as err:
+        commands.run(name, params)
+    assert err.value.field == field and fake.calls == []
+
+
+def test_unknown(commands):
+    with pytest.raises(UnknownCommand):
+        commands.run("setup/nope", {})
+    with pytest.raises(NotFound):
+        commands.run("jobs/get", {"id": "j-0"})

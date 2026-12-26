@@ -2,12 +2,17 @@
 
 Ingress requests arrive only from 172.30.32.2 (the Supervisor's proxy, which has
 already checked that the user is a Home Assistant admin: panel_admin). Every
-other caller may only read state, with the API bearer token.
+other caller needs the API bearer token, which only Home Assistant is given. With
+it, it may read state and use the commands and the event stream; the integration
+checks what each Home Assistant user may do.
 """
 from __future__ import annotations
 
 import hmac
 import json
+import logging
+import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -18,6 +23,11 @@ from .controller import Controller, InvalidRequest, ProvisionError
 
 INGRESS_PEERS = frozenset({"172.30.32.2"})
 MAX_BODY = 4096
+COMMANDS = "/controller/v2/commands/"
+EVENT_POLL_S = 0.5       # how soon a change is noticed
+EVENT_KEEPALIVE_S = 15.0
+MAX_STREAMS = 8          # each one keeps a thread
+log = logging.getLogger("sac.server")
 
 
 class ControllerHTTPServer(ThreadingHTTPServer):
@@ -25,10 +35,11 @@ class ControllerHTTPServer(ThreadingHTTPServer):
 
 
 def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
-                ingress_peers: frozenset = INGRESS_PEERS, enrolment=None,
-                setup=None, guard_logs: Callable[[], bytes] | None = None,
+                ingress_peers: frozenset = INGRESS_PEERS, commands=None,
+                guard_logs: Callable[[], bytes] | None = None,
                 lock_link=None, outbox=None) -> ControllerHTTPServer:
     page = resources.files("sac_controller").joinpath("page.html").read_bytes()
+    streams = threading.BoundedSemaphore(MAX_STREAMS)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "sac-controller"
@@ -62,6 +73,38 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
         def _json(self, status: int, payload) -> None:
             self._send(status, (json.dumps(payload) + "\n").encode(), "application/json; charset=utf-8")
 
+        def _error(self, status: int, code: str, message: str) -> None:
+            self._json(status, {"error": {"code": code, "message": message}})
+
+        def _events(self) -> None:
+            """The whole state at connect and after each change."""
+            if not streams.acquire(blocking=False):
+                return self._error(HTTPStatus.SERVICE_UNAVAILABLE, "busy", "Too many event streams")
+            try:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                last, written = None, 0.0
+                while True:
+                    data = json.dumps(commands.state(), sort_keys=True)
+                    now = time.monotonic()
+                    if data != last:
+                        self.wfile.write(f"event: state\ndata: {data}\n\n".encode())
+                        last, written = data, now
+                    elif now - written >= EVENT_KEEPALIVE_S:
+                        self.wfile.write(b": keepalive\n\n")
+                        written = now
+                    time.sleep(EVENT_POLL_S)
+            except OSError:
+                pass  # the client left
+            except Exception as err:  # the client reconnects
+                log.error("event stream failed: %s", type(err).__name__)
+            finally:
+                self.close_connection = True
+                streams.release()
+
         def do_GET(self) -> None:  # noqa: N802
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
@@ -75,18 +118,10 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 if outbox is not None:
                     state["settings"] = outbox.summary()  # no names: the integration reads this too
                 return self._json(HTTPStatus.OK, state)
-            if path == "/controller/v1/settings" and outbox is not None:
-                if not self._ingress():
-                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
-                return self._json(HTTPStatus.OK, outbox.status())
-            if path == "/controller/v1/enrol" and enrolment is not None:
-                if not self._ingress():
-                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
-                return self._json(HTTPStatus.OK, enrolment.status())
-            if path == "/controller/v1/setup" and setup is not None:
-                if not self._ingress():
-                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
-                return self._json(HTTPStatus.OK, setup.status())
+            if path == "/controller/v2/events" and commands is not None:
+                if not (self._ingress() or self._bearer_ok()):
+                    return self._error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Unauthorized")
+                return self._events()
             if path == "/controller/v1/lock-links" and lock_link is not None:
                 if not self._ingress():
                     return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
@@ -133,22 +168,28 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
             return self._INVALID
 
-        def _settings(self, action) -> None:
-            action()
-            self._json(HTTPStatus.OK, outbox.status())
+        def _command(self, name: str) -> None:
+            if not (self._ingress() or self._bearer_ok()):
+                return self._error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Unauthorized")
+            params = self._read_json()
+            if params is self._INVALID:
+                return None
+            try:
+                result = commands.run(name, params)
+            except ProvisionError as err:
+                return self._json(err.status, err.body())
+            except Exception as err:  # never the message: it could quote a parameter
+                log.error("command %s failed: %s", name, type(err).__name__)
+                return self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "failed", "The app had an internal error")
+            return self._json(HTTPStatus.OK, {"result": result})
 
         def do_POST(self) -> None:  # noqa: N802
             path = urlparse(self.path).path
-            routes = {"/controller/v1/provision": self._provision}
-            if enrolment is not None:
-                routes["/controller/v1/enrol"] = self._enrol
-            if setup is not None:
-                routes["/controller/v1/setup"] = self._setup
+            if commands is not None and path.startswith(COMMANDS):
+                return self._command(path[len(COMMANDS):])
+            routes = {}
             if lock_link is not None:
                 routes["/controller/v1/lock-links"] = self._lock_links
-            if outbox is not None:
-                routes["/controller/v1/settings/retry"] = lambda body: self._settings(outbox.retry_now)
-                routes["/controller/v1/settings/resend"] = lambda body: self._settings(outbox.resend_all)
             route = routes.get(path)
             if route is None:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -165,28 +206,7 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
             except ProvisionError as err:
                 return self._json(err.status, {"error": str(err)})
 
-        def _provision(self, body: dict) -> None:
-            node, fabric = body.get("guard_node_id"), body.get("fabric_id")
-            if not isinstance(node, str) or not isinstance(fabric, str):
-                raise InvalidRequest("guard_node_id and fabric_id are required strings")
-            host = body.get("advertise_host")
-            if host is not None and not isinstance(host, str):
-                raise InvalidRequest("advertise_host must be a string")
-            self._json(HTTPStatus.OK, controller.provision(node, fabric, advertise_host=host))
-
-        def _enrol(self, body: dict) -> None:
-            ip, key = body.get("guard_ip"), body.get("entry_key")
-            if not isinstance(ip, str) or not isinstance(key, str):
-                raise InvalidRequest("guard_ip and entry_key are required strings")
-            self._json(HTTPStatus.ACCEPTED, enrolment.start(ip, key))
-
         def _lock_links(self, body: dict) -> None:
             self._json(HTTPStatus.OK, lock_link.update(body))
-
-        def _setup(self, body: dict) -> None:
-            name, pin = body.get("owner_name"), body.get("pin")
-            if not isinstance(name, str) or not isinstance(pin, str):
-                raise InvalidRequest("owner_name and pin are required strings")
-            self._json(HTTPStatus.ACCEPTED, setup.start(name, pin))
 
     return ControllerHTTPServer((host, port), Handler)

@@ -1,19 +1,19 @@
 import http.client
 import json
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import pytest
 
-from sac_controller import enrolment as enrolment_mod
 from sac_controller.controller import Controller
 from sac_controller.lock_links import LinkStore, LockLink
 from sac_controller.options import Options
 from sac_controller.server import make_server
 from sac_controller.staging import stage
-from tests.app.test_lock_links import Home, Jobs, entity
+from tests.app.test_lock_links import Home, Jobs
 from tests.app.test_staging import Recorder, fake_identity
 
 TOKEN = "t" * 64
@@ -23,7 +23,7 @@ TOKEN = "t" * 64
 def serve(layout, tmp_path):
     servers = []
 
-    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None, setup=None,
+    def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, commands=None,
               lock_link=None, outbox=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
@@ -32,7 +32,8 @@ def serve(layout, tmp_path):
                        detect_host=lambda: detected)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
                           ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset(),
-                          enrolment=enrol, setup=setup, lock_link=lock_link, outbox=outbox)
+                          commands=commands(c) if callable(commands) else commands,
+                          lock_link=lock_link, outbox=outbox)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
@@ -73,37 +74,62 @@ def test_state_needs_ingress_or_token(serve):
     assert call(serve(ingress=True) + "/controller/v1/state")[0] == 200
 
 
+def provisioner(controller):
+    """Just enough of Commands to reach the real controller."""
+    from sac_controller.commands import Commands
+
+    class Rest:
+        start = get = set = status = None
+
+        def checklist(self):
+            return {"owner": False, "fabric_secret": False}
+
+    class NoJobs:
+        def latest(self):
+            return None
+
+    return Commands(controller=controller, enrolment=Rest(), setup=Rest(), jobs=NoJobs(), outbox=Rest(),
+                    options=Rest())
+
+
+PROVISION = "/controller/v2/commands/setup/provision"
+IDS = {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"}
+
+
 def test_provision_over_ingress(serve):
-    base = serve(ingress=True)
-    status, _, body = call(base + "/controller/v1/provision", "POST",
-                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
-    assert status == 200 and json.loads(body)["state"] == "PROVISIONED"
-    status, _, body = call(base + "/controller/v1/provision", "POST",
-                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
-    assert status == 409 and "error" in json.loads(body)
+    url = serve(ingress=True, commands=provisioner) + PROVISION
+    status, _, body = call(url, "POST", IDS)
+    setup = json.loads(body)["result"]["setup"]
+    assert status == 200 and setup["state"] == "PROVISIONED" and setup["step"] == "enrol"
+    status, _, body = call(url, "POST", IDS)
+    assert status == 409 and json.loads(body)["error"]["code"] == "already_done"
 
 
-@pytest.mark.parametrize("kwargs,expected", [
-    (dict(body={"guard_node_id": "zz", "fabric_id": "1"}), 400),
-    (dict(body={"fabric_id": "1"}), 400),
-    (dict(raw=b"not json"), 400),
-    (dict(body={"guard_node_id": "1", "fabric_id": "1"}, ctype="text/plain"), 415),
-    (dict(raw=b"{" + b" " * 5000 + b"}"), 413),
+@pytest.mark.parametrize("kwargs,expected,code", [
+    (dict(body={"guard_node_id": "zz", "fabric_id": "1"}), 400, "invalid"),
+    (dict(body={"fabric_id": "1"}), 400, "invalid"),
+    (dict(body=[]), 400, "invalid"),
+    (dict(raw=b"not json"), 400, None),
+    (dict(body={"guard_node_id": "1", "fabric_id": "1"}, ctype="text/plain"), 415, None),
+    (dict(raw=b"{" + b" " * 5000 + b"}"), 413, None),
 ])
-def test_provision_rejects_bad_requests(serve, kwargs, expected):
-    assert call(serve(ingress=True) + "/controller/v1/provision", "POST", **kwargs)[0] == expected
+def test_provision_rejects_bad_requests(serve, kwargs, expected, code):
+    status, _, body = call(serve(ingress=True, commands=provisioner) + PROVISION, "POST", **kwargs)
+    assert status == expected
+    if code:
+        assert json.loads(body)["error"]["code"] == code
+
+
+def test_a_bad_id_names_its_field(serve):
+    url = serve(ingress=True, commands=provisioner) + PROVISION
+    for field in IDS:
+        assert json.loads(call(url, "POST", {**IDS, field: "zz"})[2])["error"]["field"] == field
 
 
 def test_provision_needs_host(serve):
-    status, _, body = call(serve(ingress=True, host="") + "/controller/v1/provision", "POST",
-                           {"guard_node_id": "1", "fabric_id": "1"})
-    assert status == 412 and "advertise_host" in json.loads(body)["error"]
-
-
-def test_provision_refused_outside_ingress(serve):
-    status, *_ = call(serve(ingress=False) + "/controller/v1/provision", "POST",
-                      {"guard_node_id": "1", "fabric_id": "1"}, token=TOKEN)
-    assert status == 403
+    status, _, body = call(serve(ingress=True, host="", commands=provisioner) + PROVISION, "POST", IDS)
+    error = json.loads(body)["error"]
+    assert status == 412 and error["code"] == "not_ready" and "advertise_host" in error["message"]
 
 
 def test_unknown_path(serve):
@@ -133,7 +159,7 @@ def test_non_ascii_bearer_is_unauthorised(serve):
 
 @pytest.mark.parametrize("value", ["abc", "-1"])
 def test_malformed_content_length_is_400(serve, value):
-    status, body = raw_request(serve(ingress=True), "/controller/v1/provision",
+    status, body = raw_request(serve(ingress=True, commands=provisioner), PROVISION,
                                [("Content-Type", "application/json"), ("Content-Length", value)],
                                method="POST")
     assert status == 400 and "error" in json.loads(body)
@@ -143,17 +169,16 @@ def test_provision_unexpected_error_is_a_500(serve):
     def missing(lay):
         raise FileNotFoundError("/data/missing")
 
-    status, _, body = call(serve(ingress=True, stage_fn=missing) + "/controller/v1/provision", "POST",
-                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
-    assert status == 500 and "/data/missing" in json.loads(body)["error"]
+    url = serve(ingress=True, stage_fn=missing, commands=provisioner) + PROVISION
+    status, _, body = call(url, "POST", IDS)
+    assert status == 500 and "/data/missing" in json.loads(body)["error"]["message"]
 
 
 def test_provision_with_a_corrupt_record_is_a_500_not_a_400(serve, layout):
     layout.provisioning_file.parent.mkdir(parents=True, exist_ok=True)
     layout.provisioning_file.write_text("")
-    status, _, body = call(serve(ingress=True) + "/controller/v1/provision", "POST",
-                           {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"})
-    assert status == 500 and "unreadable" in json.loads(body)["error"]
+    status, _, body = call(serve(ingress=True, commands=provisioner) + PROVISION, "POST", IDS)
+    assert status == 500 and "unreadable" in json.loads(body)["error"]["message"]
 
 
 def test_handler_has_a_socket_timeout():
@@ -166,68 +191,107 @@ def test_handler_has_a_socket_timeout():
 
 
 def test_provision_with_mismatched_host_is_409(serve):
-    url = serve(ingress=True, host="", detected="192.168.1.50") + "/controller/v1/provision"
-    body = {"guard_node_id": "18b430000000a001", "fabric_id": "0011223344556677"}
-    status, _, text = call(url, "POST", {**body, "advertise_host": "192.168.1.51"})
-    assert status == 409 and "192.168.1.50" in json.loads(text)["error"]
-    status, _, text = call(url, "POST", {**body, "advertise_host": 7})
-    assert status == 400 and "advertise_host must be a string" in json.loads(text)["error"]
-    status, _, text = call(url, "POST", {**body, "advertise_host": "192.168.1.50"})
-    assert status == 200 and json.loads(text)["advertise_host"] == "192.168.1.50"
+    url = serve(ingress=True, host="", detected="192.168.1.50", commands=provisioner) + PROVISION
+    status, _, text = call(url, "POST", {**IDS, "advertise_host": "192.168.1.51"})
+    error = json.loads(text)["error"]
+    assert status == 409 and error["code"] == "conflict" and "192.168.1.50" in error["message"]
+    status, _, text = call(url, "POST", {**IDS, "advertise_host": 7})
+    assert status == 400 and json.loads(text)["error"]["field"] == "advertise_host"
+    status, _, text = call(url, "POST", {**IDS, "advertise_host": "192.168.1.50"})
+    assert status == 200 and json.loads(text)["result"]["setup"]["advertise_host"] == "192.168.1.50"
 
 
-class FakeEnrolment:
+class FakeCommands:
     def __init__(self, error=None):
-        self.error, self.calls = error, []
+        self.error, self.calls, self.number = error, [], 1
 
-    def start(self, guard_ip, entry_key):
-        self.calls.append((guard_ip, entry_key))
+    def run(self, name, params):
+        self.calls.append((name, params))
         if self.error:
             raise self.error
-        return {"state": "running", "guard_ip": guard_ip, "started_at": 1.0}
+        return {"ran": name}
 
-    def status(self):
-        return {"state": "idle"}
-
-
-def test_enrol_post_starts_job(serve):
-    fake = FakeEnrolment()
-    base = serve(ingress=True, enrol=fake)
-    status, _, body = call(base + "/controller/v1/enrol", "POST",
-                           {"guard_ip": "192.168.1.159", "entry_key": "AB12CD"})
-    assert status == 202 and json.loads(body)["state"] == "running"
-    assert fake.calls == [("192.168.1.159", "AB12CD")]
-    assert "AB12CD" not in body
+    def state(self):
+        return {"number": self.number}
 
 
-def test_enrol_get_status(serve):
-    status, _, body = call(serve(ingress=True, enrol=FakeEnrolment()) + "/controller/v1/enrol")
-    assert status == 200 and json.loads(body) == {"state": "idle"}
+def test_commands_need_ingress_or_the_token(serve):
+    fake = FakeCommands()
+    outside = serve(ingress=False, commands=fake) + "/controller/v2/commands/options/get"
+    for token in (None, "wrong"):
+        status, _, body = call(outside, "POST", {}, token=token)
+        assert status == 401 and json.loads(body)["error"]["code"] == "unauthorized"
+    assert fake.calls == []
+    for base, token in ((outside, TOKEN), (serve(ingress=True, commands=fake) +
+                                           "/controller/v2/commands/options/get", None)):
+        status, _, body = call(base, "POST", {"a": 1}, token=token)
+        assert status == 200 and json.loads(body) == {"result": {"ran": "options/get"}}
+    assert fake.calls == [("options/get", {"a": 1})] * 2
 
 
-def test_enrol_is_ingress_only(serve):
-    base = serve(ingress=False, enrol=FakeEnrolment())
-    assert call(base + "/controller/v1/enrol", "POST", {"guard_ip": "x", "entry_key": "y"},
-                token=TOKEN)[0] == 403
-    assert call(base + "/controller/v1/enrol", token=TOKEN)[0] == 403
+def test_command_errors(serve, caplog):
+    from sac_controller.jobs import Busy
+    url = serve(ingress=True, commands=FakeCommands(Busy("wait", job="j-1"))) + "/controller/v2/commands/x"
+    status, _, body = call(url, "POST", {})
+    assert status == 409 and json.loads(body) == {"error": {"code": "busy", "message": "wait", "job": "j-1"}}
+    url = serve(ingress=True, commands=FakeCommands(RuntimeError("PIN 482915"))) + "/controller/v2/commands/x"
+    status, _, body = call(url, "POST", {})
+    assert status == 500 and json.loads(body)["error"]["code"] == "failed"
+    assert "482915" not in body and "482915" not in caplog.text and "RuntimeError" in caplog.text
 
 
-def test_enrol_error_status_passes_through(serve):
-    base = serve(ingress=True, enrol=FakeEnrolment(enrolment_mod.EnrolmentBusy("busy")))
-    status, _, body = call(base + "/controller/v1/enrol", "POST",
-                           {"guard_ip": "192.168.1.159", "entry_key": "AB12CD"})
-    assert status == 409 and json.loads(body) == {"error": "busy"}
+@pytest.mark.parametrize("path", ["provision", "enrol", "setup", "settings", "settings/retry"])
+def test_the_replaced_routes_are_gone(serve, path):
+    base = serve(ingress=True, commands=FakeCommands()) + f"/controller/v1/{path}"
+    assert call(base)[0] == 404 and call(base, "POST", {})[0] == 404
 
 
-@pytest.mark.parametrize("payload", [[], {"guard_ip": "192.168.1.159"}, {"guard_ip": 1, "entry_key": "AB12CD"}])
-def test_enrol_rejects_bad_body(serve, payload):
-    fake = FakeEnrolment()
-    status, _, _ = call(serve(ingress=True, enrol=fake) + "/controller/v1/enrol", "POST", payload)
-    assert status == 400 and fake.calls == []
+def read_event(resp):
+    lines = []
+    while True:
+        line = resp.readline().decode().rstrip("\n")
+        if not line:
+            return lines
+        lines.append(line)
 
 
-def test_enrol_absent_without_enrolment(serve):
-    assert call(serve(ingress=True) + "/controller/v1/enrol")[0] == 404
+def test_event_stream(serve, monkeypatch):
+    from sac_controller import server
+    monkeypatch.setattr(server, "EVENT_POLL_S", 0.02)
+    monkeypatch.setattr(server, "EVENT_KEEPALIVE_S", 0.1)
+    fake = FakeCommands()
+    url = serve(ingress=False, commands=fake) + "/controller/v2/events"
+    assert call(url)[0] == 401
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {TOKEN}"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        assert resp.headers["Content-Type"] == "text/event-stream"
+        assert read_event(resp) == ["event: state", 'data: {"number": 1}']
+        assert read_event(resp) == [": keepalive"]
+        fake.number = 2
+        event = read_event(resp)
+        while event == [": keepalive"]:
+            event = read_event(resp)
+        assert event == ["event: state", 'data: {"number": 2}']
+
+
+def test_event_streams_are_limited(serve, monkeypatch):
+    from sac_controller import server
+    monkeypatch.setattr(server, "MAX_STREAMS", 1)
+    monkeypatch.setattr(server, "EVENT_POLL_S", 0.02)
+    monkeypatch.setattr(server, "EVENT_KEEPALIVE_S", 0.02)
+    url = serve(ingress=True, commands=FakeCommands()) + "/controller/v2/events"
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        read_event(resp)
+        assert call(url)[0] == 503
+    for _ in range(200):  # a client that left makes room
+        try:
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                assert read_event(resp)
+            return
+        except urllib.error.HTTPError as err:
+            err.close()
+            time.sleep(0.02)
+    pytest.fail("the stream was never released")
 
 
 def test_page_has_enrol_form(serve):
@@ -241,42 +305,6 @@ def test_page_has_enrol_form(serve):
     assert 'type="button"' in enrol
 
 
-class FakeSetup:
-    def __init__(self, error=None):
-        self.error, self.calls = error, []
-
-    def start(self, owner_name, pin):
-        self.calls.append((owner_name, pin))
-        if self.error:
-            raise self.error
-        return {"state": "running", "steps": [], "checklist": {}}
-
-    def status(self):
-        return {"state": "idle", "steps": [], "checklist": {"settings_saved": False}}
-
-
-def test_setup_post_starts_job_without_echoing_pin(serve):
-    fake = FakeSetup()
-    status, _, body = call(serve(ingress=True, setup=fake) + "/controller/v1/setup", "POST",
-                           {"owner_name": "Tim", "pin": "482915"})
-    assert status == 202 and json.loads(body)["state"] == "running"
-    assert fake.calls == [("Tim", "482915")] and "482915" not in body
-
-
-def test_setup_get_and_ingress_only(serve):
-    assert json.loads(call(serve(ingress=True, setup=FakeSetup()) + "/controller/v1/setup")[2])["state"] == "idle"
-    base = serve(ingress=False, setup=FakeSetup())
-    assert call(base + "/controller/v1/setup", token=TOKEN)[0] == 403
-    assert call(base + "/controller/v1/setup", "POST", {"owner_name": "a", "pin": "1234"}, token=TOKEN)[0] == 403
-
-
-@pytest.mark.parametrize("payload", [{"owner_name": "Tim"}, {"owner_name": 1, "pin": "1234"}, []])
-def test_setup_rejects_bad_body(serve, payload):
-    fake = FakeSetup()
-    assert call(serve(ingress=True, setup=fake) + "/controller/v1/setup", "POST", payload)[0] == 400
-    assert fake.calls == []
-
-
 def test_page_has_setup_panel_without_login_signals(serve):
     _, _, body = call(serve(ingress=True) + "/")
     panel = body[body.index('id="setup"'):body.index("</div>", body.index('id="setup"'))]
@@ -284,12 +312,11 @@ def test_page_has_setup_panel_without_login_signals(serve):
     assert "<form" not in panel and 'type="password"' not in body and "text-security" not in body
 
 
-def test_page_setup_checklist_and_single_timer(serve):
+def test_page_setup_checklist(serve):
     _, _, body = call(serve(ingress=True) + "/")
     assert "not needed if an owner exists" in body
     assert "Then test the Master Passcode at the Guard's keypad." in body
     assert "Guard left setup mode" in body and "All settings accepted" in body
-    assert "setTimeout(pollSetup" not in body and body.count("setTimeout(() => { setupTimer = null") == 1
 
 
 def test_guard_logs_zip_is_ingress_only(layout, tmp_path):
@@ -413,43 +440,11 @@ def test_a_failed_save_answers_with_an_error(serve, locks, monkeypatch):
 
 
 class FakeOutbox:
-    def __init__(self):
-        self.calls = []
-
-    def status(self):
-        return {"state": "pending", "users": [{"id": "1", "name": "Ann", "state": "active"}], "groups": []}
-
     def summary(self):
         return {"state": "pending", "pins": {"delivered": False, "refused": False, "overdue": True}}
-
-    def retry_now(self):
-        self.calls.append("retry")
-
-    def resend_all(self):
-        self.calls.append("resend")
 
 
 def test_state_has_the_settings_summary_without_names(serve):
     status, _, body = call(serve(ingress=False, outbox=FakeOutbox()) + "/controller/v1/state", token=TOKEN)
     assert status == 200 and json.loads(body)["settings"]["pins"]["overdue"] is True
-    assert "Ann" not in body
     assert "settings" not in json.loads(call(serve(ingress=True) + "/controller/v1/state")[2])
-
-
-def test_settings_status_and_actions(serve):
-    box = FakeOutbox()
-    base = serve(ingress=True, outbox=box) + "/controller/v1/settings"
-    assert json.loads(call(base)[2])["users"][0]["name"] == "Ann"
-    for action in ("retry", "resend"):
-        status, _, body = call(f"{base}/{action}", "POST", {})
-        assert status == 200 and json.loads(body)["state"] == "pending"
-    assert box.calls == ["retry", "resend"]
-
-
-def test_settings_are_ingress_only(serve):
-    box = FakeOutbox()
-    base = serve(ingress=False, outbox=box) + "/controller/v1/settings"
-    assert call(base, token=TOKEN)[0] == 403
-    for action in ("retry", "resend"):
-        assert call(f"{base}/{action}", "POST", {}, token=TOKEN)[0] == 403
-    assert box.calls == []

@@ -53,6 +53,8 @@ The app keeps the Guard's settings the same as the saved ones. You never need to
 - **Other settings** wait until the alarm is off.
 - **Nothing** is sent during the arming countdown, an entry delay or an alarm, or while the Guard is not connected. It goes out afterwards.
 
+The options are on the app's page under *Guard options*. Breaking glass can only be sensed while the Guard's microphone is on.
+
 The app's page lists every user and every group of settings under *Settings on the Guard*. "On the Guard" means that the Guard confirmed it. Until the Guard confirms a removal, the page says that the PIN may still work. If a PIN change is refused, or is not confirmed within 15 minutes, Home Assistant shows a repair issue.
 
 A setting the Guard refuses is tried again only when it changes or when you press *Try again now*. *Send everything again* is for when the Guard's settings seem wrong although the page says that all of them arrived. After an update from 0.5.3 or older, everything is sent once, because the app does not know what the Guard has.

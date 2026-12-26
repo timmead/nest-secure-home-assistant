@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- New on the page: the Guard's options, such as the arming countdown, entry delays and what sets off the alarm. They reach the Guard by themselves.
+- Enrolment and *Finish setup* now continue and keep their result when you close the page. If the app restarts in the middle, the page says so.
+- If a second browser starts something that is already running, it follows the first one and says that its own entries were not used. If two people change options at the same time, the second is told instead of overwriting the first.
+- Inside: the page and Home Assistant now use the same commands. This prepares for the iOS app.
+
 ## 0.6.0
 
 - Changes to users, PINs and settings now reach the Guard by themselves. You no longer need to press *Finish setup* again, and a removed user's PIN stops working once the Guard confirms it.

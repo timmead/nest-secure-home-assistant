@@ -1,0 +1,60 @@
+# The Xcode project is generated: brew install xcodegen, then xcodegen in this folder.
+name: SecureAlarmCompanion
+options:
+  bundleIdPrefix: io.github.timmead
+  deploymentTarget: {iOS: "27.0"}
+  createIntermediateGroups: true
+  defaultConfig: Debug
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+packages:
+  CompanionKit: {path: CompanionKit}
+targets:
+  SecureAlarmCompanion:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: CompanionKit
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Secure Alarm
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        # Plain HTTP only inside the home, where Home Assistant usually has no certificate.
+        NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
+        NSBonjourServices: [_home-assistant._tcp]
+        NSLocalNetworkUsageDescription: Finds Home Assistant on your network and talks to it.
+        NSFaceIDUsageDescription: Checks that it is you before it disarms the alarm.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.timmead.SecureAlarmCompanion
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: SecureAlarmCompanion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.timmead.SecureAlarmCompanion.UITests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  SecureAlarmCompanion:
+    build: {targets: {SecureAlarmCompanion: all}}
+    test: {targets: [UITests]}

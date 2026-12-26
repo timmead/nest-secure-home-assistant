@@ -78,7 +78,8 @@ public actor HomeAssistantAlarm: AlarmService {
         do {
             let socket = try await open()
             self.socket = socket
-            defer { self.socket = nil }
+            // The next one may have started already, after the app was in the background.
+            defer { if self.socket === socket { self.socket = nil } }
             return try await withTaskCancellationHandler {
                 async let reading: Void = socket.read()
                 do {

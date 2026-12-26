@@ -137,6 +137,17 @@ private func event(_ guardian: Guard?, time: Int64 = 0) -> ServiceUpdate {
         #expect(!store.isCurrent)  // connected, but nothing new heard yet
     }
 
+    @Test func afterTheBackgroundTheStateIsOldUntilHeardAgain() async {
+        let store = AlarmStore(service: DemoAlarm(scene: .home))
+        let first = Task { await store.run() }
+        await until("live") { store.isCurrent }
+        first.cancel()
+        await first.value
+        #expect(!store.isCurrent && store.guardian?.mode == .home)
+        Task { await store.run() }
+        await until("live again") { store.isCurrent }
+    }
+
     @Test func anUnknownStateOffersNothingAndIsNotDisarmed() async {
         let alarm = FakeAlarm()
         let store = await start(alarm, house(.unknown, .unknown))

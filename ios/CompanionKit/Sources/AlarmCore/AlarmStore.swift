@@ -69,9 +69,11 @@ public final class AlarmStore {
         self.confirmDisarm = confirmDisarm
     }
 
-    /// Run for as long as the screen is needed.
+    /// Run while the app is open, and cancel it when the app goes to the background: iOS stops the
+    /// app there, and what it showed last would look current when it comes back.
     public func run() async {
-        for await update in await service.updates() { take(update) }
+        for await update in await service.updates() where !Task.isCancelled { take(update) }
+        if connection == .live { connection = .connecting }
     }
 
     public func retryNow() async { await service.retryNow() }

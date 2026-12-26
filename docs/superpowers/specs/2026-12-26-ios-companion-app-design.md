@@ -286,7 +286,7 @@ An alarm app that cannot wake the phone will surprise people. The brief does not
 
 ## 10. Spikes
 
-Numbered I1 to I9 so they are not confused with S1 to S7 in the original design. Each one can change a decision above, so they come before the task-level plans. I1 to I4 touch the live Guard. I1 and I4 involve a factory reset, so run them together and agree a time with the lock-link work.
+Numbered I1 to I9 so they are not confused with S1 to S7 in the original design. Each one can change a decision above, so they come before the task-level plans. I1 to I4 touch the live Guard. I1, I2 and I4 involve a factory reset, so run them together and agree a time with the lock-link work.
 
 | # | Question | Decides | Needs |
 |---|---|---|---|
@@ -365,7 +365,7 @@ The earlier direction was for the iOS app to own Detect pairing, with the HA app
 - **[UNVERIFIED]** Detects need a reset after the Guard is reset (I4).
 - **[UNVERIFIED]** iOS accepts an NFC identifier starting with `FF` (I5).
 - **[UNVERIFIED]** The Detect QR code contains the Entry Key (I6).
-- **[UNVERIFIED]** The Guard accepts commands under a linked user when no PIN was entered. The message format suggests it.
+- **[UNVERIFIED]** The Guard accepts commands under a linked user when no PIN was entered. The message format suggests it. Related to S7 in the original design; test it with the first patched build.
 - **[UNVERIFIED]** iOS allows plain HTTP to a local Home Assistant address with the local-networking exception, including when the address is an IP.
 - **[UNVERIFIED]** Third-party sign-in and websockets behave the same through Nabu Casa. Home Assistant's code has one sign-in path, but this has not been tried.
 

@@ -418,3 +418,10 @@ def test_no_push_beside_a_job_and_the_hardware_is_free_after_one(settled):
     settled.answer = lambda s, t: (held.append(settled.box._hardware.try_push()), ("accepted", ""))[1]
     assert settled.box.tick() is True
     assert held == [False] and settled.box._hardware.try_push() is True
+
+
+def test_refresh_shows_a_save_at_once(settled):
+    settled.settings["users"] = [ANN, BOB]
+    assert settled.box.status()["state"] == "delivered"
+    settled.box.refresh()
+    assert settled.box.status()["state"] == "pending"

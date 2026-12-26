@@ -31,6 +31,9 @@ class Fake:
     def retry_now(self):
         self.calls.append("retry")
 
+    def refresh(self):
+        self.calls.append("refresh")
+
     def resend_all(self):
         self.calls.append("resend")
 
@@ -76,6 +79,7 @@ def test_commands_reach_their_part(commands, fake):
                           ("start", {"guard_ip": "a", "entry_key": "b"}),
                           ("start", {"owner_name": "a", "pin": "b"}), "retry", "resend"]
     assert commands.run("options/set", {"revision": "r", "values": {"a": 1}})["values"] == {"a": 1}
+    assert fake.calls[-1] == "refresh"
 
 
 @pytest.mark.parametrize("name,params,field", [

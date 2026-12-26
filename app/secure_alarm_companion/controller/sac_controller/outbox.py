@@ -116,6 +116,11 @@ class Outbox:
         view = self.status()
         return {"state": view["state"], "pins": view["pins"]}
 
+    def refresh(self) -> None:
+        """After a save, so that nobody sees the old "delivered" until the next tick."""
+        with self._lock:
+            self._refresh()
+
     def resend_all(self) -> None:
         """Send everything again. Users stay listed: a removed one may still be on the Guard."""
         with self._lock:

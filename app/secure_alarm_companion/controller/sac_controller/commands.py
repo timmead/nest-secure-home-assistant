@@ -34,6 +34,7 @@ _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or f
 class Commands:
     def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
+        self._options = options
         self.table: dict[str, Command] = {
             "setup/get": Command(self._setup_get),
             "setup/provision": Command(self._provision, {"guard_node_id": str, "fabric_id": str},
@@ -41,7 +42,7 @@ class Commands:
             "setup/enrol": Command(enrolment.start, {"guard_ip": str, "entry_key": str}),
             "setup/finish": Command(setup.start, {"owner_name": str, "pin": str}),
             "options/get": Command(options.get),
-            "options/set": Command(options.set, {"revision": str, "values": dict}),
+            "options/set": Command(self._set_options, {"revision": str, "values": dict}),
             "settings/get": Command(outbox.status),
             "settings/retry": Command(self._retry),
             "settings/resend": Command(self._resend),
@@ -85,6 +86,11 @@ class Commands:
     def _provision(self, guard_node_id: str, fabric_id: str, advertise_host: Optional[str] = None) -> dict:
         self._controller.provision(guard_node_id, fabric_id, advertise_host=advertise_host)
         return self._setup_get()
+
+    def _set_options(self, revision: str, values: dict) -> dict:
+        saved = self._options.set(revision, values)
+        self._outbox.refresh()
+        return saved
 
     def _retry(self) -> dict:
         self._outbox.retry_now()

@@ -449,3 +449,9 @@ def test_detects_have_their_own_file_and_status(world):
     assert second["version"] > first["version"]
     world.box.resend_all()
     assert json.loads(path.read_text())["version"] > second["version"]
+
+
+def test_a_renamed_user_is_not_shown_as_removed(settled):
+    settled.settings["users"] = [{**ANN, "name": "Anna"}]
+    settled.box.refresh()
+    assert settled.box.status()["users"] == [{"id": "1", "name": "Anna", "state": "active"}]

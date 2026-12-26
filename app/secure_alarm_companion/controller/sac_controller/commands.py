@@ -10,6 +10,7 @@ from typing import Any, Callable, NamedTuple, Optional
 from .controller import InvalidRequest, ProvisionError
 from .guard_options import GuardOptions
 from .jobs import Jobs
+from .people import People
 
 STATE_VERSION = 1
 
@@ -26,15 +27,18 @@ class Command(NamedTuple):
     run: Callable[..., dict]
     params: dict[str, type] = {}
     optional: dict[str, type] = {}
+    caller: bool = False    # also gets the ID of the Home Assistant user who asks
+    internal: bool = False  # for the integration itself; clients cannot call it
 
 
-_TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or false"}
+_TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or false", list: "a list"}
 
 
 class Commands:
-    def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions):
+    def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions,
+                 people: People):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
-        self._options = options
+        self._options, self._people = options, people
         self.table: dict[str, Command] = {
             "setup/get": Command(self._setup_get),
             "setup/provision": Command(self._provision, {"guard_node_id": str, "fabric_id": str},
@@ -47,9 +51,18 @@ class Commands:
             "settings/retry": Command(self._retry),
             "settings/resend": Command(self._resend),
             "jobs/get": Command(self._job, {"id": str}),
+            "people/list": Command(people.list),
+            "people/set": Command(people.set, {"id": str, "revision": str, "values": dict}),
+            "people/clear": Command(people.clear, {"id": str}),
+            "people/view_pin": Command(people.view_pin, {"id": str}, caller=True),
+            "people/suggest_pin": Command(people.suggest_pin),
+            "people/connect": Command(people.connect, {"id": str, "guard_user": str}),
+            "people/remove_other": Command(people.remove_other, {"guard_user": str}),
+            "people/sync": Command(people.sync, {"people": list, "persons_known": bool, "digest": str},
+                                   internal=True),
         }
 
-    def run(self, name: str, params: Any) -> dict:
+    def run(self, name: str, params: Any, caller: Optional[str] = None) -> dict:
         command = self.table.get(name)
         if command is None:
             raise UnknownCommand("The app does not know this command. It may need an update.")
@@ -66,12 +79,12 @@ class Commands:
         for key in command.params:
             if key not in params:
                 raise InvalidRequest(f"{key} is missing", field=key)
-        return command.run(**params)
+        return command.run(**params, **({"caller": caller} if command.caller else {}))
 
     def state(self) -> dict:
         """Everything a client shows about setup. Sent whole, so a missed change does no harm."""
         return {"version": STATE_VERSION, "setup": self._setup_state(), "settings": self._outbox.status(),
-                "job": self._jobs.latest()}
+                "job": self._jobs.latest(), "people": self._people.state()}
 
     def _setup_state(self) -> dict:
         snapshot = self._controller.snapshot()

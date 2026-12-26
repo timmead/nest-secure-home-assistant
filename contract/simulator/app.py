@@ -94,6 +94,7 @@ class AppSimulator:
         from sac_controller.jobs import Hardware, Jobs
         from sac_controller.options import Options
         from sac_controller.outbox import Outbox, make_gate
+        from sac_controller.people import People
         from sac_controller.server import make_server
         from sac_controller.settings_push import GatewayPush
 
@@ -124,11 +125,14 @@ class AppSimulator:
                         target=partial(ready_target, layout), hardware=hardware,
                         mono=lambda: time.monotonic() * 20, sleep=quick,  # its waits, 20 times faster
                         gate=make_gate(layout, push, api, hardware))
+        self._people = People(layout, api, outbox, ready=lambda: ready_target(layout) is not None,
+                              read_settings=partial(_read_json, layout.settings_file))
         commands = Commands(
             controller=self._controller, jobs=jobs, outbox=outbox,
             enrolment=Enrolment(layout, jobs, hardware, run_child=self._enrol_child),
             setup=FinishSetup(layout, api, jobs, hardware, timezone=lambda: "UTC", outbox=outbox, sleep=quick),
-            options=GuardOptions(api, ready=lambda: ready_target(layout) is not None))
+            options=GuardOptions(api, ready=lambda: ready_target(layout) is not None),
+            people=self._people)
         self._server = make_server(
             self._controller, host="127.0.0.1", port=self._ports[1], token_reader=lambda: self.token,
             commands=commands, outbox=outbox,
@@ -143,6 +147,7 @@ class AppSimulator:
         while not self._stop.is_set():
             try:
                 self._controller.refresh()
+                self._people.tick()
             except Exception:
                 logging.getLogger("sim").exception("refresh failed")
             self._stop.wait(0.2)

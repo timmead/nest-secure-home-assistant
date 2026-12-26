@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- New on the page: *People*. Give Home Assistant's users, and people without a login, a PIN for the Guard's keypad, with a schedule if you like. You can also view a PIN to share it; the page shows when that was last done. This needs integration 0.3.0.
+- **Home Assistant now decides who exists.** Deleting a user there also removes the PIN they were given here, and deactivating them turns it off. Renaming them renames them on the Guard.
+- After this update the Guard's owner is connected to Home Assistant's owner account and takes its name. The PIN stays the same. Other users the Guard already has keep working and are listed as "not in Home Assistant" until you connect or remove them.
+
 ## 0.8.0
 
 - Fixed: a user name with a `]` in it kept every user's PIN except the first from reaching the Guard, and one with a `}` that user's own, while the page said that the PINs work. If you have such a name, press *Send everything again* on the page after this update.

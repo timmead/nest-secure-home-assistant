@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict
 from typing import Any, Callable, Optional
+from urllib.parse import quote
 
 from .arm_decision import ArmState, Request
 
@@ -75,8 +76,14 @@ class GuardApi:
         users = (self._call("GET", "/api/v1/users") or {}).get("users")
         return users if isinstance(users, list) else []
 
-    def create_user(self, name: str, pin: str, role: str) -> dict:
-        return self._call("POST", "/api/v1/users", {"name": name, "pin": pin, "role": role})
+    def create_user(self, name: str, pin: str, role: str, **more: Any) -> dict:
+        return self._call("POST", "/api/v1/users", {"name": name, "pin": pin, "role": role, **more})
+
+    def update_user(self, user_id: str, **fields: Any) -> dict:
+        return self._call("PUT", f"/api/v1/users/{quote(user_id, safe='')}", fields)
+
+    def delete_user(self, user_id: str) -> None:
+        self._call("DELETE", f"/api/v1/users/{quote(user_id, safe='')}")
 
     def status(self) -> dict:
         result = self._call("GET", "/api/v1/status")

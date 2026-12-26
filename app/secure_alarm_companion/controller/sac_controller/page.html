@@ -19,7 +19,7 @@
   .code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
   form[hidden], .panel[hidden] { display: none; }
   #locklist .note { display: block; }
-  #optionlist label { display: block; margin: 4px 0; }
+  #optionlist label, #personedit label, #peoplelist div, #peopleothers div { display: block; margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -82,10 +82,40 @@
   <button id="optionsave" type="button">Save options</button>
   <span id="optionresult" class="note"></span>
 </div>
+<div id="people" class="panel" role="group" aria-labelledby="peopletitle" hidden>
+  <strong id="peopletitle">People</strong>
+  <span class="note">Everyone in Home Assistant can have a PIN for the Guard's keypad. Add, rename or delete people in Home Assistant, under Settings, People. Deleting someone there also removes their PIN.</span>
+  <div id="peoplelist"></div>
+  <div id="personedit" class="panel" role="group" aria-labelledby="personname" hidden>
+    <strong id="personname"></strong>
+    <label>New PIN <input id="personpin" type="text" inputmode="numeric" maxlength="8" placeholder="4 to 8 digits"
+      autocomplete="off" autocorrect="off" spellcheck="false"
+      data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
+    <button id="personsuggest" type="button">Suggest a PIN</button>
+    <div id="personlimits">
+      <label><input id="personenabled" type="checkbox"> PIN works</label>
+      <label><input id="personscheduled" type="checkbox"> Only at certain times</label>
+      <div id="personschedule">
+        <div id="persondays"></div>
+        <label>From <input id="personstart" type="time"></label>
+        <label>until <input id="personend" type="time"></label>
+        <label>First day <input id="personfirst" type="date"></label>
+        <label>Last day <input id="personlast" type="date"></label>
+        <span class="note">If Home Assistant is off when the time ends, the PIN keeps working until it is back.</span>
+      </div>
+    </div>
+    <button id="personsave" type="button">Save</button>
+    <button id="personview" type="button">View the PIN</button>
+    <span id="personshown" class="code"></span>
+    <button id="personclear" type="button">Remove the PIN</button>
+    <button id="personclose" type="button">Close</button>
+  </div>
+  <div id="peopleothers"></div>
+  <span id="peopleresult" class="note"></span>
+</div>
 <div id="delivery" class="panel" role="group" aria-labelledby="deliverytitle" hidden>
   <strong id="deliverytitle">Settings on the Guard</strong>
   <span class="note">Changes reach the Guard by themselves. "On the Guard" means that the Guard confirmed it.</span>
-  <ul id="deliveryusers" class="note"></ul>
   <ul id="deliverygroups" class="note"></ul>
   <ul id="deliverydetects" class="note"></ul>
   <button id="deliveryretry" type="button">Try again now</button>
@@ -149,7 +179,7 @@ function render(s) {
   const was = enrolled;
   enrolled = s.state === "ENROLLED";
   showLocks();
-  if (enrolled && !was) pollLocks();
+  if (enrolled && !was) { pollLocks(); loadPeople(); }
 }
 async function load() {
   try {
@@ -261,8 +291,6 @@ const GROUP_LABELS = { passcodes: "PINs and keys", nest_tags: "Tags", time_zone:
   location: "Rooms and names", chimes: "Chimes" };
 const REASONS = { guard_offline: "waiting for the Guard to connect", armed: "waiting until the alarm is off",
   busy: "waiting for the Guard to be free", retrying: "will try again", after_passcodes: "after the PINs" };
-const USER_STATES = { active: "PIN works", off: "PIN switched off", not_yet_active: "PIN does not work yet",
-  changing: "the old PIN may still work", removing: "removed, but the PIN may still work" };
 function groupText(g) {
   const state = { delivered: "on the Guard", sending: "sending", refused: "the Guard refused it" }[g.state]
     || REASONS[g.reason] || "about to be sent";
@@ -280,7 +308,6 @@ function renderDelivery(d) {
     li.textContent = text(x);
     return li;
   });
-  $("deliveryusers").replaceChildren(...items(d.users, (u) => `${u.name}: ${USER_STATES[u.state] || u.state}`));
   $("deliverygroups").replaceChildren(...items(d.groups, groupText));
   $("deliverydetects").replaceChildren(...items(d.detects, detectText));
 }
@@ -376,6 +403,170 @@ async function saveOptions() {
   }
 }
 $("optionsave").addEventListener("click", saveOptions);
+// The people of Home Assistant and their PINs.
+const PIN_STATES = { active: "PIN works", off: "PIN is off", not_yet_active: "PIN does not work yet",
+  changing: "the old PIN may still work" };
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const dayBoxes = DAYS.map((name) => {
+  const box = element("input", { type: "checkbox" });
+  const label = element("label", {});
+  label.append(box, ` ${name}`);
+  $("persondays").append(label);
+  return box;
+});
+let editing = null;       // the person whose panel is open, as it was then
+let hidePin = null;
+const clock = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const minutes = (text) => { const [h, m] = text.split(":"); return Number(h) * 60 + Number(m); };
+function scheduleText(s) {
+  const days = s.days.length === 7 ? "every day" : s.days.map((d) => DAYS[d - 1]).join(", ");
+  const dates = [s.start_date && `from ${s.start_date}`, s.end_date && `until ${s.end_date}`].filter(Boolean);
+  return [`${days} ${clock(s.start_min)} to ${clock(s.end_min)}`, ...dates].join(", ");
+}
+function personText(p) {
+  const parts = [p.owner ? `${p.name} (owner)` : p.name];
+  if (!p.pin) return `${parts[0]}: no PIN`;
+  parts.push(PIN_STATES[p.pin.state] || p.pin.state);
+  if (!p.active) parts.push("deactivated in Home Assistant");
+  if (p.pin.schedule) parts.push(scheduleText(p.pin.schedule));
+  if (p.pin.viewed) {
+    parts.push(`PIN last viewed ${when(Date.parse(p.pin.viewed.at) / 1000)}${p.pin.viewed.by ? ` by ${p.pin.viewed.by}` : ""}`);
+  }
+  return `${parts[0]}: ${parts.slice(1).join("; ")}`;
+}
+// Removing asks for a second press, because a PIN cannot be brought back.
+function twice(button, label, act) {
+  button.textContent = label;
+  let sure = false;
+  button.onclick = () => {
+    if (!sure) { sure = true; button.textContent = "Press again to remove"; return undefined; }
+    button.textContent = label;
+    sure = false;
+    return act();
+  };
+}
+function otherRow(user, people) {
+  const row = element("div", {});
+  const select = element("select", {});
+  const free = people.filter((p) => !p.pin && (!user.guard_owner || p.owner));
+  select.replaceChildren(element("option", { value: "", textContent: "Choose a person" }),
+    ...free.map((p) => element("option", { value: p.id, textContent: p.name })));
+  select.value = "";
+  const connect = element("button", { type: "button", textContent: "Connect" });
+  connect.addEventListener("click", () => select.value
+    && changePeople("people/connect", { id: select.value, guard_user: user.id }));
+  row.append(`${user.name}: not in Home Assistant, ${PIN_STATES[user.state] || user.state} `, select, connect);
+  if (!user.guard_owner) {
+    const remove = element("button", { type: "button" });
+    twice(remove, "Remove", () => changePeople("people/remove_other", { guard_user: user.id }));
+    row.append(remove);
+  }
+  return row;
+}
+let peopleShown = "";
+function renderPeople(data) {
+  $("people").hidden = false;
+  const shown = JSON.stringify(data);
+  if (shown === peopleShown) return;  // rows that are replaced lose the focus and a half-made choice
+  peopleShown = shown;
+  $("peoplelist").replaceChildren(...data.people.map((p) => {
+    const row = element("div", {});
+    const edit = element("button", { type: "button", textContent: p.pin ? "Edit" : "Give a PIN" });
+    edit.addEventListener("click", () => editPerson(p));
+    row.append(`${personText(p)} `, edit);
+    return row;
+  }), ...data.removing.map((r) =>
+    element("div", { textContent: `${r.name}: removed, but the PIN may still work at the Guard` })),
+  ...(data.known ? [] : [element("div", { textContent: "Waiting for the list from Home Assistant. This needs version 0.3.0 of the integration." })]));
+  $("peopleothers").replaceChildren(...data.others.map((u) => otherRow(u, data.people)));
+}
+function forgetPin() {
+  clearTimeout(hidePin);
+  $("personshown").textContent = "";
+}
+function editPerson(p) {
+  editing = p;
+  forgetPin();
+  $("personname").textContent = p.name;
+  $("personpin").value = "";
+  const has = !!p.pin, s = p.pin && p.pin.schedule;
+  $("personlimits").hidden = has && p.pin.guard_owner;  // the owner's PIN always works
+  $("personenabled").checked = !has || p.pin.enabled;
+  $("personscheduled").checked = !!s;
+  dayBoxes.forEach((box, i) => { box.checked = !s || s.days.includes(i + 1); });
+  $("personstart").value = clock(s ? s.start_min : 540);
+  $("personend").value = clock(s ? s.end_min : 1020);
+  $("personfirst").value = (s && s.start_date) || "";
+  $("personlast").value = (s && s.end_date) || "";
+  $("personview").hidden = $("personclear").hidden = !has;
+  if (has && p.pin.guard_owner) $("personclear").hidden = true;
+  twice($("personclear"), "Remove the PIN", () => changePeople("people/clear", { id: editing.id }));
+  showSchedule();
+  $("personedit").hidden = false;
+  $("peopleresult").textContent = "";
+}
+function closePerson() {
+  editing = null;
+  forgetPin();
+  $("personpin").value = "";
+  $("personedit").hidden = true;
+}
+function showSchedule() { $("personschedule").hidden = !$("personscheduled").checked; }
+function personSchedule() {
+  if (!$("personscheduled").checked) return null;
+  return { days: dayBoxes.flatMap((box, i) => (box.checked ? [i + 1] : [])),
+    start_min: minutes($("personstart").value), end_min: minutes($("personend").value),
+    start_date: $("personfirst").value || null, end_date: $("personlast").value || null };
+}
+async function changePeople(name, params) {
+  try {
+    renderPeople(await command(name, params));
+    closePerson();
+    $("peopleresult").textContent = "Saved. The list shows when the Guard has it.";
+  } catch (err) {
+    $("peopleresult").textContent = err.message;
+    if (err.code === "conflict") { closePerson(); loadPeople(); }
+  }
+}
+function savePerson() {
+  const values = {}, pin = $("personpin").value.trim();
+  if (pin) values.pin = pin;
+  if (!$("personlimits").hidden) {
+    values.enabled = $("personenabled").checked;
+    values.schedule = personSchedule();
+  }
+  return changePeople("people/set", { id: editing.id, revision: editing.revision, values });
+}
+async function viewPin() {
+  try {
+    const id = editing.id, { pin } = await command("people/view_pin", { id });
+    if (!editing || editing.id !== id) return;
+    $("personshown").textContent = pin;
+    clearTimeout(hidePin);
+    hidePin = setTimeout(forgetPin, 30000);
+  } catch (err) {
+    $("peopleresult").textContent = err.message;
+  }
+}
+async function suggestPin() {
+  try {
+    const { pin } = await command("people/suggest_pin");
+    if (editing) $("personpin").value = pin;
+  } catch (err) {
+    $("peopleresult").textContent = err.message;
+  }
+}
+async function loadPeople() {
+  if (!enrolled) { $("people").hidden = true; return; }
+  try {
+    renderPeople(await command("people/list"));
+  } catch (err) { /* the next one may work */ }
+}
+$("personscheduled").addEventListener("change", showSchedule);
+$("personsave").addEventListener("click", savePerson);
+$("personview").addEventListener("click", viewPin);
+$("personsuggest").addEventListener("click", suggestPin);
+$("personclose").addEventListener("click", closePerson);
 let enrolled = false;
 let lockData = null;     // the last status; null until there is one, or if the app has no lock link
 let lockSaving = false;
@@ -518,6 +709,7 @@ $("locknotify").addEventListener("change", () => saveLocks({ phone: $("locknotif
 setInterval(pollLocks, 5000);
 delivery(); setInterval(delivery, 5000);
 loadOptions(); setInterval(loadOptions, 5000);
+setInterval(loadPeople, 5000);
 load(); setInterval(load, 5000);
 </script>
 </body>

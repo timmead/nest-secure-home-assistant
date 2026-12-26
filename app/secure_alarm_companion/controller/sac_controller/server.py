@@ -23,6 +23,7 @@ from .controller import Controller, InvalidRequest, ProvisionError
 
 INGRESS_PEERS = frozenset({"172.30.32.2"})
 MAX_BODY = 4096
+MAX_LIST = 256 * 1024      # the people of Home Assistant
 COMMANDS = "/controller/v2/commands/"
 EVENT_POLL_S = 0.5       # how soon a change is noticed
 EVENT_KEEPALIVE_S = 15.0
@@ -142,7 +143,7 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
 
         _INVALID = object()
 
-        def _read_json(self):
+        def _read_json(self, limit: int = MAX_BODY):
             """The request body as JSON, or _INVALID after an error response was sent."""
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected application/json"})
@@ -155,7 +156,7 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 self.close_connection = True
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                 return self._INVALID
-            if length > MAX_BODY:
+            if length > limit:
                 self.close_connection = True
                 self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Body too large"})
                 return self._INVALID
@@ -171,11 +172,13 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
         def _command(self, name: str) -> None:
             if not (self._ingress() or self._bearer_ok()):
                 return self._error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Unauthorized")
-            params = self._read_json()
+            params = self._read_json(MAX_LIST if name == "people/sync" else MAX_BODY)
             if params is self._INVALID:
                 return None
+            # Set by the Supervisor for the page, and by the integration for its clients.
+            caller = (self.headers.get("X-Remote-User-Id") or "")[:64] or None
             try:
-                result = commands.run(name, params)
+                result = commands.run(name, params, caller)
             except ProvisionError as err:
                 return self._json(err.status, err.body())
             except Exception as err:  # never the message: it could quote a parameter

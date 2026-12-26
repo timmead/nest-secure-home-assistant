@@ -134,6 +134,11 @@ class Layout:
         return self.sac_dir / "delivery.json"
 
     @property
+    def people_file(self) -> Path:
+        # Which Guard user belongs to whom in Home Assistant; written by people. No PINs.
+        return self.sac_dir / "people.json"
+
+    @property
     def jobs_file(self) -> Path:
         # The last job of each kind, without its parameters; written by jobs.
         return self.sac_dir / "jobs.json"

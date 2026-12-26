@@ -13,12 +13,11 @@ $defs:
     additionalProperties: false
     properties:
       mode: {enum: [home, away]}
-      pin: {type: string, description: "Required when guard.pin_to_arm is true."}
+      pin: {type: string, description: "Needed when guard.pin_to_arm is true and info.disarm is not yes."}
   DisarmParams:
     type: object
-    required: [pin]
     additionalProperties: false
-    properties: {pin: {type: string}}
+    properties: {pin: {type: string, description: Not needed when info.disarm is yes.}}
   Outcome:
     type: object
     required: [result]
@@ -74,12 +73,13 @@ $defs:
       revision: {type: string, description: The person's revision from the last answer.}
       values:
         type: object
-        description: Only what to change. A person without a PIN needs one.
+        description: Only what to change. Without a PIN yet, only disarm can be changed alone.
         additionalProperties: false
         properties:
           pin: {type: string, description: 4 to 8 digits.}
           enabled: {type: boolean}
           schedule: {$ref: "#/$defs/Schedule"}
+          disarm: {$ref: "#/$defs/Right"}
   ConnectParams:
     type: object
     required: [id, guard_user]
@@ -111,6 +111,12 @@ $defs:
     required: [pin]
     properties: {pin: {type: string, description: Hide it again when the app leaves the screen. Never save it.}}
 
+  Right:
+    enum: ["no", pin, "yes"]
+    description: >-
+      Whether this user may disarm from Home Assistant: never, with a PIN each time, or without one.
+      At first yes for administrators and no for everyone else. The keypad does not ask.
+
   PinState:
     enum: [active, "off", changing, not_yet_active]
     description: >-
@@ -126,7 +132,7 @@ $defs:
         description: Everyone in Home Assistant, the owner first. Add, rename and delete them there.
         items:
           type: object
-          required: [id, name, owner, admin, active, can_sign_in, revision, pin]
+          required: [id, name, owner, admin, active, can_sign_in, revision, disarm, pin]
           properties:
             id: {type: string}
             name: {type: string}
@@ -135,6 +141,7 @@ $defs:
             active: {type: boolean, description: "False: deactivated in Home Assistant, so the PIN is off."}
             can_sign_in: {type: boolean}
             revision: {type: string}
+            disarm: {anyOf: [{$ref: "#/$defs/Right"}, {type: "null", description: Has no login.}]}
             pin:
               type: [object, "null"]
               required: [state, enabled, guard_owner, schedule, in_schedule, viewed]
@@ -169,7 +176,7 @@ $defs:
 
   Info:
     type: object
-    required: [contract, capabilities, versions, app, may]
+    required: [contract, capabilities, versions, app, may, disarm]
     properties:
       contract:
         type: object
@@ -188,6 +195,11 @@ $defs:
         type: object
         required: [view, control, manage]
         properties: {view: {type: boolean}, control: {type: boolean}, manage: {type: boolean}}
+      disarm:
+        anyOf: [{$ref: "#/$defs/Right"}, {type: "null"}]
+        description: >-
+          What the user who asks may do. It can change at any time, so expect not_allowed and
+          pin_required. null: the app is too old to decide, so always send a PIN.
 
   Event:
     type: object
@@ -382,6 +394,8 @@ $defs:
           - pin_locked_out
           - pin_disabled
           - outside_schedule
+          - not_allowed         # an administrator has not given this user the right to disarm
+          - pin_required        # ask for a PIN, then send the command again with it
           - pin_not_unique      # another PIN must be chosen; does not say whose it is
           - owner_required      # the Guard cannot be without its owner
           - failed              # an error inside the app or the integration

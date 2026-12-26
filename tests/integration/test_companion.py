@@ -164,19 +164,19 @@ async def test_the_stream_replaces_the_poll(hass, entry):
 ])
 async def test_disarm_answers(hass, entry, user_client, error, want):
     client = await user_client()
-    with patch.object(SacClient, "disarm", AsyncMock(side_effect=error)):
+    with patch.object(SacClient, "disarm_as", AsyncMock(side_effect=error)):
         answer = await client.call("disarm", {"pin": "1"})
     assert answer.get("result", answer.get("code")) == want
 
 
 async def test_accepted_but_never_reported(hass, entry, user_client):
     client = await user_client()
-    with (patch.object(SacClient, "arm", AsyncMock(return_value={"ok": True})),
+    with (patch.object(SacClient, "arm_as", AsyncMock(return_value={"ok": True})),
           patch.object(websocket, "CONFIRM_S", 0.2)):
         assert (await client.call("arm", {"mode": "away"}))["result"] == "not_confirmed"
 
 
-async def test_arming_without_a_pin(hass, entry, user_client, app_sim):
+async def test_arming_without_a_pin_and_an_older_app(hass, entry, user_client, app_sim):
     client = await user_client()
     pins = []
     real = SacClient.arm
@@ -184,15 +184,18 @@ async def test_arming_without_a_pin(hass, entry, user_client, app_sim):
     async def arm(self, mode, pin):
         pins.append(pin)
         return await real(self, mode, pin)
-    with patch.object(SacClient, "arm", arm):
+    monkey = patch.object(SacClient, "arm_as", AsyncMock(side_effect=SacTooOldError("old")))
+    with monkey, patch.object(SacClient, "arm", arm):
         assert (await client.call("arm", {"mode": "home"}))["result"] == "confirmed"
     assert pins == [entry.data["service_user"]["pin"]]  # Home Assistant's own, not the first user
     await client.call("disarm", {"pin": OWNER_PIN})
     options = await client.call("options/get")
     await client.call("options/set", {"revision": options["revision"], "values": {"arming_requires_auth": True}})
     await entry.runtime_data.coordinator.async_refresh()
-    answer = await client.call("arm", {"mode": "home"})
+    with monkey:
+        answer = await client.call("arm", {"mode": "home"})
     assert (answer["code"], answer["field"]) == ("invalid", "pin")
+    assert (await client.call("arm", {"mode": "home"}))["result"] == "confirmed"  # an administrator
 
 
 async def test_panic(entry, user_client, app_sim, hass):

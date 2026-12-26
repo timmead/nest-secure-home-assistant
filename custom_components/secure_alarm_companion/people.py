@@ -12,17 +12,20 @@ import json
 from typing import Any
 
 from homeassistant.auth import EVENT_USER_ADDED, EVENT_USER_REMOVED, EVENT_USER_UPDATED
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.start import async_at_started
 
 from .api import SacClient, SacError
-from .const import DOMAIN, LOGGER
+from .companion import async_get_hub
+from .const import CONF_RIGHT_TOLD, DOMAIN, LOGGER
 from .coordinator import AppStateCoordinator
 
 PERSON_DOMAIN = "person"
 RELINK_ISSUE = "people_unknown"
+RIGHT_ISSUE = "disarm_right_new"
 RETRY_S = 30.0
 
 
@@ -110,6 +113,21 @@ class PeopleSync:
                                   severity=ir.IssueSeverity.WARNING, translation_key=RELINK_ISSUE)
         else:
             ir.async_delete_issue(self._hass, DOMAIN, RELINK_ISSUE)
+        if not self._entry.data.get(CONF_RIGHT_TOLD):
+            await self._tell_about_the_right(state.get("rights") or {})
         now = await async_people(self._hass)
         if now["people"] and now["digest"] != state.get("digest"):
             await self._client.command("people/sync", now)
+
+    async def _tell_about_the_right(self, rights: dict[str, str]) -> None:
+        """Once, after the update that brought it: who could disarm until now and no longer can."""
+        panel = async_get_hub(self._hass).panel_entity_id()
+        names = [u.name or "?" for u in await self._hass.auth.async_get_users()
+                 if u.is_active and not u.system_generated and not u.is_admin and u.id not in rights
+                 and panel is not None and u.permissions.check_entity(panel, POLICY_CONTROL)]
+        if names:
+            ir.async_create_issue(self._hass, DOMAIN, RIGHT_ISSUE, is_fixable=True, is_persistent=True,
+                                  severity=ir.IssueSeverity.WARNING, translation_key=RIGHT_ISSUE,
+                                  translation_placeholders={"names": ", ".join(sorted(names))})
+        self._hass.config_entries.async_update_entry(
+            self._entry, data={**self._entry.data, CONF_RIGHT_TOLD: True})

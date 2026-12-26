@@ -2,6 +2,7 @@
 
 ## 0.9.0
 
+- **Changes who can disarm from Home Assistant.** After this update and integration 0.3.0, only administrators can disarm from a dashboard, a script or the phone, until you allow others under *People*. For each person with a login, choose *No*, *With a PIN* or *Yes*. PINs at the Guard's keypad, lock links and automations work as before.
 - New on the page: *People*. Give Home Assistant's users, and people without a login, a PIN for the Guard's keypad, with a schedule if you like. You can also view a PIN to share it; the page shows when that was last done. This needs integration 0.3.0.
 - **Home Assistant now decides who exists.** Deleting a user there also removes the PIN they were given here, and deactivating them turns it off. Renaming them renames them on the Guard.
 - After this update the Guard's owner is connected to Home Assistant's owner account and takes its name. The PIN stays the same. Other users the Guard already has keep working and are listed as "not in Home Assistant" until you connect or remove them.

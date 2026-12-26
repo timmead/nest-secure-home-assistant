@@ -30,6 +30,14 @@ class SacRuntime:
     app_state: AppStateCoordinator | None = None
     service_user: ServiceUser | None = None
 
+    async def async_prepare(self) -> None:
+        """Before an action without a PIN: the app may need Home Assistant's own Guard user."""
+        try:
+            if self.service_user is not None:
+                await self.service_user.async_ensure()
+        except SacError:
+            pass  # the action itself will tell
+
 
 type SacConfigEntry = ConfigEntry[SacRuntime]
 

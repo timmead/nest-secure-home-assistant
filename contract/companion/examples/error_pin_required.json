@@ -1,0 +1,8 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "pin_required",
+    "field": "pin",
+    "message": "Enter a PIN to disarm"
+  }
+}

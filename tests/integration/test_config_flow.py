@@ -20,7 +20,7 @@ async def test_user_flow(hass, sim):
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"host": sim.host, "port": sim.port, "token": sim.token})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {"host": sim.host, "port": sim.port, "token": sim.token}
+    assert result["data"] == {"host": sim.host, "port": sim.port, "token": sim.token, "disarm_right_told": True}
     assert result["result"].unique_id == DOMAIN
 
 

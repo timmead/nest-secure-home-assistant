@@ -474,7 +474,7 @@ run(async () => {
 PEOPLE = """
 const pin = (more = {}) => ({ state: "active", enabled: true, guard_owner: false, schedule: null,
                               in_schedule: true, viewed: null, ...more });
-const who = (id, name, more = {}) => ({ id, name, owner: false, admin: false, active: true,
+const who = (id, name, more = {}) => ({ id, name, owner: false, admin: false, active: true, disarm: "no",
                                         can_sign_in: true, revision: "r-" + id, pin: null, ...more });
 const press = async (id) => { (elements[id].onclick || elements[id].listeners.click)(); await settle(); };
 const row = (i) => elements.peoplelist.children[i].children;
@@ -487,17 +487,18 @@ run(async () => {
   const schedule = { days: [1, 2], start_min: 540, end_min: 1440, start_date: null, end_date: "2027-02-01" };
   const list = { known: true, removing: [{ name: "Old" }],
     others: [{ id: "user_7", name: "<b>Guest</b>", guard_owner: false, state: "active" }],
-    people: [who("o", "Tina", { owner: true, pin: pin({ guard_owner: true }) }),
+    people: [who("o", "Tina", { owner: true, disarm: "yes", pin: pin({ guard_owner: true }) }),
              who("jo", "<b>Jo</b>", { active: false, pin: pin({ state: "changing", schedule }) }),
-             who("sam", "Sam")] };
+             who("sam", "Sam"), who("cat", "Cat", { can_sign_in: false, disarm: null })] };
   server.answers["people/list"] = list;
   await loadPeople();
   assert.strictEqual(elements.people.hidden, false);
-  assert.strictEqual(row(0)[0], "Tina (owner): PIN works ");
-  assert.strictEqual(row(1)[0], "<b>Jo</b>: the old PIN may still work; deactivated in Home Assistant; "
+  assert.strictEqual(row(0)[0], "Tina (owner): PIN works; may disarm from Home Assistant ");
+  assert.strictEqual(row(1)[0], "<b>Jo</b>: the old PIN may still work; may not disarm from Home Assistant; deactivated in Home Assistant; "
     + "Mon, Tue 09:00 to 00:00, until 2027-02-01 ");
-  assert.strictEqual(row(2)[0], "Sam: no PIN ");
-  assert.match(elements.peoplelist.children[3].textContent, /^Old: removed, but the PIN may still work/);
+  assert.strictEqual(row(2)[0], "Sam: no PIN; may not disarm from Home Assistant ");
+  assert.strictEqual(row(3)[0], "Cat: no PIN ");
+  assert.match(elements.peoplelist.children[4].textContent, /^Old: removed, but the PIN may still work/);
   const before = elements.peoplelist.children;
   await loadPeople();
   assert.strictEqual(elements.peoplelist.children, before);  // unchanged rows keep the focus
@@ -536,6 +537,16 @@ run(async () => {
   await press("personclose");
   assert.strictEqual(elements.personpin.value, "");
 
+  // the right to disarm alone, for somebody without a PIN; nobody signs in as Cat
+  row(2)[1].listeners.click();
+  assert.strictEqual(elements.persondisarm.value, "no");
+  elements.persondisarm.value = "pin";
+  server.answers["people/set"] = (params) => { sent = params; return list; };
+  await press("personsave");
+  assert.deepStrictEqual(sent, { id: "sam", revision: "r-sam", values: { disarm: "pin" } });
+  row(3)[1].listeners.click();
+  assert.strictEqual(elements.personright.hidden, true);
+
   // removing takes two presses
   row(1)[1].listeners.click();
   server.answers["people/clear"] = list;
@@ -546,7 +557,7 @@ run(async () => {
 
   // a user from before
   const [, select, connect, remove] = elements.peopleothers.children[0].children;
-  assert.deepStrictEqual(select.children.map((o) => o.value), ["", "sam"]);
+  assert.deepStrictEqual(select.children.map((o) => o.value), ["", "sam", "cat"]);
   server.answers["people/connect"] = server.answers["people/remove_other"] = list;
   connect.listeners.click(); await settle();
   assert.deepStrictEqual(calls("people/connect"), []);

@@ -21,6 +21,7 @@ from .arm_decision import ArmState, Request
 log = logging.getLogger("sac.guard_api")
 SUPERVISOR_INFO_URL = "http://supervisor/info"
 SYNC_TIMEOUT_S = 120.0
+COMMAND_TIMEOUT_S = 55.0  # upstream may wait, resend and wait again (50 s); the integration waits 60 s
 LOCK_DISARM_TIMEOUT_S = 25.0  # up to 10 s for the command lock, then 9 s for the Guard
 
 
@@ -88,6 +89,29 @@ class GuardApi:
     def status(self) -> dict:
         result = self._call("GET", "/api/v1/status")
         return result if isinstance(result, dict) else {}
+
+    def command(self, name: str, body: dict) -> dict:
+        """Arm or disarm. The Guard's answer, also a refusal; `detail` says what is known."""
+        data = json.dumps(body).encode()
+        req = urllib.request.Request(f"{self._base}/api/v1/command/{name}", data=data, method="POST")
+        req.add_header("Authorization", f"Bearer {self._token()}")
+        req.add_header("Content-Type", "application/json")
+        detail = "no_answer"  # it may have been sent
+        try:
+            try:
+                with urllib.request.urlopen(req, timeout=COMMAND_TIMEOUT_S) as resp:
+                    answer = json.loads(resp.read())
+            except urllib.error.HTTPError as err:
+                with err:
+                    answer = json.loads(err.read())
+            if isinstance(answer, dict):
+                return answer
+        except urllib.error.URLError as err:
+            if isinstance(err.reason, ConnectionRefusedError):
+                detail = "send_failed"
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        return {"ok": False, "outcome": "FAILED", "detail": detail}
 
     def arm_state(self) -> ArmState:
         return _parse_arm_state(self._call("GET", "/sac/v1/arm-state"))

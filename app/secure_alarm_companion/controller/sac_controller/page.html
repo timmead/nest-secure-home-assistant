@@ -84,7 +84,7 @@
 </div>
 <div id="people" class="panel" role="group" aria-labelledby="peopletitle" hidden>
   <strong id="peopletitle">People</strong>
-  <span class="note">Everyone in Home Assistant can have a PIN for the Guard's keypad. Add, rename or delete people in Home Assistant, under Settings, People. Deleting someone there also removes their PIN.</span>
+  <span class="note">Everyone in Home Assistant can have a PIN for the Guard's keypad. Add, rename or delete people in Home Assistant, under Settings, People. Deleting someone there also removes their PIN. For everyone with a login you can also choose whether they may disarm from Home Assistant, that is from a dashboard or the phone. This does not change what a PIN does at the keypad.</span>
   <div id="peoplelist"></div>
   <div id="personedit" class="panel" role="group" aria-labelledby="personname" hidden>
     <strong id="personname"></strong>
@@ -92,6 +92,11 @@
       autocomplete="off" autocorrect="off" spellcheck="false"
       data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
     <button id="personsuggest" type="button">Suggest a PIN</button>
+    <div id="personright"><label>Disarm from Home Assistant <select id="persondisarm">
+      <option value="no">No</option>
+      <option value="pin">With a PIN</option>
+      <option value="yes">Yes, without a PIN</option>
+    </select></label></div>
     <div id="personlimits">
       <label><input id="personenabled" type="checkbox"> PIN works</label>
       <label><input id="personscheduled" type="checkbox"> Only at certain times</label>
@@ -406,6 +411,8 @@ $("optionsave").addEventListener("click", saveOptions);
 // The people of Home Assistant and their PINs.
 const PIN_STATES = { active: "PIN works", off: "PIN is off", not_yet_active: "PIN does not work yet",
   changing: "the old PIN may still work" };
+const RIGHTS = { no: "may not disarm from Home Assistant", pin: "may disarm from Home Assistant with a PIN",
+  yes: "may disarm from Home Assistant" };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const dayBoxes = DAYS.map((name) => {
   const box = element("input", { type: "checkbox" });
@@ -425,8 +432,9 @@ function scheduleText(s) {
 }
 function personText(p) {
   const parts = [p.owner ? `${p.name} (owner)` : p.name];
-  if (!p.pin) return `${parts[0]}: no PIN`;
-  parts.push(PIN_STATES[p.pin.state] || p.pin.state);
+  parts.push(p.pin ? PIN_STATES[p.pin.state] || p.pin.state : "no PIN");
+  if (p.disarm) parts.push(RIGHTS[p.disarm]);
+  if (!p.pin) return `${parts[0]}: ${parts.slice(1).join("; ")}`;
   if (!p.active) parts.push("deactivated in Home Assistant");
   if (p.pin.schedule) parts.push(scheduleText(p.pin.schedule));
   if (p.pin.viewed) {
@@ -471,7 +479,7 @@ function renderPeople(data) {
   peopleShown = shown;
   $("peoplelist").replaceChildren(...data.people.map((p) => {
     const row = element("div", {});
-    const edit = element("button", { type: "button", textContent: p.pin ? "Edit" : "Give a PIN" });
+    const edit = element("button", { type: "button", textContent: p.pin || p.disarm ? "Edit" : "Give a PIN" });
     edit.addEventListener("click", () => editPerson(p));
     row.append(`${personText(p)} `, edit);
     return row;
@@ -490,6 +498,8 @@ function editPerson(p) {
   $("personname").textContent = p.name;
   $("personpin").value = "";
   const has = !!p.pin, s = p.pin && p.pin.schedule;
+  $("personright").hidden = !p.disarm;  // nobody signs in as this person
+  $("persondisarm").value = p.disarm || "no";
   $("personlimits").hidden = has && p.pin.guard_owner;  // the owner's PIN always works
   $("personenabled").checked = !has || p.pin.enabled;
   $("personscheduled").checked = !!s;
@@ -531,7 +541,10 @@ async function changePeople(name, params) {
 function savePerson() {
   const values = {}, pin = $("personpin").value.trim();
   if (pin) values.pin = pin;
-  if (!$("personlimits").hidden) {
+  if (editing.disarm && $("persondisarm").value !== editing.disarm) values.disarm = $("persondisarm").value;
+  // Without a PIN there is nothing to limit, so the right can be saved alone.
+  const limits = editing.pin || pin || $("personscheduled").checked || !values.disarm;
+  if (limits && !$("personlimits").hidden) {
     values.enabled = $("personenabled").checked;
     values.schedule = personSchedule();
   }

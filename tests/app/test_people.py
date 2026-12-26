@@ -69,7 +69,9 @@ def world(layout):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     api = GuardApi(f"http://127.0.0.1:{server.server_address[1]}", lambda: ctx.token)
     api.create_user("Household", OWNER_PIN, "Owner")
-    yield World(layout, api)
+    home = World(layout, api)
+    home.server_module = api_launcher.sys.modules[type(ctx).__module__]
+    yield home
     ctx.stop()
     server.shutdown()
     server.server_close()
@@ -293,7 +295,7 @@ def test_a_change_that_fails_is_not_shown_as_made(home, monkeypatch):
 def test_a_damaged_record(home):
     home.layout.people_file.write_text('{"links": 3}')
     home.restart()
-    assert home.people.state() == {"digest": None, "relink": True}
+    assert home.people.state() == {"digest": None, "relink": True, "rights": {}}
     home.sync(*EVERYONE)
     assert set(home.on_guard()) == {"Tina", "Jo", "Cleaner"}
     assert {o["name"] for o in home.people.list()["others"]} == {"Jo", "Cleaner"}

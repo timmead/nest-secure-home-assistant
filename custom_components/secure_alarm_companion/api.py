@@ -184,6 +184,23 @@ class SacClient:
     async def disarm(self, pin: str) -> dict:
         return await self._command("disarm", {"pin": pin})
 
+    async def disarm_as(self, user_id: str, admin: bool, pin: str | None) -> dict:
+        """Disarm for this Home Assistant user, if the app finds that they may."""
+        return await self._command_as("alarm/disarm", user_id, {"admin": admin}, pin)
+
+    async def arm_as(self, user_id: str, admin: bool, mode: str, pin: str | None) -> dict:
+        return await self._command_as("alarm/arm", user_id, {"admin": admin, "mode": mode}, pin)
+
+    async def _command_as(self, name: str, user_id: str, params: dict, pin: str | None) -> dict:
+        if self._controller_url is None:
+            raise SacTooOldError("No controller port configured")
+        answer = await self.command(name, {**params, **({"pin": pin} if pin else {})}, user_id=user_id,
+                                    timeout=COMMAND_TIMEOUT)
+        if answer.get("ok"):
+            return answer
+        raise SacCommandError(str(answer.get("outcome") or "FAILED"), str(answer.get("message") or ""),
+                              answer.get("detail"))
+
     async def panic(self) -> dict:
         return await self._command("panic", {"action": "TRIGGER"})
 
@@ -195,13 +212,14 @@ class SacClient:
             raise SacConnectionError(f"Unexpected controller response ({status})")
         return payload
 
-    async def command(self, name: str, params: dict, *, user_id: str | None = None) -> dict:
+    async def command(self, name: str, params: dict, *, user_id: str | None = None,
+                      timeout: aiohttp.ClientTimeout = REQUEST_TIMEOUT) -> dict:
         """Run one of the controller's commands, for this Home Assistant user."""
         if self._controller_url is None:
             raise SacConnectionError("No controller port configured")
         url = self._controller_url + PATHS["controller_command"].format(name=name)
         status, payload = await self._request(
-            "POST", url, body=params, headers={"X-Remote-User-Id": user_id} if user_id else None)
+            "POST", url, body=params, timeout=timeout, headers={"X-Remote-User-Id": user_id} if user_id else None)
         payload = payload if isinstance(payload, dict) else {}
         if status == 200 and isinstance(payload.get("result"), dict):
             return payload["result"]

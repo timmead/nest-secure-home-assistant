@@ -28,6 +28,7 @@ log = logging.getLogger("sac.people")
 ROLE = "Family"
 SERVICE_USER = ("Home Assistant", "Service")  # the integration's own (its service_user.py)
 NO_PIN = "none"        # the revision of a person without a PIN
+RIGHTS = ("no", "pin", "yes")  # to disarm from Home Assistant: never, with a PIN, without one
 NAME_MAX = 32          # upstream cuts names here
 VIEWS_MAX = 200
 SUGGESTED_DIGITS = 6
@@ -133,7 +134,7 @@ def _now_called(rec: dict, key: str) -> Optional[str]:
 
 def _fresh() -> dict:
     return {"digest": None, "directory": None, "persons_known": False, "links": {}, "relink": False,
-            "views": []}
+            "views": [], "rights": {}}
 
 
 class People:
@@ -158,6 +159,8 @@ class People:
             data = None
         try:
             rec = {k: data[k] for k in fresh}
+            if not all(r in RIGHTS for r in rec["rights"].values()):
+                raise ValueError
             for link in rec["links"].values():
                 if not (isinstance(link["id"], str) and isinstance(link["names"], list)
                         and type(link["enabled"]) is bool and isinstance(link["revision"], str)):
@@ -212,6 +215,7 @@ class People:
                 log.warning("Home Assistant has none of its former users; no PIN was removed")
                 changes = {"links": {k: v for k, v in self._rec["links"].items() if k in directory},
                            "relink": True}
+            changes["rights"] = {k: v for k, v in self._rec["rights"].items() if k in directory}
             self._commit(directory=directory, persons_known=persons_known, digest=digest, **changes)
             self._behind = True
             self._try_catch_up()
@@ -294,17 +298,44 @@ class People:
             if err.status != 404:
                 raise
 
+    # -- who may do what, for alarm.py --
+
+    def guard_ready(self) -> bool:
+        return self._ready()
+
+    def right(self, user_id: str, admin: bool) -> str:
+        """What an administrator chose; otherwise only administrators may disarm."""
+        return self._rec["rights"].get(f"user:{user_id}") or ("yes" if admin else "no")
+
+    def pins_to_act(self, user_id: str) -> tuple[Optional[str], Optional[str]]:
+        """The PINs whose owners the Guard can record: the person's own, and Home Assistant's.
+        Never return them to a client."""
+        rec, users = self._rec, self._users()
+        links = {_now_called(rec, key): link for key, link in rec["links"].items()} if rec["directory"] else {}
+        user = _match(links.get(f"user:{user_id}"), users)
+        own = user["pin"] if user else None
+        if user and self._delivery().get((user["id"], user["name"])) in (None, "not_yet_active"):
+            # The Guard may not know this person yet. A PIN with limits stays the one to use:
+            # upstream checks them, and Home Assistant's PIN would get around them.
+            if user.get("user_enabled", True) and not _shown_schedule(user):
+                own = None
+        return own, next((u["pin"] for u in users if _is_service(u)), None)
+
+    def _delivery(self) -> dict[tuple, str]:
+        return {(d["id"], d["name"]): d["state"] for d in self._outbox.status()["users"]}
+
     # -- for administrators --
 
     def state(self) -> dict:
         """For the integration. No names."""
         return {"digest": self._rec["digest"],
-                "relink": bool(self._rec["relink"] and self._others(self._users()))}
+                "relink": bool(self._rec["relink"] and self._others(self._users())),
+                "rights": {k.removeprefix("user:"): v for k, v in self._rec["rights"].items()}}
 
     def list(self) -> dict:
         rec, users = self._rec, self._users()
         delivery = self._outbox.status()["users"]
-        states = {(d["id"], d["name"]): d["state"] for d in delivery}
+        states = self._delivery()
 
         def state(user: dict) -> str:
             return states.get((user["id"], user["name"]), "not_yet_active")
@@ -319,7 +350,8 @@ class People:
             people.append({
                 "id": key, "name": person["name"], "owner": person["owner"], "admin": person["admin"],
                 "active": person["active"], "can_sign_in": key.startswith("user:"),
-                "revision": link["revision"] if user else NO_PIN,
+                "revision": self._revision(key, link if user else None),
+                "disarm": self.right(key[5:], person["admin"]) if key.startswith("user:") else None,
                 "pin": None if user is None else {
                     "state": state(user), "enabled": link["enabled"], "guard_owner": user.get("dict_key") == 1,
                     "schedule": _shown_schedule(user), "in_schedule": bool(user.get("schedule_active", True)),
@@ -348,6 +380,9 @@ class People:
         link = self._rec["links"].get(key)
         return person, link, _match(link, self._users())
 
+    def _revision(self, key: str, link: Optional[dict]) -> str:
+        return f'{link["revision"] if link else NO_PIN}.{self._rec["rights"].get(key, "default")}'
+
     def _done(self) -> dict:
         """After a change: everything else that follows from it, then the new list."""
         self._behind = True
@@ -355,7 +390,7 @@ class People:
         return self.list()
 
     def set(self, id: str, revision: str, values: dict) -> dict:
-        if not set(values) <= {"pin", "enabled", "schedule"}:
+        if not set(values) <= {"pin", "enabled", "schedule", "disarm"}:
             raise InvalidRequest("There is a value this app does not have", field="values")
         body: dict[str, Any] = {}
         if "pin" in values:
@@ -366,11 +401,16 @@ class People:
             body["schedule"] = _schedule(values["schedule"])
         if type(values.get("enabled", True)) is not bool:
             raise InvalidRequest("enabled must be true or false", field="enabled")
+        if "disarm" in values and values["disarm"] not in RIGHTS:
+            raise InvalidRequest("disarm must be no, pin or yes", field="disarm")
+        if "disarm" in values and not id.startswith("user:"):
+            raise InvalidRequest("Somebody without a login cannot disarm from Home Assistant", field="disarm")
+        about_pin = bool(set(values) - {"disarm"})
         with self._lock:
             person, link, user = self._find(id)
-            if revision != (link["revision"] if user else NO_PIN):
+            if revision != self._revision(id, link if user else None):
                 raise Conflict("This was changed in the meantime. Check it and save again.")
-            if user is None and "pin" not in body:
+            if user is None and "pin" not in body and values.keys() != {"disarm"}:
                 raise InvalidRequest("Enter a PIN", field="pin")
             if user and user.get("dict_key") == 1 and (
                     values.get("enabled") is False or body.get("schedule", {}).get("mode") == "scheduled"):
@@ -378,11 +418,20 @@ class People:
             if "pin" in body and any(u.get("pin") == body["pin"] for u in self._users()
                                      if not user or u["id"] != user["id"]):
                 raise PinNotUnique("This PIN cannot be used. Choose another one.", field="pin")
-            if user is None:
+            if user is None and about_pin:
                 self._create(id, person, body, values.get("enabled", True))
-            elif values:
+            elif about_pin:
                 self._change(id, person, link, user, body, values)
+            if "disarm" in values:
+                self._set_right(id, values["disarm"], person["admin"])
             return self._done()
+
+    def _set_right(self, key: str, right: str, admin: bool) -> None:
+        rights = {k: v for k, v in self._rec["rights"].items() if k != key}
+        # The usual choice is not saved, so that an administrator who stops being one loses it.
+        if right != ("yes" if admin else "no"):
+            rights[key] = right
+        self._commit(rights=rights)
 
     def _create(self, key: str, person: dict, body: dict, enabled: bool) -> None:
         name = guard_name(person["name"])

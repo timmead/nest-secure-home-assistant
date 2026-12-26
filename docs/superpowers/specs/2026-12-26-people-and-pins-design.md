@@ -150,15 +150,24 @@ In the integration, for the phone's commands *and* for the existing alarm panel.
 1. The phone sends `disarm` without a PIN.
 2. The integration takes the user from the connection and passes its ID to the app.
 3. The app checks the right, that the user is active and on the Guard, and the schedule.
-4. It sends the disarm with that user's Guard ID. The Guard's command carries a user and no PIN, so its history shows who it was.
+4. It sends the disarm through upstream's own route, with the PIN that the app already has for that user. The Guard's command carries the user and no PIN, so its history shows who it was.
 
-A user who has the right but no PIN is not on the Guard. Their disarm is sent as "Home Assistant", and the app's own history adds the name.
+A user who has the right but no PIN is not on the Guard. Their disarm is sent as "Home Assistant". The app does not record the name yet. If actions without a code are turned off, there is no such user, and they are asked for a PIN.
 
 Errors: `not_allowed`, `pin_required`, `pin_disabled`, `outside_schedule`. The phone asks for Face ID before a disarm by default. Home Assistant cannot check that this happened, so it protects against a borrowed phone and not against a stolen login.
 
 Arming uses the same path. If *Ask for a PIN to arm* is on, *Yes* counts as the PIN.
 
-**It uses the same command lock, retry and late-arm rules as today,** through a new local route in the Guard API process. `lock_disarm.py` belongs to the lock-link stream and is not changed.
+**It uses the same command lock, retry and late-arm rules as today.** The first plan was a new route in the Guard API process. Going through upstream's route with the saved PIN needs none, and upstream also checks the schedule and a turned-off PIN at that moment. One effect: after five wrong PINs, disarming without a PIN is locked for 15 minutes too.
+
+**As built in step F:**
+
+- The decision is made in the app (`alarm.py`). The integration only passes on who asks. If the app cannot be reached, nothing is sent another way. An app from before 0.9.0 keeps the old behaviour.
+- A code that Home Assistant fills in by itself (the panel's *default code*) does not count as typed.
+- Home Assistant's own accounts are treated like automations: add-ons, and Nabu Casa's voice assistants.
+- Arming is open to everyone. If the user's own PIN is off or outside its schedule, the Guard records "Home Assistant".
+- If *Ask for a PIN to arm* is on, Home Assistant's panel itself asks everyone for a code. Only the phone lets a user with *Yes* arm without one.
+- Open, for a check on the real Guard: whether arming during the entry delay or an alarm silences it. If it does, arming would be a way around the right to disarm.
 
 ## 7. Delivery and commands
 

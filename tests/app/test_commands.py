@@ -57,7 +57,7 @@ def fake():
 @pytest.fixture
 def commands(layout, fake):
     return Commands(controller=fake, enrolment=fake, setup=fake, outbox=fake, options=fake, jobs=Jobs(layout),
-                    people=FakePeople())
+                    people=FakePeople(), alarm=FakePeople())
 
 
 @pytest.mark.parametrize("state,checks,step", [

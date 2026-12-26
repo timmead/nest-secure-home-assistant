@@ -127,7 +127,7 @@ def test_the_commands_are_the_same_everywhere():
     class Anything:
         def __getattr__(self, name):
             return None
-    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people")}
+    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "alarm")}
     table = {name: c for name, c in Commands(**parts).table.items() if not c.internal}
     assert set(table) == set(FORWARDED)
     for name, command in table.items():
@@ -216,8 +216,6 @@ async def test_a_day_of_use(hass, client, app_sim, caplog):
     wrong = await client.call("disarm", {"pin": WRONG_PIN})
     examples.take("error_pin", "Error", wrong)
     assert wrong["code"] == "pin_invalid"
-    missing = await client.call("disarm")
-    assert (missing["code"], missing["field"]) == ("invalid", "pin")
     assert (await client.call("disarm", {"pin": OWNER_PIN}))["result"] == "confirmed"
     await client.until(lambda s: s["guard"]["phase"] == "disarmed")
     examples.check()
@@ -243,6 +241,12 @@ async def test_people(hass, hass_admin_user, client, app_sim, caplog):
     listed = await until_people(client, lambda p: all(x["pin"]["state"] in ("active", "off") for x in p["people"]
                                                       if x["pin"]))
     examples.take("people", "People", with_fixed_ids(listed))
+    row = next(p for p in listed["people"] if p["owner"])
+    for right, code in (("no", "not_allowed"), ("pin", "pin_required")):
+        listed = await client.call("people/set", {"id": row["id"], "revision": row["revision"], "values": {"disarm": right}})
+        row = next(p for p in listed["people"] if p["owner"])
+        examples.take(f"error_{code}", "Error", await client.call("disarm"))
+        assert examples.taken[f"error_{code}"]["value"]["code"] == code
     no_secrets(client, caplog, app_sim, JO_PIN, OWNER_PIN)
 
     assert await client.call("people/view_pin", {"id": key}) == {"pin": JO_PIN}

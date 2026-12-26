@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import discovery, guard_logs, host_address, staging
+from .alarm import Alarm
 from .arm_history import ArmHistory
 from .commands import Commands
 from .controller import Controller
@@ -162,7 +163,9 @@ def main() -> int:
         setup=FinishSetup(layout, GuardApi(GUARD_API_URL, token), jobs, hardware,
                           timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox),
         options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None),
-        people=people)
+        people=people,
+        alarm=Alarm(GuardApi(GUARD_API_URL, token), people,
+                    read_settings=partial(_read_json, layout.settings_file)))
     try:
         lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
     except Exception as err:  # the rest of the app works without it

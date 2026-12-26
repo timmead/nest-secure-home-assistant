@@ -1,4 +1,5 @@
 """Home Assistant's users decide who has a PIN on the Guard."""
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -40,7 +41,6 @@ class Home:
         return await self.entry.runtime_data.client.command("people/list", {})
 
     async def until(self, predicate):
-        import asyncio
         for _ in range(100):
             await self.hass.async_block_till_done()
             listed = await self.listed()
@@ -57,6 +57,15 @@ class Home:
         await self.entry.runtime_data.client.command(
             "people/set", {"id": person["id"], "revision": person["revision"], "values": {"pin": pin}})
 
+    async def on_guard(self, predicate):
+        """Until it holds: the list from the app is there a moment before the Guard's users follow."""
+        for _ in range(100):
+            users = await self.guard_users()
+            if predicate(users):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError(sorted(users))
+
     async def guard_users(self):
         return {u["name"]: u for u in await self.entry.runtime_data.client.get_users()}
 
@@ -64,16 +73,16 @@ class Home:
 async def test_a_user_from_start_to_end(hass, home):
     jo = await hass.auth.async_create_user("Jo", group_ids=["system-users"])
     await home.give_pin(await home.until_named("Jo"))
-    assert "Jo" in await home.guard_users()
+    await home.on_guard(lambda u: "Jo" in u)
     await hass.auth.async_update_user(jo, name="Joanna")
     await home.until_named("Joanna")
-    assert "Joanna" in await home.guard_users()
+    await home.on_guard(lambda u: "Joanna" in u)
     await hass.auth.async_update_user(jo, is_active=False)
     await home.until(lambda p: any(not x["active"] for x in p["people"]))
-    assert (await home.guard_users())["Joanna"]["enabled"] is False
+    await home.on_guard(lambda u: u["Joanna"]["enabled"] is False)
     await hass.auth.async_remove_user(jo)
     await home.until(lambda p: all(x["name"] != "Joanna" for x in p["people"]))
-    assert "Joanna" not in await home.guard_users()
+    await home.on_guard(lambda u: "Joanna" not in u)
 
 
 async def test_a_person_without_a_login(hass, home):
@@ -83,7 +92,7 @@ async def test_a_person_without_a_login(hass, home):
     await home.give_pin(row)
     await home.persons.async_delete_item(item["id"])
     await home.until(lambda p: all(x["name"] != "Cleaner" for x in p["people"]))
-    assert "Cleaner" not in await home.guard_users()
+    await home.on_guard(lambda u: "Cleaner" not in u)
 
 
 async def test_a_person_who_gets_a_login_keeps_the_pin(hass, home):
@@ -109,9 +118,9 @@ async def test_changes_made_while_the_app_was_away(hass, home):
     with patch.object(SacClient, "command", away), patch.object(people, "RETRY_S", 0.05):
         await hass.auth.async_remove_user(jo)
         await hass.async_block_till_done()
-        assert "Jo" in await home.guard_users()
+        await home.on_guard(lambda u: "Jo" in u)
     await home.until(lambda p: all(x["name"] != "Jo" for x in p["people"]))
-    assert "Jo" not in await home.guard_users()
+    await home.on_guard(lambda u: "Jo" not in u)
 
 
 async def test_nothing_is_sent_before_home_assistant_has_started(hass, app_sim, hass_admin_user):
@@ -142,8 +151,8 @@ async def test_the_repair_issue(hass, relink, hass_admin_user):
         sent.append(params["digest"])
     digest = (await people.async_people(hass))["digest"]
     app = SimpleNamespace(last_update_success=True, document={"people": {"digest": digest, "relink": relink}})
-    sync = people.PeopleSync(hass, make_entry(SimpleNamespace(host="x", port=1, token="t", controller_port=2)),
-                             SimpleNamespace(command=command), app)
+    sync = people.PeopleSync(hass, make_entry(SimpleNamespace(host="x", port=1, token="t", controller_port=2),
+                                              disarm_right_told=True), SimpleNamespace(command=command), app)
     await sync._send_if_needed()
     assert bool(ir.async_get(hass).async_get_issue(DOMAIN, people.RELINK_ISSUE)) is relink and sent == []
     app.document = {}  # an app from before

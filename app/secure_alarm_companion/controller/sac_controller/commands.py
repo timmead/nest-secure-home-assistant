@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, NamedTuple, Optional
 
+from .alarm import Alarm
 from .controller import InvalidRequest, ProvisionError
 from .guard_options import GuardOptions
 from .jobs import Jobs
@@ -36,7 +37,7 @@ _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or f
 
 class Commands:
     def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions,
-                 people: People):
+                 people: People, alarm: Alarm):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
         self._options, self._people = options, people
         self.table: dict[str, Command] = {
@@ -60,6 +61,8 @@ class Commands:
             "people/remove_other": Command(people.remove_other, {"guard_user": str}),
             "people/sync": Command(people.sync, {"people": list, "persons_known": bool, "digest": str},
                                    internal=True),
+            "alarm/arm": Command(alarm.arm, {"mode": str, "admin": bool}, {"pin": str}, caller=True, internal=True),
+            "alarm/disarm": Command(alarm.disarm, {"admin": bool}, {"pin": str}, caller=True, internal=True),
         }
 
     def run(self, name: str, params: Any, caller: Optional[str] = None) -> dict:

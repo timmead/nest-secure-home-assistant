@@ -1,0 +1,7 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "not_allowed",
+    "message": "An administrator has not allowed you to disarm"
+  }
+}

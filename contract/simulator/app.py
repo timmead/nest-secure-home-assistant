@@ -85,6 +85,7 @@ class AppSimulator:
 
     def start(self) -> None:
         from sac_controller import api_launcher
+        from sac_controller.alarm import Alarm
         from sac_controller.commands import Commands
         from sac_controller.controller import Controller
         from sac_controller.enrolment import Enrolment
@@ -132,7 +133,8 @@ class AppSimulator:
             enrolment=Enrolment(layout, jobs, hardware, run_child=self._enrol_child),
             setup=FinishSetup(layout, api, jobs, hardware, timezone=lambda: "UTC", outbox=outbox, sleep=quick),
             options=GuardOptions(api, ready=lambda: ready_target(layout) is not None),
-            people=self._people)
+            people=self._people,
+            alarm=Alarm(api, self._people, read_settings=partial(_read_json, layout.settings_file)))
         self._server = make_server(
             self._controller, host="127.0.0.1", port=self._ports[1], token_reader=lambda: self.token,
             commands=commands, outbox=outbox,

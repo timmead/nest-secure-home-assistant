@@ -4,6 +4,8 @@ Release notes for the Home Assistant integration (`custom_components/secure_alar
 
 ## 0.3.0
 
+- **Changes who can disarm.** With app 0.9.0, only administrators can disarm from a dashboard, a script or the phone, until you allow others in the app under *People*. After the update, Home Assistant lists under *Repairs* who can no longer disarm. Automations are not checked, and neither are Apple Home through Home Assistant's HomeKit bridge and Home Assistant's own accounts, such as add-ons and Nabu Casa's voice assistants.
+- Changed: the Guard's history now names the person who armed or disarmed without a code, if they have a PIN. It said "Home Assistant" for everyone.
 - New: tells the app who exists in Home Assistant, so that a PIN belongs to a Home Assistant user. Deleting or deactivating the user also stops their PIN at the Guard's keypad. This needs app 0.9.0.
 - New: a repair issue appears if none of the people with a PIN exist any more, for example after a new installation. No PIN is removed in that case.
 - New: commands for the iOS app to manage people and their PINs, for administrators only.

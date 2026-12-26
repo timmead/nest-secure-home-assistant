@@ -116,7 +116,8 @@ def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = N
     }
 
 
-def detects_snapshot(*, open: bool = True, motion: bool = True, tamper: bool = False) -> dict:
+def detects_snapshot(*, open: bool = True, motion: bool = True, tamper: bool = False,
+                     settings: dict | None = None) -> dict:
     now = utc_now()
     for marker in (_DETECT_OPEN, _DETECT_TAMPER_CLEAR):
         assert DETECT_NOTIFY_HEX.count(marker) == 1, marker
@@ -134,6 +135,7 @@ def detects_snapshot(*, open: bool = True, motion: bool = True, tamper: bool = F
                 "last_notify_utc": now,
                 "counter_sub_confirmed": True,
                 "settings_ack_code": "0x0000",
+                **(settings or {}),
                 "initial_notifys": [{"seq": 1, "ts_utc": now if motion else OLD_UTC,
                                      "hex": notify}],
                 "recent_deltas": [],

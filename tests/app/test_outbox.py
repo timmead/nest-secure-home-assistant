@@ -425,3 +425,27 @@ def test_refresh_shows_a_save_at_once(settled):
     assert settled.box.status()["state"] == "delivered"
     settled.box.refresh()
     assert settled.box.status()["state"] == "pending"
+
+
+DETECT = {"node_id": "18b4300000000aaa", "fixture_label": "Door"}
+
+
+def test_detects_have_their_own_file_and_status(world):
+    path = world.layout.detect_settings_file
+    world.settings["detects"] = [DETECT]
+    world.hold = ("guard_offline", "guard_offline")
+    world.run()  # not even the Guard is needed
+    first = json.loads(path.read_text())
+    assert first["detects"] == [DETECT] and "424242" not in path.read_text()
+    assert world.box.status()["detects"] == [
+        {"id": DETECT["node_id"], "name": "Door", "state": "pending", "reason": "detect_offline"}]
+    world.box.retry_now()  # nothing was refused, so nothing is sent again
+    assert json.loads(path.read_text()) == first
+    world.layout.state_dir.mkdir(parents=True, exist_ok=True)
+    world.layout.detects_state_file.write_text(json.dumps(
+        {"detects": {DETECT["node_id"]: {"sac_settings_refused": first["version"]}}}))
+    world.box.retry_now()
+    second = json.loads(path.read_text())
+    assert second["version"] > first["version"]
+    world.box.resend_all()
+    assert json.loads(path.read_text())["version"] > second["version"]

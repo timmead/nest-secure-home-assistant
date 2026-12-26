@@ -1,0 +1,402 @@
+# Send Detects their settings from a file of their own, and record the outcome.
+#
+# The Guard's settings file exists only while a push runs, because its presence
+# starts one. So a Detect that connected at any other time got no settings, and
+# after a gateway restart it was not even on the list of allowed nodes.
+# This patch:
+#  - reads the Detect list and the Detects' settings from
+#    $SAC_DETECT_SETTINGS_PATH (unset: the Guard's file, as upstream does), when
+#    that file changes and whenever a Detect subscribes. The Guard's file no
+#    longer affects Detects, and the Detects' file never reaches the Guard;
+#  - records per Detect, by the file's "version", what was sent, acknowledged
+#    and refused: sac_settings_sent/_acked/_refused in detects-wdm-state.json.
+#    An answer to an older push is not taken for one to the newest;
+#  - sends the settings again after the subscription when the initial notify was
+#    not acknowledged (upstream did not), with the app keys if they were missing;
+#  - counts Detect data versions apart from the Guard's, because the app waits
+#    for the answer to the exact version of a Guard push.
+# The order on connecting is still upstream's: settings, then SubscribeResponse.
+#
+# Apply in /build (paths are owner-service/...), after 0001 and 0004.
+#
+# Copyright (c) 2026 Secure Alarm Companion contributors
+# Licensed under the Apache License, Version 2.0. Derived from
+# nest-secure-resurrection (server/owner-service/wyse_owner_service_v2.cpp).
+# See NOTICE.
+#
+diff --git a/owner-service/wyse_owner_service_v2.cpp b/owner-service/wyse_owner_service_v2.cpp
+index 75f6d9f..b4e28dd 100644
+--- a/owner-service/wyse_owner_service_v2.cpp
++++ b/owner-service/wyse_owner_service_v2.cpp
+@@ -575,6 +575,13 @@ struct DetectWdmState {
+     uint32_t lastSettingsAckProfile = 0;
+     uint16_t lastSettingsAckCode = 0;
+     bool pendingSettingsPush = false;
++    // Settings delivery, by the "version" of the Detect settings file.
++    uint64_t settingsSent = 0;
++    uint64_t settingsAcked = 0;
++    uint64_t settingsRefused = 0;
++    bool keysAcked = false;             // the app keys, in this subscription
++    ExchangeContext *pushEc = NULL;     // the newest push; an answer to an older one says nothing about it
++    bool pushHasKeys = false;
+ };
+ 
+ static std::map<uint64_t, DetectWdmState> gDetects;
+@@ -699,6 +706,8 @@ static PendingDetectSub gPendingDetectSub;
+ 
+ static PendingInboundSub gPendingInboundSub;
+ static SettingsFileStamp gLastSettingsStamp;
++static SettingsFileStamp gLastDetectSettingsStamp;
++static uint64_t gDetectDataVersion = 1ULL;
+ static uint64_t gSettingsDataVersion = 1ULL;
+ 
+ static const uint32_t kGuardLiveTraits[] = {
+@@ -1000,6 +1009,9 @@ static void WriteDetectsWdmStateJson()
+         fprintf(f, "      \"counter_sub_confirmed\": %s,\n", d.counterSubConfirmed ? "true" : "false");
+         fprintf(f, "      \"settings_ack_profile\": \"0x%08x\",\n", d.lastSettingsAckProfile);
+         fprintf(f, "      \"settings_ack_code\": \"0x%04x\",\n", static_cast<unsigned>(d.lastSettingsAckCode));
++        fprintf(f, "      \"sac_settings_sent\": %llu,\n", static_cast<unsigned long long>(d.settingsSent));
++        fprintf(f, "      \"sac_settings_acked\": %llu,\n", static_cast<unsigned long long>(d.settingsAcked));
++        fprintf(f, "      \"sac_settings_refused\": %llu,\n", static_cast<unsigned long long>(d.settingsRefused));
+         fprintf(f, "      \"subscribe_req_hex\": \"%s\",\n", d.subscribeReqHex.c_str());
+         fprintf(f, "      \"initial_notifys\": ");
+         WritePacketArrayJson(f, d.initialNotifys);
+@@ -1026,6 +1038,16 @@ static std::string GetGuardSettingsPath()
+     return std::string("/accounts/guard-settings.json");
+ }
+ 
++// The settings for Detects, and the list of Detects allowed to connect. Unlike
++// the Guard's file it is always there, because its presence triggers no Guard push.
++static std::string GetDetectSettingsPath()
++{
++    const char *envPath = getenv("SAC_DETECT_SETTINGS_PATH");
++    if (envPath && *envPath)
++        return std::string(envPath);
++    return GetGuardSettingsPath();
++}
++
+ static bool ExtractJsonString(const std::string &json, const char *key, std::string &out)
+ {
+     std::string pattern = std::string("\"") + key + "\"";
+@@ -3386,6 +3408,8 @@ static void CheckCommandQueueTimer(System::Layer *, void *, System::Error)
+     SystemLayer.StartTimer(250U, CheckCommandQueueTimer, NULL);
+ }
+ 
++static void PushSettingsFileToDetect(DetectWdmState &d);
++
+ static void HandleDetectSettingsPushAck(ExchangeContext *ec, const IPPacketInfo *, const WeaveMessageInfo *,
+                                         uint32_t profileId, uint8_t msgType, PacketBuffer *payload)
+ {
+@@ -3398,13 +3422,20 @@ static void HandleDetectSettingsPushAck(ExchangeContext *ec, const IPPacketInfo
+         sProfile = LittleEndian::Get32(p);
+         sCode = LittleEndian::Get16(p + 4);
+     }
++    bool sendRest = false;
+     std::map<uint64_t, DetectWdmState>::iterator detIt = gDetects.find(nodeId);
+-    if (detIt != gDetects.end())
+-    {
+-        detIt->second.lastSettingsAckProfile = sProfile;
+-        detIt->second.lastSettingsAckCode = sCode;
+-        if (sProfile == 0U && sCode == 0U)
+-            detIt->second.pendingSettingsPush = false;
++    if (detIt != gDetects.end() && detIt->second.pushEc == ec)
++    {
++        DetectWdmState &d = detIt->second;
++        d.pushEc = NULL;
++        d.lastSettingsAckProfile = sProfile;
++        d.lastSettingsAckCode = sCode;
++        if (sProfile != 0U || sCode != 0U)
++            d.settingsRefused = d.settingsSent;
++        else if (d.pushHasKeys)
++            d.keysAcked = sendRest = true;
++        else
++            d.settingsAcked = d.settingsSent;
+         WriteDetectsWdmStateJson();
+     }
+     printf("WDM detect update notify ACK node=0x%016llx profile=0x%08x code=0x%04x\n",
+@@ -3414,14 +3445,19 @@ static void HandleDetectSettingsPushAck(ExchangeContext *ec, const IPPacketInfo
+         PacketBuffer::Free(payload);
+     if (ec)
+         ec->Close();
++    if (sendRest)
++        PushSettingsFileToDetect(detIt->second);
+ }
+ 
+ static void HandleDetectSettingsPushTimeout(ExchangeContext *ec)
+ {
+     uint64_t nodeId = ec ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ec->AppState)) : 0ULL;
+     std::map<uint64_t, DetectWdmState>::iterator detIt = gDetects.find(nodeId);
+-    if (detIt != gDetects.end())
++    if (detIt != gDetects.end() && detIt->second.pushEc == ec)
++    {
++        detIt->second.pushEc = NULL;
+         detIt->second.pendingSettingsPush = true;
++    }
+     printf("WDM detect update notify timed out node=0x%016llx (will retry on wakeup)\n",
+            static_cast<unsigned long long>(nodeId));
+     fflush(stdout);
+@@ -3431,57 +3467,96 @@ static void HandleDetectSettingsPushTimeout(ExchangeContext *ec)
+ 
+ static void PushSettingsToDetect(DetectWdmState &d, const GuardSettingsConfig &cfg, uint64_t pushVer)
+ {
++    d.pendingSettingsPush = true;
+     if (!d.counterSubConfirmed || !d.hasPeer || d.subscriptionId == 0ULL)
+-    {
+-        d.pendingSettingsPush = true;
+         return;
+-    }
+     ExchangeContext *dPushEc = ExchangeMgr.NewContext(
+         d.nodeId, d.peerAddr, d.peerPort, d.peerIntf, reinterpret_cast<void *>(static_cast<uintptr_t>(d.nodeId)));
+     if (!dPushEc)
+-    {
+-        d.pendingSettingsPush = true;
+         return;
+-    }
+     dPushEc->KeyId = d.keyId;
+     dPushEc->EncryptionType = d.encType;
+     dPushEc->OnMessageReceived = HandleDetectSettingsPushAck;
+     dPushEc->OnResponseTimeout = HandleDetectSettingsPushTimeout;
+     dPushEc->ResponseTimeout = 15000U;
+ 
++    // The app keys go in a message of their own (part 0), as in the initial notify,
++    // when that one was not answered.
++    const bool withKeys = !d.keysAcked;
+     PacketBuffer *dPushBuf = PacketBuffer::New();
+     size_t dTraitCount = 0;
+-    if (dPushBuf &&
+-        BuildDetectSettingsNotification(dPushBuf, d.subscriptionId, d.nodeId, cfg, pushVer, dTraitCount, 3) == WEAVE_NO_ERROR)
+-    {
+-        uint64_t savedNodeId = FabricState.LocalNodeId;
+-        FabricState.LocalNodeId = d.serviceEndpointId;
+-        WEAVE_ERROR dPushErr = dPushEc->SendMessage(
+-            kWeaveProfile_WDM, 0x28U, dPushBuf,
+-            ExchangeContext::kSendFlag_RequestAck | ExchangeContext::kSendFlag_ExpectResponse);
+-        FabricState.LocalNodeId = savedNodeId;
+-        printf("WDM detect update notify sent traits=%zu node=0x%016llx subId=0x%016llx ver=%llu err=%d\n",
+-               dTraitCount, static_cast<unsigned long long>(d.nodeId),
+-               static_cast<unsigned long long>(d.subscriptionId),
+-               static_cast<unsigned long long>(pushVer), dPushErr);
+-        fflush(stdout);
+-        if (dPushErr != WEAVE_NO_ERROR)
+-        {
+-            d.pendingSettingsPush = true;
+-            dPushEc->Close();
+-        }
+-        else
+-        {
+-            d.pendingSettingsPush = false;
+-        }
+-    }
+-    else
++    WEAVE_ERROR dPushErr = dPushBuf
++        ? BuildDetectSettingsNotification(dPushBuf, d.subscriptionId, d.nodeId, cfg, pushVer, dTraitCount,
++                                          withKeys ? 0 : 3)
++        : WEAVE_ERROR_NO_MEMORY;
++    if (dPushErr != WEAVE_NO_ERROR)
+     {
+         if (dPushBuf)
+             PacketBuffer::Free(dPushBuf);
+-        d.pendingSettingsPush = true;
+         dPushEc->Close();
++        return;
++    }
++    uint64_t savedNodeId = FabricState.LocalNodeId;
++    FabricState.LocalNodeId = d.serviceEndpointId;
++    dPushErr = dPushEc->SendMessage(kWeaveProfile_WDM, 0x28U, dPushBuf,
++                                    ExchangeContext::kSendFlag_RequestAck | ExchangeContext::kSendFlag_ExpectResponse);
++    FabricState.LocalNodeId = savedNodeId;
++    printf("WDM detect update notify sent traits=%zu keys=%d node=0x%016llx subId=0x%016llx ver=%llu err=%d\n",
++           dTraitCount, withKeys ? 1 : 0, static_cast<unsigned long long>(d.nodeId),
++           static_cast<unsigned long long>(d.subscriptionId),
++           static_cast<unsigned long long>(pushVer), dPushErr);
++    fflush(stdout);
++    if (dPushErr != WEAVE_NO_ERROR)
++    {
++        dPushEc->Close();
++        return;
+     }
++    d.pendingSettingsPush = false;
++    d.pushEc = dPushEc;
++    d.pushHasKeys = withKeys;
++    d.settingsSent = cfg.version;
++    WriteDetectsWdmStateJson();
++}
++
++// Counted apart from the Guard's versions: the app waits for the answer to the
++// exact version it gave a Guard push, so a Detect push must not use one up.
++static uint64_t NextDetectDataVersion(const GuardSettingsConfig &cfg)
++{
++    ++gDetectDataVersion;
++    if (cfg.version > gDetectDataVersion)
++        gDetectDataVersion = cfg.version;
++    return gDetectDataVersion;
++}
++
++static void PushSettingsFileToDetect(DetectWdmState &d)
++{
++    GuardSettingsConfig cfg;
++    if (LoadGuardSettings(GetDetectSettingsPath(), cfg) && cfg.valid)
++        PushSettingsToDetect(d, cfg, NextDetectDataVersion(cfg));
++}
++
++// Reads the Detect settings file when it has changed, connected or not: a newly
++// paired Detect must be on the list before it can connect.
++static void CheckDetectSettingsFile()
++{
++    std::string path = GetDetectSettingsPath();
++    struct stat st;
++    if (stat(path.c_str(), &st) != 0 || !(StampFromStat(st) != gLastDetectSettingsStamp))
++        return;
++    GuardSettingsConfig cfg;
++    SettingsFileStamp stamp;
++    if (!LoadGuardSettings(path, cfg, &stamp) || !cfg.valid)
++        return;
++    gLastDetectSettingsStamp = stamp;
++    SyncDynamicDetectsFromConfig(cfg);
++    printf("WDM detect settings loaded detects=%zu ver=%llu\n", gDynamicDetectIds.size(),
++           static_cast<unsigned long long>(cfg.version));
++    fflush(stdout);
++    if (gDetects.empty())
++        return;
++    const uint64_t pushVer = NextDetectDataVersion(cfg);
++    for (std::map<uint64_t, DetectWdmState>::iterator it = gDetects.begin(); it != gDetects.end(); ++it)
++        PushSettingsToDetect(it->second, cfg, pushVer);
+ }
+ 
+ static void CheckSettingsReloadTimer(System::Layer *, void *, System::Error)
+@@ -3489,18 +3564,10 @@ static void CheckSettingsReloadTimer(System::Layer *, void *, System::Error)
+     if (Done)
+         return;
+ 
+-    bool guardReady = (gLiveState.active && gLiveState.counterSubConfirmed && gLiveState.hasPeer && !gPendingInboundSub.active);
+-    bool anyDetectReady = false;
+-    for (std::map<uint64_t, DetectWdmState>::const_iterator itCheck = gDetects.begin(); itCheck != gDetects.end(); ++itCheck)
+-    {
+-        if (itCheck->second.counterSubConfirmed && itCheck->second.hasPeer && itCheck->second.subscriptionId != 0ULL)
+-        {
+-            anyDetectReady = true;
+-            break;
+-        }
+-    }
++    CheckDetectSettingsFile();
+ 
+-    if (guardReady || anyDetectReady)
++    bool guardReady = (gLiveState.active && gLiveState.counterSubConfirmed && gLiveState.hasPeer && !gPendingInboundSub.active);
++    if (guardReady)
+     {
+         std::string path = GetGuardSettingsPath();
+         struct stat st;
+@@ -3511,7 +3578,6 @@ static void CheckSettingsReloadTimer(System::Layer *, void *, System::Error)
+             if (LoadGuardSettings(path, cfg, &stamp) && cfg.valid)
+             {
+                 gLastSettingsStamp = stamp;
+-                SyncDynamicDetectsFromConfig(cfg);
+                 uint64_t pushVer = ++gSettingsDataVersion;
+                 if (cfg.version > pushVer)
+                 {
+@@ -3541,10 +3607,6 @@ static void CheckSettingsReloadTimer(System::Layer *, void *, System::Error)
+                         break;
+                     }
+                 }
+-                for (std::map<uint64_t, DetectWdmState>::iterator detIt = gDetects.begin(); detIt != gDetects.end(); ++detIt)
+-                {
+-                    PushSettingsToDetect(detIt->second, cfg, pushVer);
+-                }
+             }
+         }
+     }
+@@ -3716,6 +3778,12 @@ static void HandleDetectInitNotifyAck(ExchangeContext *ec, const IPPacketInfo *,
+     DetectWdmState &d = gDetects[gPendingDetectSub.nodeId];
+     d.lastSettingsAckProfile = sProfile;
+     d.lastSettingsAckCode = sCode;
++    if (sProfile != 0U || sCode != 0U)
++        d.pendingSettingsPush = true; // once more after the subscription; that answer counts
++    else if (gPendingDetectSub.step == 0)
++        d.keysAcked = true;
++    else
++        d.settingsAcked = gPendingDetectSub.cfg.version;
+     WriteDetectsWdmStateJson();
+     printf("WDM detect initial notify ACK step=%d node=0x%016llx profile=0x%08x code=0x%04x\n",
+            gPendingDetectSub.step,
+@@ -3744,6 +3812,7 @@ static void HandleDetectInitNotifyTimeout(ExchangeContext *ec)
+            gPendingDetectSub.step,
+            static_cast<unsigned long long>(gPendingDetectSub.nodeId));
+     fflush(stdout);
++    gDetects[gPendingDetectSub.nodeId].pendingSettingsPush = true;
+     SendDetectSubscribeResponse(ec);
+ }
+ 
+@@ -3776,12 +3845,16 @@ static void SendDetectInitNotifyStep(ExchangeContext *ec)
+                static_cast<unsigned long long>(gPendingDetectSub.dataVer), notifErr);
+         fflush(stdout);
+         if (notifErr == WEAVE_NO_ERROR)
++        {
++            gDetects[gPendingDetectSub.nodeId].settingsSent = gPendingDetectSub.cfg.version;
+             return;
++        }
+     }
+     else if (notifBuf)
+     {
+         PacketBuffer::Free(notifBuf);
+     }
++    gDetects[gPendingDetectSub.nodeId].pendingSettingsPush = true;
+     SendDetectSubscribeResponse(ec);
+ }
+ 
+@@ -3819,6 +3892,8 @@ static void HandleDetectWdmMessage(ExchangeContext *ec, const IPPacketInfo *pktI
+         d.timeoutSec = timeoutSec;
+         d.subscribedAtUtc = NowUtcIso8601();
+         d.counterSubConfirmed = false;
++        d.keysAcked = false;
++        d.pushEc = NULL; // its answer would be for the old subscription
+         d.initialNotifys.clear();
+         d.latestTraitPackets.clear();
+         WriteDetectsWdmStateJson();
+@@ -3842,17 +3917,11 @@ static void HandleDetectWdmMessage(ExchangeContext *ec, const IPPacketInfo *pktI
+         gPendingDetectSub.ec = ec;
+ 
+         GuardSettingsConfig cfg;
+-        if (LoadGuardSettings(GetGuardSettingsPath(), cfg) && cfg.valid && ec)
++        if (LoadGuardSettings(GetDetectSettingsPath(), cfg) && cfg.valid && ec)
+         {
+             d.pendingSettingsPush = false;
+-            uint64_t initVer = ++gSettingsDataVersion;
+-            if (cfg.version > initVer)
+-            {
+-                initVer = cfg.version;
+-                gSettingsDataVersion = initVer;
+-            }
+             gPendingDetectSub.cfg = cfg;
+-            gPendingDetectSub.dataVer = initVer;
++            gPendingDetectSub.dataVer = NextDetectDataVersion(cfg);
+             SendDetectInitNotifyStep(ec);
+             return;
+         }
+@@ -3905,17 +3974,7 @@ static void HandleDetectWdmMessage(ExchangeContext *ec, const IPPacketInfo *pktI
+     if ((msgType == 0x28U || msgType == 0x27U) && d.pendingSettingsPush &&
+         d.counterSubConfirmed && d.hasPeer && d.subscriptionId != 0ULL)
+     {
+-        GuardSettingsConfig retryCfg;
+-        if (LoadGuardSettings(GetGuardSettingsPath(), retryCfg) && retryCfg.valid)
+-        {
+-            uint64_t retryVer = ++gSettingsDataVersion;
+-            if (retryCfg.version > retryVer)
+-            {
+-                retryVer = retryCfg.version;
+-                gSettingsDataVersion = retryVer;
+-            }
+-            PushSettingsToDetect(d, retryCfg, retryVer);
+-        }
++        PushSettingsFileToDetect(d);
+     }
+ }
+ 
+@@ -4603,7 +4662,7 @@ int main(int argc, char **argv)
+         ExchangeMgr.RegisterUnsolicitedMessageHandler(kWeaveProfile_Time, HandleDiagnosticProfile, NULL);
+         {
+             GuardSettingsConfig initCfg;
+-            if (LoadGuardSettings(GetGuardSettingsPath(), initCfg) && initCfg.valid)
++            if (LoadGuardSettings(GetDetectSettingsPath(), initCfg) && initCfg.valid)
+                 SyncDynamicDetectsFromConfig(initCfg);
+             WriteDetectsWdmStateJson();
+         }

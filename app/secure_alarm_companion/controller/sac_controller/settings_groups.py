@@ -61,7 +61,7 @@ GROUPS: tuple[Group, ...] = (
 )
 BY_NAME = {g.name: g for g in GROUPS}
 
-# Read by the gateway, but only for a Detect's own settings (step D of the design).
+# Read by the gateway, but only for a Detect's own settings (detect_settings.py).
 DETECT_ONLY_TOP = frozenset({"pet_rejection_enabled"})
 DETECT_ONLY = frozenset({"quiet_open_enabled", "pathlight_brightness"})
 # Not settings of the Guard: bookkeeping, labels for people, and values derived from others.

@@ -171,7 +171,7 @@ $defs:
 
   Settings:
     type: object
-    required: [state, groups, users, pins]
+    required: [state, groups, users, detects, pins]
     properties:
       state: {enum: [inactive, pending, refused, delivered]}
       groups:
@@ -190,6 +190,17 @@ $defs:
           type: object
           required: [id, name, state]
           properties: {id: {type: string}, name: {type: string}, state: {type: string}}
+      detects:
+        type: array
+        description: Whether each Detect has its own settings. The state above is the Guard's alone.
+        items:
+          type: object
+          required: [id, name, state, reason]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            state: {enum: [pending, refused, delivered]}
+            reason: {enum: [detect_offline, null]}
       pins:
         type: [object, "null"]
         required: [delivered, refused, overdue]

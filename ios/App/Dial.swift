@@ -90,6 +90,7 @@ struct Dial: View {
 struct ModeButtons: View {
     let store: AlarmStore
     let guardian: Guard
+    @ScaledMetric(relativeTo: .title2) private var iconHeight = 28
 
     var body: some View {
         HStack(spacing: 10) {
@@ -112,7 +113,7 @@ struct ModeButtons: View {
                     if isPending { ProgressView() }
                 }
                 .font(.title2)
-                .frame(height: 28)
+                .frame(height: iconHeight)
                 Text(Wording.name(mode)).font(.subheadline.weight(.semibold))
             }
             .frame(maxWidth: .infinity)

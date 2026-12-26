@@ -5,6 +5,7 @@ import SwiftUI
 struct Sensors: View {
     let detects: [Detect]
     let isCurrent: Bool
+    @ScaledMetric(relativeTo: .title3) private var iconWidth = 28
 
     private var sorted: [Detect] {
         detects.sorted { a, b in
@@ -22,7 +23,7 @@ struct Sensors: View {
             VStack(spacing: 0) {
                 ForEach(sorted) { detect in
                     SensorRow(detect: detect)
-                    if detect.id != sorted.last?.id { Divider().padding(.leading, 52) }
+                    if detect.id != sorted.last?.id { Divider().padding(.leading, iconWidth + 24) }
                 }
             }
             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
@@ -33,6 +34,7 @@ struct Sensors: View {
 
 private struct SensorRow: View {
     let detect: Detect
+    @ScaledMetric(relativeTo: .title3) private var iconWidth = 28
 
     private var state: (text: LocalizedStringResource, color: Color)? {
         if detect.tampered { return ("Tampered with", .red) }
@@ -55,7 +57,7 @@ private struct SensorRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.title3).frame(width: 28).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: symbol).font(.title3).frame(width: iconWidth).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: detect.name)
                 if let room = detect.room, room != detect.name {

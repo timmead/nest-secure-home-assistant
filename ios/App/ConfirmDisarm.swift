@@ -11,7 +11,10 @@ enum Preference {
 /// it can use every app on it, and Home Assistant still decides whether this user may disarm.
 @MainActor
 func confirmDisarm() async -> Bool {
-    guard UserDefaults.standard.object(forKey: Preference.confirmDisarm) as? Bool ?? true else { return true }
+    // Not `object(forKey:) as? Bool`: a value from the launch arguments is text, and would count as unset.
+    let preferences = UserDefaults.standard
+    guard preferences.object(forKey: Preference.confirmDisarm) == nil
+            || preferences.bool(forKey: Preference.confirmDisarm) else { return true }
     let context = LAContext()
     var problem: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem) else {

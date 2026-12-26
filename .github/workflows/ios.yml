@@ -38,7 +38,7 @@ jobs:
           device="$(xcrun simctl list devices available --json | jq -r '
             [.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')"
           xcodebuild test -quiet -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
-            -destination "id=$device" -derivedDataPath ios/build/derived
+            -destination "id=$device" -derivedDataPath ios/build/derived -parallel-testing-enabled NO
 
   client:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

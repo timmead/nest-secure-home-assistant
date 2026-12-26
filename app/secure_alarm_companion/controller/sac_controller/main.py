@@ -150,7 +150,8 @@ def main() -> int:
         lock_link = None
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
                          enrolment=Enrolment(layout), setup=setup,
-                         guard_logs=partial(guard_logs.build_zip, layout), lock_link=lock_link)
+                         guard_logs=partial(guard_logs.build_zip, layout), lock_link=lock_link,
+                         outbox=outbox)
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
 
     if supervisor_token:

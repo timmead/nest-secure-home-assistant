@@ -214,4 +214,14 @@ components:
         problems: {type: array, items: {type: string}}
         advertise_host: {type: [string, "null"]}
         advertise_host_source: {enum: [recorded, option, detected, none]}
+        settings:
+          description: Delivery of the settings to the Guard. Missing before app 0.6.0.
+          type: object
+          required: [state, pins]
+          properties:
+            state: {enum: [inactive, pending, delivered, refused]}
+            pins:
+              type: [object, "null"]
+              required: [delivered, refused, overdue]
+              properties: {delivered: {type: boolean}, refused: {type: boolean}, overdue: {type: boolean}}
         version: {type: string}

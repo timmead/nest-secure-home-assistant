@@ -116,6 +116,21 @@ def _match(link: Optional[dict], users: list[dict]) -> Optional[dict]:
     return next((u for u in users if link and u["id"] == link["id"] and u["name"] in link["names"]), None)
 
 
+def _now_called(rec: dict, key: str) -> Optional[str]:
+    """Who a link belongs to now. None: they no longer exist in Home Assistant."""
+    directory = rec["directory"]
+    if key in directory:
+        return key
+    if key.startswith("person:"):
+        if not rec["persons_known"]:
+            return key
+        # Given a login: the same person under another ID.
+        login = next((k for k, p in directory.items() if p["person"] == key), None)
+        if login not in rec["links"]:
+            return login
+    return None
+
+
 def _fresh() -> dict:
     return {"digest": None, "directory": None, "persons_known": False, "links": {}, "relink": False,
             "views": []}
@@ -219,20 +234,6 @@ class People:
         finally:
             self._outbox.refresh()
 
-    def _now_called(self, key: str) -> Optional[str]:
-        """Who a link belongs to now. None: they no longer exist in Home Assistant."""
-        directory = self._rec["directory"]
-        if key in directory:
-            return key
-        if key.startswith("person:"):
-            if not self._rec["persons_known"]:
-                return key
-            # Given a login: the same person under another ID.
-            login = next((k for k, p in directory.items() if p["person"] == key), None)
-            if login not in self._rec["links"]:
-                return login
-        return None
-
     def _catch_up(self) -> bool:
         """True when the Guard's users match Home Assistant's."""
         users = self._users()
@@ -247,7 +248,7 @@ class People:
         return True
 
     def _follow(self, key: str, link: dict, user: Optional[dict]) -> None:
-        now = self._now_called(key) if user else None
+        now = _now_called(self._rec, key) if user else None
         if now is None:
             if user and user.get("dict_key") != 1:  # nothing is sent to a Guard without its owner
                 self._delete(user)
@@ -308,9 +309,12 @@ class People:
         def state(user: dict) -> str:
             return states.get((user["id"], user["name"]), "not_yet_active")
 
-        people = []
-        for key, person in (rec["directory"] or {}).items():
-            link = rec["links"].get(key)
+        people, directory = [], rec["directory"] or {}
+        # This does not wait for a change in progress, so somebody who has just been given a login
+        # may still be linked under the old ID.
+        links = {_now_called(rec, key): link for key, link in rec["links"].items()} if directory else {}
+        for key, person in directory.items():
+            link = links.get(key)
             user = _match(link, users)
             people.append({
                 "id": key, "name": person["name"], "owner": person["owner"], "admin": person["admin"],

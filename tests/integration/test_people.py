@@ -94,8 +94,7 @@ async def test_a_person_who_gets_a_login_keeps_the_pin(hass, home):
     listed = await home.until(lambda p: [x["id"] for x in p["people"] if x["name"] == "Cleaner"]
                               == [f"user:{user.id}"])
     row = next(x for x in listed["people"] if x["name"] == "Cleaner")
-    if row["pin"] is None:  # the user existed for a moment before the person was connected to it
-        raise AssertionError(listed)
+    assert row["pin"]
 
 
 async def test_changes_made_while_the_app_was_away(hass, home):

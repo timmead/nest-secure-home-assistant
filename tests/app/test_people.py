@@ -164,6 +164,12 @@ def test_a_person_who_gets_a_login_keeps_the_pin(home):
     assert home.row("user:new")["pin"]
 
 
+def test_nobody_seems_to_lose_a_pin_while_a_list_is_taken_over(home, monkeypatch):
+    monkeypatch.setattr(home.people, "_catch_up", lambda: False)
+    home.sync(person(OWNER, "Tina"), person("user:new", "Cleaner", person=CLEANER))
+    assert home.row("user:new")["pin"]
+
+
 def test_people_without_a_login_stay_when_the_list_says_nothing_about_them(home):
     home.sync(person(OWNER, "Tina"), known=False)
     assert set(home.on_guard()) == {"Tina", "Cleaner"}

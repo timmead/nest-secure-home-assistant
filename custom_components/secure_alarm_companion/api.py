@@ -16,6 +16,8 @@ PATHS = {
     "panic": "/api/v1/command/panic",
     "events": "/api/v1/events",
     "controller_state": "/controller/v1/state",
+    "controller_command": "/controller/v2/commands/{name}",
+    "controller_events": "/controller/v2/events",
 }
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
@@ -41,9 +43,26 @@ class SacAuthError(SacError):
 class SacCommandError(SacError):
     """The API refused a command or request."""
 
-    def __init__(self, outcome: str, message: str) -> None:
+    def __init__(self, outcome: str, message: str, detail: str | None = None) -> None:
         super().__init__(message)
         self.outcome = outcome
+        self.detail = detail  # the gateway's own word for what happened
+
+
+class SacNotSentError(SacConnectionError):
+    """No connection was made, so the app has not seen the request."""
+
+
+class SacTooOldError(SacError):
+    """The app does not have this command. It needs an update."""
+
+
+class SacManageError(SacError):
+    """The app's controller refused a command. `code` is for programs."""
+
+    def __init__(self, code: str, message: str, field: str | None = None, job: str | None = None) -> None:
+        super().__init__(message)
+        self.code, self.field, self.job = code, field, job
 
 
 class SseParser:
@@ -101,7 +120,8 @@ class SacClient:
         except SacError:
             raise
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise SacConnectionError(
+            not_sent = isinstance(err, (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError))
+            raise (SacNotSentError if not_sent else SacConnectionError)(
                 f"Cannot reach the app at {self.base_url}: {type(err).__name__}") from err
 
     @staticmethod
@@ -109,7 +129,7 @@ class SacClient:
         if isinstance(payload, dict):
             return SacCommandError(str(payload.get("outcome") or "FAILED"),
                                    str(payload.get("error") or payload.get("detail")
-                                       or f"Request failed ({status})"))
+                                       or f"Request failed ({status})"), payload.get("detail"))
         return SacCommandError("FAILED", f"Request failed ({status})")
 
     async def get_status(self) -> dict | None:
@@ -173,13 +193,40 @@ class SacClient:
             raise SacConnectionError(f"Unexpected controller response ({status})")
         return payload
 
-    async def events(self) -> AsyncIterator[tuple[str, Any]]:
+    async def command(self, name: str, params: dict) -> dict:
+        """Run one of the controller's commands."""
+        if self._controller_url is None:
+            raise SacConnectionError("No controller port configured")
+        url = self._controller_url + PATHS["controller_command"].format(name=name)
+        status, payload = await self._request("POST", url, body=params)
+        payload = payload if isinstance(payload, dict) else {}
+        if status == 200 and isinstance(payload.get("result"), dict):
+            return payload["result"]
+        error = payload.get("error")
+        if isinstance(error, dict) and error.get("code") not in (None, "unknown_command"):
+            raise SacManageError(str(error["code"]), str(error.get("message") or ""),
+                                 error.get("field"), error.get("job"))
+        if status == 404:
+            raise SacTooOldError("The Secure Alarm Companion app needs an update")
+        raise SacConnectionError(f"Unexpected controller response ({status})")
+
+    def controller_events(self) -> AsyncIterator[tuple[str, Any]]:
+        """As events(), from the controller. SacTooOldError if the app has no such stream."""
+        if self._controller_url is None:
+            raise SacConnectionError("No controller port configured")
+        return self._events(self._controller_url + PATHS["controller_events"])
+
+    def events(self) -> AsyncIterator[tuple[str, Any]]:
         """Yield (event, data) until the stream ends; raise on connection or auth errors."""
+        return self._events(self.base_url + PATHS["events"])
+
+    async def _events(self, url: str) -> AsyncIterator[tuple[str, Any]]:
         try:
-            async with self._session.get(self.base_url + PATHS["events"], headers=self._headers,
-                                         timeout=STREAM_TIMEOUT) as resp:
+            async with self._session.get(url, headers=self._headers, timeout=STREAM_TIMEOUT) as resp:
                 if resp.status == 401:
                     raise SacAuthError("The app rejected the API token")
+                if resp.status == 404:
+                    raise SacTooOldError("The Secure Alarm Companion app needs an update")
                 if resp.status != 200:
                     raise SacConnectionError(f"Unexpected event stream response ({resp.status})")
                 parser = SseParser()

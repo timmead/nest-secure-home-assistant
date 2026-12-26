@@ -98,3 +98,37 @@ async def test_app_state_sensor_without_guard(hass, empty_sim):
         await hass.config_entries.async_unload(entry.entry_id)
     finally:
         await server.close()
+
+
+async def test_pin_issue_follows_the_app_state(hass, empty_sim):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from homeassistant.helpers import issue_registry as ir
+
+    answer = {"state": "ENROLLED", "problems": []}
+
+    async def handler(request):
+        return web.json_response(answer)
+
+    app = web.Application()
+    app.router.add_get("/controller/v1/state", handler)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+
+    def issue():
+        return ir.async_get(hass).async_get_issue("secure_alarm_companion", "guard_pins_not_updated")
+
+    try:
+        entry = await setup(hass, empty_sim, controller_port=server.port)
+        assert issue() is None  # an older app sends no settings
+        for pins, raised in [({"delivered": False, "refused": False, "overdue": False}, False),
+                             ({"delivered": False, "refused": False, "overdue": True}, True),
+                             ({"delivered": True, "refused": False, "overdue": False}, False),
+                             ({"delivered": False, "refused": True, "overdue": False}, True),
+                             (None, False)]:
+            answer["settings"] = {"state": "pending", "pins": pins}
+            await entry.runtime_data.app_state.async_refresh()
+            assert (issue() is not None) is raised, pins
+        await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        await server.close()

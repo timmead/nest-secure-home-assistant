@@ -52,6 +52,10 @@
     "service_user_recreated": {
       "title": "The Home Assistant Guard user was recreated",
       "description": "The Guard user named \"Home Assistant\" was missing or its passcode was changed outside Home Assistant, so a new one was created. If you did not remove it yourself, check who has access to the Guard's users."
+    },
+    "guard_pins_not_updated": {
+      "title": "A PIN change has not reached the Guard",
+      "description": "The Guard still has the previous list of PINs, so a removed or changed PIN may still work at its keypad, and a new one may not work yet. Open the Secure Alarm Companion app and look under \"Settings on the Guard\" for the reason. This message goes away once the Guard confirms the change."
     }
   },
   "exceptions": {

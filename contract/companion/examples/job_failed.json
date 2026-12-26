@@ -1,0 +1,24 @@
+{
+  "schema": "Job",
+  "value": {
+    "error": {
+      "code": "enrol_failed",
+      "message": "connect: Wrong Entry Key"
+    },
+    "finished_at": "2027-01-15T08:00:00Z",
+    "id": "j-1a2b3c4d",
+    "kind": "enrol",
+    "log": [
+      "simulated enrolment"
+    ],
+    "started_at": "2027-01-15T08:00:00Z",
+    "state": "failed",
+    "steps": [
+      {
+        "detail": "connect: Wrong Entry Key",
+        "name": "enrol",
+        "state": "failed"
+      }
+    ]
+  }
+}

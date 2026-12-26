@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.0
+
+- Fixed: a user name with a `]` in it kept every user's PIN except the first from reaching the Guard, and one with a `}` that user's own, while the page said that the PINs work. If you have such a name, press *Send everything again* on the page after this update.
+- Prepares for pairing Detects: each Detect gets its settings whenever it connects, and the page shows for each one whether it has them. This is not yet tested with a real Detect. Pairing itself is not possible yet.
+
+## 0.7.0
+
+- New on the page: the Guard's options, such as the arming countdown, entry delays and what sets off the alarm. They reach the Guard by themselves.
+- Enrolment and *Finish setup* now continue and keep their result when you close the page. If the app restarts in the middle, the page says so.
+- If a second browser starts something that is already running, it follows the first one and says that its own entries were not used. If two people change options at the same time, the second is told instead of overwriting the first.
+- Inside: the page and Home Assistant now use the same commands. This prepares for the iOS app.
+
+## 0.6.0
+
+- Changes to users, PINs and settings now reach the Guard by themselves. You no longer need to press *Finish setup* again, and a removed user's PIN stops working once the Guard confirms it.
+- PIN changes are also sent while the alarm is armed. Other settings wait until it is off.
+- The page shows, for each user and setting, whether the Guard has it, and why not if it does not.
+- After this update the app sends everything to the Guard once. That starts when the alarm is off, and live data can drop for a few minutes.
+
 ## 0.5.3
 
 - The app now follows the Guard's address. If your router gives the Guard a new address, the app picks it up the next time the Guard connects. You no longer need to reserve the Guard's address in your router.

@@ -157,7 +157,13 @@ This part needs a gateway patch. The Guard's settings file must keep its short l
 
 On connecting, upstream sends a Detect its settings *before* confirming the subscription. The same order broke the connection with our Guard, and patch 0004 had to remove it there. I keep upstream's order for Detects until I3 shows whether ours accept it. The fallback, sending after the subscription is confirmed, already exists in the gateway.
 
-No Detect has ever been paired on the real system, so this step ships last, after I3.
+If the settings before the subscription get no answer or a refusal, the gateway sends them once more after it, with the app keys if those were missing. Upstream does not.
+
+Each Detect has its own state: `delivered`, `refused` or `pending`, with the reason `detect_offline` until it connects. The Guard's own state does not depend on it.
+
+Upstream's parser ends a list at a `]` and an entry at a `}`, even inside a name. The app therefore sends the gateway only what it reads, and replaces brackets in room names.
+
+No Detect has ever been paired on the real system. The step was built before I3 at the user's request, so I3 is now the test of it: it must show whether our Detects accept the order on connecting.
 
 ## 5. Management API
 
@@ -179,12 +185,24 @@ Version 1 routes stay where other things use them: `state` for older integration
 | `setup/get` | Setup state, checklist, running or last job |
 | `setup/provision`, `setup/enrol`, `setup/finish` | Today's three steps. The last two start jobs |
 | `options/get`, `options/set` | Guard options, with allowed values and dependencies |
-| `settings/get`, `settings/resend` | Delivery status; send everything again |
+| `settings/get`, `settings/retry`, `settings/resend` | Delivery status; try what was refused again; send everything again |
 | `jobs/get` | One job by ID |
 
 `options` is the one Configuration area included now. It exercises the whole path: permission, check, conflict, write, delivery, status. The rest adds commands and not machinery.
 
 `options/get` returns limits with the values, for example the allowed countdowns (0, 10, 15, 30, 45, 60, 120, 180 and 300 seconds). Upstream silently rounds a value that is not allowed to the nearest one. We reject it, so that a client never shows something other than what was saved.
+
+An answer is `{"result": …}` or `{"error": {"code", "message", "field", "job"}}`; the last two only where they apply. An unknown parameter is refused and not ignored, because the caller would think it was used.
+
+| Code | Means |
+|---|---|
+| `invalid` | A parameter is wrong; `field` names it |
+| `not_ready` | An earlier step is missing |
+| `already_done` | Provisioned or enrolled already |
+| `conflict` | Changed by someone else in the meantime |
+| `busy` | A different job is running; `job` names it |
+| `not_found`, `unknown_command` | No such job; no such command |
+| `failed` | The app or its Guard API had an error |
 
 ### 5.3 Two clients editing
 
@@ -194,7 +212,7 @@ The revision belongs to the object and not to the whole file. Upstream's file ve
 
 ### 5.4 Events
 
-The stream sends one complete state document at connect and after each change, with a keepalive every 15 seconds. There are no partial updates, so a missed event cannot leave a client wrong. The document is small: setup, delivery status and the current job. The integration's existing event-stream parser reads it, and the 30-second poll remains only for older app versions.
+The page polls `setup/get` and does not use the stream, because I have not verified that Home Assistant's ingress proxy passes it on unbuffered. The stream sends one complete state document at connect and after each change, with a keepalive every 15 seconds. There are no partial updates, so a missed event cannot leave a client wrong. The document is small: setup, delivery status and the current job. A thread per stream compares the document twice a second, and at most 8 streams run at once. The integration's existing event-stream parser reads it, and the 30-second poll remains only for older app versions.
 
 ## 6. Jobs
 
@@ -230,6 +248,8 @@ All under `secure_alarm_companion/`.
 
 Permissions use Home Assistant's own rules for the alarm panel entity. Before a Guard exists there is no such entity, so `info` and `subscribe` are then admin only.
 
+A command is sent as `{"id", "type", "params": {…}}`. Parameters have an object of their own because Home Assistant repeats anything its schema check refuses, in the answer and in its log, and a misplaced PIN would end up there. The integration therefore checks them itself and never repeats them.
+
 The integration keeps an explicit list of command names and checks the name, the permission and the size. The controller checks the content. A new *field* therefore needs only an app update. A new *command* needs both, which is intended: it is the point where someone decides who may call it.
 
 Commands are registered once and look up the current config entry on each call, so they survive a reload.
@@ -247,6 +267,7 @@ The first message is a full snapshot. Each later one replaces whole sections.
 - `guard` is defined by our contract and built from the status the integration already holds. Upstream's raw status is not passed on, because it changes with upstream.
 - Countdowns are end times, and each message carries the server's time, so a phone with a wrong clock still counts down correctly.
 - Admin rights are checked at each send, so a user who loses them stops receiving those sections.
+- A section becomes `null` when the user loses the right to see it.
 - If the HA app stops, `app.reachable` becomes false and the last `guard` section is marked as old. The subscription stays open.
 
 ### 7.3 Arm and disarm
@@ -257,17 +278,21 @@ The answer is one of three:
 - `not_confirmed`: no answer in time. The command **may still take effect**, which has happened on your Guard.
 - An error: refused, wrong PIN, locked out, outside schedule, or Guard offline.
 
+"In time" is 10 seconds after the Guard accepted the command. Waiting for the Guard's own report means that a command it accepted and then dropped is not shown as done.
+
+Arming without a PIN uses the integration's own Guard user, as the alarm panel does, unless the Guard's option asks for a PIN.
+
 In this phase `disarm` needs a PIN. Disarming as the signed-in person arrives with 1b, when people are linked to Home Assistant users. It does not fall back to the integration's own Guard user, because the record would then say "Home Assistant" and not who did it. The existing alarm panel entity keeps its current behaviour.
 
 ### 7.4 Errors
 
-`not_configured`, `app_unreachable`, `app_too_old`, `not_ready`, `invalid`, `conflict`, `busy`, `refused`, `guard_offline`, `pin_invalid`, `pin_locked_out`, `pin_disabled`, `outside_schedule`, plus Home Assistant's own `unauthorized` and `unknown_command`. Clients act on the code and never on the message text. `invalid` names the field.
+`not_configured`, `app_unreachable`, `app_too_old`, `not_ready`, `already_done`, `invalid`, `conflict`, `busy`, `not_found`, `failed`, `refused`, `guard_offline`, `pin_invalid`, `pin_locked_out`, `pin_disabled`, `outside_schedule`, plus Home Assistant's own `unauthorized` and `unknown_command`. Clients act on the code and never on the message text. `invalid` names the field.
 
 ### 7.5 Sign-in page
 
 `GET /api/secure_alarm_companion/sign_in`, without login:
 
-- **With a code or an error from Home Assistant:** redirects to the app's fixed address scheme with only `code`, `state` and `error`. The target is a constant, so it cannot be used to redirect anywhere else.
+- **With a code or an error from Home Assistant:** redirects to `secure-alarm-companion://sign-in` with only `code`, `state` and `error`. The target is a constant, so it cannot be used to redirect anywhere else.
 - **Without either:** returns a small JSON answer with the contract version. The app uses it as the check before sign-in.
 
 Responses are not cached and send no referrer. The page never sees a token; the app exchanges the code itself.
@@ -322,7 +347,7 @@ Each step can be released by itself.
 | A | Outbox for the Guard, status on the page, Repair issue data | Fixes clock changes and the integration's own PIN, and makes removed PINs and schedules work for 1b |
 | B | Command table, jobs, events; the page moves onto them | Two browsers can no longer collide |
 | C | Contract, integration commands, sign-in page, simulator | iOS work can start |
-| D | Detect settings file and gateway patch | Needed before the first Detect is paired. After I3 |
+| D | Detect settings file and gateway patch | Needed before the first Detect is paired. Built before I3, which now tests it |
 
 Step A comes first because people and PINs are unsafe without it, and it depends on nothing else. Today it affects the PIN the integration creates for itself: changing or removing that user in the options does not reach the Guard until *Finish setup*.
 

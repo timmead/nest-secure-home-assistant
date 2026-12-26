@@ -6,13 +6,19 @@ from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import SacClient, SacError
+from .companion import async_get_hub
 from .const import CONF_CONTROLLER_PORT, CONF_SERVICE_USER, CONF_TOKEN, DOMAIN, LOGGER
 from .coordinator import AppStateCoordinator, SacCoordinator
 from .service_user import ServiceUser, async_delete_on_removal, drop_entry_lock
+from .sign_in import SignInView
+from .websocket import async_register_commands
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
@@ -25,6 +31,13 @@ class SacRuntime:
 
 
 type SacConfigEntry = ConfigEntry[SacRuntime]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Once per start: the commands and the sign-in page stay when an entry is reloaded."""
+    async_register_commands(hass)
+    hass.http.register_view(SignInView())
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool:
@@ -41,6 +54,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool:
                                     service_user=service_user)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.async_start_stream()
+    if app_state is not None:
+        app_state.async_start_stream()
+    async_get_hub(hass).attach(entry)
 
     async def _ensure_quietly() -> None:
         try:

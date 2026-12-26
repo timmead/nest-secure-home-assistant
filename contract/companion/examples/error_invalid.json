@@ -1,0 +1,8 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "invalid",
+    "field": "fabric_id",
+    "message": "expected a nonzero hexadecimal ID of up to 16 digits, got 'x'"
+  }
+}

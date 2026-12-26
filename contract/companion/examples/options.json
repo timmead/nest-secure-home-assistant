@@ -1,0 +1,135 @@
+{
+  "schema": "Options",
+  "value": {
+    "fields": {
+      "arming_requires_auth": {
+        "type": "boolean"
+      },
+      "away_glass_break_enabled": {
+        "requires": "microphone_enabled",
+        "type": "boolean"
+      },
+      "away_motion_enabled": {
+        "type": "boolean"
+      },
+      "bypass_feature_enabled": {
+        "type": "boolean"
+      },
+      "exit_allowance_sec": {
+        "choices": [
+          0,
+          10,
+          15,
+          30,
+          45,
+          60,
+          120,
+          180,
+          300
+        ],
+        "type": "choice"
+      },
+      "home_glass_break_enabled": {
+        "requires": "microphone_enabled",
+        "type": "boolean"
+      },
+      "home_motion_enabled": {
+        "type": "boolean"
+      },
+      "microphone_enabled": {
+        "type": "boolean"
+      },
+      "motion_detection_enabled": {
+        "type": "boolean"
+      },
+      "pet_rejection_enabled": {
+        "type": "boolean"
+      },
+      "prealarm_away_sec": {
+        "choices": [
+          0,
+          15,
+          30,
+          45,
+          60,
+          120,
+          180,
+          300
+        ],
+        "type": "choice"
+      },
+      "prealarm_home_sec": {
+        "choices": [
+          0,
+          15,
+          30,
+          45,
+          60,
+          120,
+          180,
+          300
+        ],
+        "type": "choice"
+      },
+      "where_id": {
+        "choices": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          22
+        ],
+        "labels": {
+          "0": "Entryway",
+          "1": "Basement",
+          "10": "Kitchen",
+          "11": "Family Room",
+          "12": "Living Room",
+          "13": "Bedroom",
+          "14": "Office",
+          "15": "Upstairs",
+          "16": "Dining Room",
+          "2": "Hallway",
+          "22": "Shed",
+          "3": "Den",
+          "4": "Attic",
+          "5": "Master Bedroom",
+          "6": "Downstairs",
+          "7": "Garage",
+          "8": "Kids Room",
+          "9": "Bathroom"
+        },
+        "type": "choice"
+      }
+    },
+    "revision": "0123456789abcdef",
+    "values": {
+      "arming_requires_auth": false,
+      "away_glass_break_enabled": true,
+      "away_motion_enabled": true,
+      "bypass_feature_enabled": true,
+      "exit_allowance_sec": 60,
+      "home_glass_break_enabled": false,
+      "home_motion_enabled": false,
+      "microphone_enabled": true,
+      "motion_detection_enabled": true,
+      "pet_rejection_enabled": false,
+      "prealarm_away_sec": 30,
+      "prealarm_home_sec": 30,
+      "where_id": null
+    }
+  }
+}

@@ -439,14 +439,17 @@ def test_the_settings_panel(tmp_path):
     in_stub_browser(tmp_path, PANELS + """
 const group = (name, state, reason = null, detail = "") => ({ name, state, reason, detail });
 run(async () => {
-  server.answers["settings/get"] = { state: "inactive", groups: [], users: [], pins: null };
+  server.answers["settings/get"] = { state: "inactive", groups: [], users: [], detects: [], pins: null };
   await delivery();
   assert.strictEqual(elements.delivery.hidden, true);
   const pending = { state: "pending", pins: {},
     users: [{ id: "1", name: "<b>Ann</b>", state: "active" }, { id: "2", name: "Bob", state: "removing" }],
     groups: [group("passcodes", "delivered"), group("motion", "pending", "armed"), group("chimes", "sending"),
              group("location", "refused", null, "Guard answered x"), group("detects", "pending"),
-             group("new_one", "pending", "retrying", "No answer")] };
+             group("new_one", "pending", "retrying", "No answer")],
+    detects: [["Den Door", "delivered", null], ["Hall Window", "pending", "detect_offline"],
+              ["Attic", "pending", null], ["Porch", "refused", null]]
+      .map(([name, state, reason]) => ({ id: name, name, state, reason })) };
   server.answers["settings/get"] = server.answers["settings/retry"] = server.answers["settings/resend"] = pending;
   await delivery();
   assert.strictEqual(elements.delivery.hidden, false);
@@ -456,6 +459,9 @@ run(async () => {
     "Guard motion sensing: waiting until the alarm is off", "Chimes: sending",
     "Rooms and names: the Guard refused it (Guard answered x)", "List of Detects: about to be sent",
     "new_one: will try again (No answer)"]);
+  assert.deepStrictEqual(lines("deliverydetects"), ["Den Door: has its settings",
+    "Hall Window: waiting for it to connect", "Attic: gets its settings when it next wakes",
+    "Porch: refused its settings"]);
   elements.deliveryretry.listeners.click(); await settle();
   elements.deliveryresend.listeners.click(); await settle();
   assert.deepStrictEqual(calls("settings/"), [["settings/retry", {}], ["settings/resend", {}]]);

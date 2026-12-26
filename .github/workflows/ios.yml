@@ -33,11 +33,21 @@ jobs:
         run: swift test --package-path ios/CompanionKit
       - run: command -v xcodegen || brew install xcodegen
       - run: xcodegen --spec ios/project.yml
-      - name: Build and walk through the demo
+      # One after the other: on a runner, a simulator that starts during the build is not ready for the first test.
+      - name: Build
         run: |
-          device="$(xcrun simctl list devices available --json | jq -r '
+          xcodebuild build-for-testing -quiet -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build/derived ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+      - name: Start the simulator
+        timeout-minutes: 15
+        run: |
+          device="$(xcrun simctl list devices available --json | jq -er '
             [.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')"
-          xcodebuild test -quiet -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
+          echo "device=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+      - name: Walk through the demo
+        run: |
+          xcodebuild test-without-building -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
             -destination "id=$device" -derivedDataPath ios/build/derived -parallel-testing-enabled NO
 
   client:

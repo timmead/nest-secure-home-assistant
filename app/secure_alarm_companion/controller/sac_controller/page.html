@@ -87,6 +87,7 @@
   <span class="note">Changes reach the Guard by themselves. "On the Guard" means that the Guard confirmed it.</span>
   <ul id="deliveryusers" class="note"></ul>
   <ul id="deliverygroups" class="note"></ul>
+  <ul id="deliverydetects" class="note"></ul>
   <button id="deliveryretry" type="button">Try again now</button>
   <button id="deliveryresend" type="button">Send everything again</button>
   <span id="deliveryerror" class="note"></span>
@@ -267,6 +268,11 @@ function groupText(g) {
     || REASONS[g.reason] || "about to be sent";
   return `${GROUP_LABELS[g.name] || g.name}: ${state}${g.detail ? ` (${g.detail})` : ""}`;
 }
+function detectText(d) {
+  const state = { delivered: "has its settings", refused: "refused its settings" }[d.state]
+    || (d.reason === "detect_offline" ? "waiting for it to connect" : "gets its settings when it next wakes");
+  return `${d.name}: ${state}`;
+}
 function renderDelivery(d) {
   $("delivery").hidden = d.state === "inactive";
   const items = (list, text) => list.map((x) => {
@@ -276,6 +282,7 @@ function renderDelivery(d) {
   });
   $("deliveryusers").replaceChildren(...items(d.users, (u) => `${u.name}: ${USER_STATES[u.state] || u.state}`));
   $("deliverygroups").replaceChildren(...items(d.groups, groupText));
+  $("deliverydetects").replaceChildren(...items(d.detects, detectText));
 }
 async function delivery(action = "get") {
   try {

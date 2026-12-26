@@ -12,6 +12,7 @@
       "job": null,
       "settings": {
         "core": 0,
+        "detects": [],
         "groups": [],
         "pins": null,
         "state": "inactive",

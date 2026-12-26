@@ -135,6 +135,22 @@ state="$(ingress "s, b = call('GET', '/controller/v1/state'); d = json.loads(b);
 [[ "$state" == "PROVISIONED 0" ]] || fail "after tunnel check: $state"
 echo "ok: ports and tunnel ULAs"
 
+# The gateway reads the Detects' own settings file, as the user that writes it. No Guard needed.
+docker exec -u 990:990 "$NAME" /usr/bin/python3 -c "
+import json, os
+path = '/data/nest-guard-controller/sac/detect-settings.json'
+with open(path + '.new', 'w') as f:
+    json.dump({'version': 1800000000, 'detects': [{'node_id': '18b430000000d001', 'where_label': 'Den'},
+                                                  {'node_id': '18b430000000d002'}]}, f)
+os.replace(path + '.new', path)"
+for _ in $(seq 1 10); do
+  docker logs "$NAME" 2>&1 | grep -q "WDM detect settings loaded detects=2 ver=1800000000" && break
+  sleep 1
+done
+docker logs "$NAME" 2>&1 | grep -q "WDM detect settings loaded detects=2 ver=1800000000" \
+  || fail "the gateway did not load the Detect settings"
+echo "ok: Detect settings file"
+
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 docker restart "$NAME" >/dev/null
 wait_ready "$since"

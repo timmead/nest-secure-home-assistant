@@ -2,6 +2,14 @@
   "schema": "Settings",
   "value": {
     "core": 2,
+    "detects": [
+      {
+        "id": "18b4300000000002",
+        "name": "Entryway Door Sensor",
+        "reason": null,
+        "state": "delivered"
+      }
+    ],
     "groups": [
       {
         "detail": "",

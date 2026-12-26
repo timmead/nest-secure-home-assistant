@@ -15,6 +15,7 @@ import time
 from typing import Any, Callable, Optional
 
 from .arm_decision import DISARMED_MODE
+from .detect_settings import DetectSettings
 from .guard_api import GuardApiError
 from .jobs import Hardware
 from .paths import Layout
@@ -98,13 +99,16 @@ class Outbox:
         self._hardware = hardware or Hardware()
         self._clock, self._mono, self._sleep = clock, mono, sleep
         self._lock = threading.RLock()  # guards everything below; never held during a push
+        self._detects = DetectSettings(layout, clock=clock)
+        self._saved: dict = {}
         self._rec = load_record(layout)
         self._seen: dict[str, tuple[str, float]] = {}   # group -> fingerprint, first seen at
         self._retry: dict[str, dict] = {}               # group -> attempts, resubscribes, at, sub, detail
         self._sending: Optional[str] = None
         self._held: Hold = (None, None)
         self._again = 0  # raised by resend_all and retry_now, so an older answer is not recorded
-        self._view: dict = {"state": "inactive", "core": 0, "groups": [], "users": [], "pins": None}
+        self._view: dict = {"state": "inactive", "core": 0, "groups": [], "users": [], "detects": [],
+                          "pins": None}
 
     # -- for the page and the integration --
 
@@ -128,6 +132,7 @@ class Outbox:
             self._rec.update(core=0, groups={}, refused={})
             self._retry.clear()
             self._save()
+            self._detects.update(self._saved, again=True)
             self._refresh()
 
     def retry_now(self) -> None:
@@ -137,6 +142,8 @@ class Outbox:
             self._rec["refused"] = {}
             self._retry.clear()
             self._save()
+            if any(d["state"] == "refused" for d in self._detects.status(self._saved)):
+                self._detects.update(self._saved, again=True)
             self._refresh()
 
     # -- the worker --
@@ -195,8 +202,11 @@ class Outbox:
         settings = self._read_settings() if target else None
         if not target or not settings:
             self._fps, self._marks = {}, []
-            self._view = {"state": "inactive", "core": 0, "groups": [], "users": [], "pins": None}
+            self._view = {"state": "inactive", "core": 0, "groups": [], "users": [], "detects": [],
+                          "pins": None}
             return None
+        self._saved = settings
+        self._detects.update(settings)
         guard = f"{target.guard_node_id}/{target.fabric_id}"
         if self._rec["guard"] != guard:  # another Guard, or the same one after a reset
             self._rec.update(guard=guard, core=0, groups={}, refused={}, users=[], maybe=[], pending_since=None)
@@ -321,7 +331,7 @@ class Outbox:
                 "overdue": self._overdue()}
         state = "refused" if "refused" in states else "delivered" if states == {"delivered"} else "pending"
         self._view = {"state": state, "core": self._rec["core"], "groups": groups,
-                      "users": self._users(), "pins": pins}
+                      "users": self._users(), "detects": self._detects.status(self._saved), "pins": pins}
 
     def _overdue(self) -> bool:
         since = self._rec["pending_since"]  # says nothing until this Guard has accepted PINs once

@@ -47,7 +47,8 @@ def _require_bools(**values) -> None:
 
 class SimGateway:
     def __init__(self, state_dir: Path, accounts_dir: Path, exit_delay_s: float = 0.5,
-                 counter: int | None = None, push_file: Path | None = None):
+                 counter: int | None = None, push_file: Path | None = None,
+                 detect_settings_file: Path | None = None):
         fixtures.check_counter(counter)
         self.state_file = state_dir / "guard-wdm-state.json"
         self.detects_file = state_dir / "detects-wdm-state.json"
@@ -74,6 +75,8 @@ class SimGateway:
         self._push: dict | None = None  # the Guard's answer to the last settings
         self._push_due: tuple[float, dict] | None = None
         self.pushed: list[str] = []  # the traits of each settings push
+        self._detect_settings_file = detect_settings_file
+        self._detect_answer: dict = {}  # the Detect's answer to its settings
         self._subscribed_at: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="sim-gateway", daemon=True)
@@ -88,7 +91,7 @@ class SimGateway:
         with self._lock:
             self._provisioned = report
             atomic_write_json(self.settings_file, fixtures.settings())
-            atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect))
+            atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect, settings=self._detect_answer))
             self._write_state_locked()
 
     def connect(self) -> None:
@@ -129,6 +132,21 @@ class SimGateway:
         slow = self._pin_delay_s if "0e01" in traits else 0.0  # the trait that carries PINs
         self._push_due = (time.monotonic() + slow, answer)
 
+    def _take_detect_settings_locked(self) -> None:
+        try:
+            sent = json.loads(self._detect_settings_file.read_text(encoding="utf-8"))
+            version, listed = sent["version"], [d["node_id"] for d in sent["detects"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        if fixtures.DETECT_NODE_ID not in listed or self._detect_answer.get("sac_settings_sent") == version:
+            return
+        self._detect_answer["sac_settings_sent"] = version
+        outcome = {"accept": "sac_settings_acked", "refuse": "sac_settings_refused"}.get(self._push_mode)
+        if outcome:
+            self._detect_answer[outcome] = version
+        atomic_write_json(self.detects_file,
+                          fixtures.detects_snapshot(**self._detect, settings=self._detect_answer))
+
     def set_guard(self, *, alarm: int | None = None, online: bool | None = None,
                   ac_present: bool | None = None) -> None:
         if alarm is not None and (type(alarm) is not int or alarm not in (1, 2, 3)):
@@ -147,7 +165,7 @@ class SimGateway:
             for key, value in (("open", open), ("motion", motion), ("tamper", tamper)):
                 if value is not None:
                     self._detect[key] = value
-            atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect))
+            atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect, settings=self._detect_answer))
 
     def set_silent(self, silent: bool) -> None:
         """A silent Guard takes commands but never answers, and reports nothing."""
@@ -198,6 +216,8 @@ class SimGateway:
                 if self.command_file.exists():
                     self._handle_command()
                 with self._lock:
+                    if self._detect_settings_file is not None:
+                        self._take_detect_settings_locked()
                     if self._push_file is not None and self._guard["online"]:
                         self._take_push_locked()
                         if self._push_due is not None and time.monotonic() >= self._push_due[0]:

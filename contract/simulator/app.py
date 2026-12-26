@@ -38,7 +38,8 @@ class AppSimulator:
         for path in (self.layout.state_dir, self.layout.accounts_dir, self.layout.sac_dir):
             path.mkdir(parents=True, exist_ok=True)
         self.gateway = SimGateway(self.layout.state_dir, self.layout.accounts_dir, exit_delay_s,
-                                  counter=0, push_file=self.layout.gateway_settings_file)
+                                  counter=0, push_file=self.layout.gateway_settings_file,
+                                  detect_settings_file=self.layout.detect_settings_file)
         self._stop = threading.Event()
 
     # -- what needs hardware in the real app --

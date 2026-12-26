@@ -20,10 +20,11 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .paths import Layout
 from .provisioning import fsync_dir
+from .settings_groups import TAG_KEYS, USER_KEYS
 
 log = logging.getLogger("sac.settings_push")
 
@@ -137,13 +138,39 @@ def clear_gateway_leftovers(layout: Layout) -> None:
             pass
 
 
+_LISTS = {"users": USER_KEYS, "nfc_tokens": TAG_KEYS}
+_BRACKETS = str.maketrans("[]{}", "()()")
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value.translate(_BRACKETS) if isinstance(value, str) else value
+
+
+def for_gateway(settings: dict) -> dict:
+    """The settings in a form that the gateway's parser reads whole.
+
+    It ends a list at the first unpaired "]" and an entry at the first "}", also inside a
+    text. A user named "Ann ]" cost everyone after her their PIN, and the Guard accepted the
+    shorter list. So names it has no use for are left out, and room names lose their brackets.
+    """
+    out = dict(settings)
+    for name, keys in _LISTS.items():
+        if isinstance(out.get(name), list):
+            out[name] = [{k: row[k] for k in keys if k in row} for row in out[name] if isinstance(row, dict)]
+    return _plain(out)
+
+
 def write_gateway_file(layout: Layout, settings: dict, traits: Optional[str], version: int) -> None:
     """Write the gateway's settings file; `traits` None means no allowlist (every trait)."""
     # The gateway's JSON parser takes the first occurrence of a key anywhere in the
     # text, so our keys come first and cannot be shadowed by anything in the settings.
     doc = {"version": int(version),
            **({"sac_push_traits": traits} if traits is not None else {}),
-           **{k: v for k, v in settings.items() if k not in ("version", "sac_push_traits")}}
+           **{k: v for k, v in for_gateway(settings).items() if k not in ("version", "sac_push_traits")}}
     _write_atomic(layout.gateway_settings_file, json.dumps(doc))
 
 

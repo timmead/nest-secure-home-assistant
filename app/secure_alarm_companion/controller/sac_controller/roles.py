@@ -55,6 +55,7 @@ def role_env(role: str, layout: Layout, prov: Provisioning) -> dict[str, str]:
             "GUARD_ENROLLMENT_DB": str(layout.accounts_db),
             "WYSE_WDM_STATE_PATH": str(layout.state_file),
             "WYSE_GUARD_SETTINGS_PATH": str(layout.gateway_settings_file),
+            "SAC_DETECT_SETTINGS_PATH": str(layout.detect_settings_file),
             "SAC_TUNNEL_LOG": str(layout.tunnel_log),
             "SAC_GUARD_ADDR_FILE": str(layout.guard_addr_file),
         })

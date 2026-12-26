@@ -157,7 +157,13 @@ This part needs a gateway patch. The Guard's settings file must keep its short l
 
 On connecting, upstream sends a Detect its settings *before* confirming the subscription. The same order broke the connection with our Guard, and patch 0004 had to remove it there. I keep upstream's order for Detects until I3 shows whether ours accept it. The fallback, sending after the subscription is confirmed, already exists in the gateway.
 
-No Detect has ever been paired on the real system, so this step ships last, after I3.
+If the settings before the subscription get no answer or a refusal, the gateway sends them once more after it, with the app keys if those were missing. Upstream does not.
+
+Each Detect has its own state: `delivered`, `refused` or `pending`, with the reason `detect_offline` until it connects. The Guard's own state does not depend on it.
+
+Upstream's parser ends a list at a `]` and an entry at a `}`, even inside a name. The app therefore sends the gateway only what it reads, and replaces brackets in room names.
+
+No Detect has ever been paired on the real system. The step was built before I3 at the user's request, so I3 is now the test of it: it must show whether our Detects accept the order on connecting.
 
 ## 5. Management API
 
@@ -341,7 +347,7 @@ Each step can be released by itself.
 | A | Outbox for the Guard, status on the page, Repair issue data | Fixes clock changes and the integration's own PIN, and makes removed PINs and schedules work for 1b |
 | B | Command table, jobs, events; the page moves onto them | Two browsers can no longer collide |
 | C | Contract, integration commands, sign-in page, simulator | iOS work can start |
-| D | Detect settings file and gateway patch | Needed before the first Detect is paired. After I3 |
+| D | Detect settings file and gateway patch | Needed before the first Detect is paired. Built before I3, which now tests it |
 
 Step A comes first because people and PINs are unsafe without it, and it depends on nothing else. Today it affects the PIN the integration creates for itself: changing or removing that user in the options does not reach the Guard until *Finish setup*.
 

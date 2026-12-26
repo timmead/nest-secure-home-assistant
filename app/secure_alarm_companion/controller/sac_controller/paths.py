@@ -54,6 +54,11 @@ class Layout:
         return self.state_dir / "guard-wdm-state.json"
 
     @property
+    def detects_state_file(self) -> Path:
+        # The gateway derives this from dirname(WYSE_WDM_STATE_PATH).
+        return self.state_dir / "detects-wdm-state.json"
+
+    @property
     def history_db(self) -> Path:
         return self.state_dir / "guard-history.sqlite"
 
@@ -117,6 +122,11 @@ class Layout:
     def gateway_settings_file(self) -> Path:
         # The settings the gateway pushes; written by settings_push, removed after each stage.
         return self.sac_dir / "gateway-settings.json"
+
+    @property
+    def detect_settings_file(self) -> Path:
+        # What the gateway sends to Detects, and which may connect; written by detect_settings.
+        return self.sac_dir / "detect-settings.json"
 
     @property
     def delivery_file(self) -> Path:

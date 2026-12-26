@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Fixed: a user name with a `]` in it kept every user's PIN except the first from reaching the Guard, and one with a `}` that user's own, while the page said that the PINs work. If you have such a name, press *Send everything again* on the page after this update.
+- Prepares for pairing Detects: each Detect gets its settings whenever it connects, and the page shows for each one whether it has them. This is not yet tested with a real Detect. Pairing itself is not possible yet.
+
 ## 0.7.0
 
 - New on the page: the Guard's options, such as the arming countdown, entry delays and what sets off the alarm. They reach the Guard by themselves.

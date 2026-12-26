@@ -179,12 +179,24 @@ Version 1 routes stay where other things use them: `state` for older integration
 | `setup/get` | Setup state, checklist, running or last job |
 | `setup/provision`, `setup/enrol`, `setup/finish` | Today's three steps. The last two start jobs |
 | `options/get`, `options/set` | Guard options, with allowed values and dependencies |
-| `settings/get`, `settings/resend` | Delivery status; send everything again |
+| `settings/get`, `settings/retry`, `settings/resend` | Delivery status; try what was refused again; send everything again |
 | `jobs/get` | One job by ID |
 
 `options` is the one Configuration area included now. It exercises the whole path: permission, check, conflict, write, delivery, status. The rest adds commands and not machinery.
 
 `options/get` returns limits with the values, for example the allowed countdowns (0, 10, 15, 30, 45, 60, 120, 180 and 300 seconds). Upstream silently rounds a value that is not allowed to the nearest one. We reject it, so that a client never shows something other than what was saved.
+
+An answer is `{"result": …}` or `{"error": {"code", "message", "field", "job"}}`; the last two only where they apply. An unknown parameter is refused and not ignored, because the caller would think it was used.
+
+| Code | Means |
+|---|---|
+| `invalid` | A parameter is wrong; `field` names it |
+| `not_ready` | An earlier step is missing |
+| `already_done` | Provisioned or enrolled already |
+| `conflict` | Changed by someone else in the meantime |
+| `busy` | A different job is running; `job` names it |
+| `not_found`, `unknown_command` | No such job; no such command |
+| `failed` | The app or its Guard API had an error |
 
 ### 5.3 Two clients editing
 
@@ -194,7 +206,7 @@ The revision belongs to the object and not to the whole file. Upstream's file ve
 
 ### 5.4 Events
 
-The stream sends one complete state document at connect and after each change, with a keepalive every 15 seconds. There are no partial updates, so a missed event cannot leave a client wrong. The document is small: setup, delivery status and the current job. The integration's existing event-stream parser reads it, and the 30-second poll remains only for older app versions.
+The page polls `setup/get` and does not use the stream, because I have not verified that Home Assistant's ingress proxy passes it on unbuffered. The stream sends one complete state document at connect and after each change, with a keepalive every 15 seconds. There are no partial updates, so a missed event cannot leave a client wrong. The document is small: setup, delivery status and the current job. A thread per stream compares the document twice a second, and at most 8 streams run at once. The integration's existing event-stream parser reads it, and the 30-second poll remains only for older app versions.
 
 ## 6. Jobs
 

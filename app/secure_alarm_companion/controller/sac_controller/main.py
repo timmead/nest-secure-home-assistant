@@ -18,19 +18,22 @@ from typing import Any, Callable, Optional
 
 from . import discovery, guard_logs, host_address, staging
 from .arm_history import ArmHistory
+from .commands import Commands
 from .controller import Controller
 from .disarm_job import DisarmJobs
 from .enrolment import Enrolment
 from .finish_setup import FinishSetup, _read_json, ready_target
 from .guard_api import GuardApi, fetch_timezone
+from .guard_options import GuardOptions
 from .ha_client import HaClient, call_service, open_websocket
 from .init_data import read_token
+from .jobs import Hardware, Jobs
 from .lock_links import LinkStore, LockLink
 from .lock_notify import Notifier
 from .options import DEFAULT_OPTIONS_FILE, load_options
+from .outbox import Outbox, make_gate
 from .paths import Layout
 from .server import make_server
-from .outbox import Outbox, make_gate
 from .settings_push import GatewayPush, safe_cleanup
 
 GUARD_API_URL = "http://127.0.0.1:8420"
@@ -138,18 +141,23 @@ def main() -> int:
     )
     token = partial(read_token, layout.token_file)
     push = GatewayPush(layout, read_state=partial(_read_json, layout.state_file))
+    hardware, jobs = Hardware(), Jobs(layout)
     outbox = Outbox(layout, push, read_settings=partial(_read_json, layout.settings_file),
-                    target=partial(ready_target, layout),
-                    gate=make_gate(layout, push, GuardApi(GUARD_API_URL, token, timeout=3.0)))
-    setup = FinishSetup(layout, GuardApi(GUARD_API_URL, token),
-                        timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox)
+                    target=partial(ready_target, layout), hardware=hardware,
+                    gate=make_gate(layout, push, GuardApi(GUARD_API_URL, token, timeout=3.0), hardware))
+    commands = Commands(
+        controller=controller, jobs=jobs, outbox=outbox,
+        enrolment=Enrolment(layout, jobs, hardware),
+        setup=FinishSetup(layout, GuardApi(GUARD_API_URL, token), jobs, hardware,
+                          timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox),
+        options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None))
     try:
         lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
     except Exception as err:  # the rest of the app works without it
         log.error("cannot start the lock link: %s", type(err).__name__)
         lock_link = None
     server = make_server(controller, host="0.0.0.0", port=INGRESS_PORT, token_reader=token,
-                         enrolment=Enrolment(layout), setup=setup,
+                         commands=commands,
                          guard_logs=partial(guard_logs.build_zip, layout), lock_link=lock_link,
                          outbox=outbox)
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()

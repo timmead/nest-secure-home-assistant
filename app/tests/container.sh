@@ -93,10 +93,13 @@ echo "ok: UNPROVISIONED"
 
 [[ "$(outsider "print(call('GET', '/')[0])")" == 403 ]] || fail "page reachable outside ingress"
 [[ "$(outsider "print(call('GET', '/controller/v1/state')[0])")" == 401 ]] || fail "state readable without token"
-[[ "$(outsider "print(call('POST', '/controller/v1/provision', {'guard_node_id': '1', 'fabric_id': '1'})[0])")" == 403 ]] \
-  || fail "provision allowed outside ingress"
+[[ "$(outsider "print(call('POST', '/controller/v2/commands/setup/provision', {'guard_node_id': '1', 'fabric_id': '1'})[0])")" == 401 ]] \
+  || fail "provision allowed without ingress or token"
+[[ "$(outsider "print(call('GET', '/controller/v2/events')[0])")" == 401 ]] || fail "events readable without token"
 token="$(docker exec "$NAME" cat /data/nest-guard-controller/owner-service-v2/accounts/api-token)"
 [[ "$(outsider "print(call('GET', '/controller/v1/state', token='$token')[0])")" == 200 ]] || fail "token rejected"
+[[ "$(outsider "s, b = call('POST', '/controller/v2/commands/setup/get', {}, token='$token'); print(s, json.loads(b)['result']['setup']['step'])")" == "200 provision" ]] \
+  || fail "setup/get with the token"
 [[ "$(outsider "s, b = call('GET', '/api/v1/health', port=8420); print(s, json.loads(b)['ok'])")" == "200 True" ]] \
   || fail "API health"
 [[ "$(outsider "print(call('GET', '/ghome/oauth/authorize', port=8420)[0])")" == 404 ]] || fail "ghome route open"
@@ -104,7 +107,7 @@ if proc_field owner-service-v2 Uid >/dev/null; then fail "a role is running befo
 echo "ok: access rules, API health, no roles yet"
 
 since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-out="$(ingress "s, b = call('POST', '/controller/v1/provision', {'guard_node_id': '18b430000000a001', 'fabric_id': '0011223344556677'}); print(s, json.loads(b).get('state'))")"
+out="$(ingress "s, b = call('POST', '/controller/v2/commands/setup/provision', {'guard_node_id': '18b430000000a001', 'fabric_id': '0011223344556677'}); print(s, json.loads(b)['result']['setup']['state'])")"
 [[ "$out" == "200 PROVISIONED" ]] || fail "provision returned: $out"
 wait_ready "$since"
 echo "ok: provisioned, three roles ready"

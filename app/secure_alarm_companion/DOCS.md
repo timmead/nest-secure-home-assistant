@@ -38,7 +38,7 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
 
    It asks for your Wi-Fi name and password and the Guard's Entry Key before it connects, and prints `NSR_GUARD_NODE_ID` and `NSR_FABRIC_ID` at the end. If the scan does not find the Guard, add `--scan-seconds 30`. A Guard that says "there was a problem setting up Wi-Fi" at the end may still have joined: check your router's device list.
 2. **IDs.** Enter both IDs on the app's page and press *Provision*. The app saves them once.
-3. **Enrol.** When the page shows `PROVISIONED`, enter the Guard's IP address (from your router; reserve it there) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include its contents in a bug report; they never contain the Entry Key.
+3. **Enrol.** When the page shows `PROVISIONED`, enter the Guard's IP address (from your router) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include its contents in a bug report; they never contain the Entry Key.
 4. **Finish setup.** When the page shows `ENROLLED`, enter the owner's name and a Master Passcode (4 to 8 digits) under *Finish setup* and press it. The app saves the Guard's settings with Home Assistant's time zone, copies the Guard's keypad secret, creates the owner, and then sends the settings to the Guard in stages. The Guard then stops asking for the Nest app, and the Master Passcode works at its keypad. Test it at the Guard's keypad afterwards.
 
    The stages, in order: `setup_complete` (the Guard leaves setup mode), `app_keys` (the keys the Guard needs to talk to the app) and `passcodes` (the owner and the keypad secret). After each one the app waits for the Guard to accept it. If the Guard refuses one of these, or stops answering, the app stops sending. Stages the Guard already accepted stay applied, the refused stage was not applied, and live data then returns on its own. Then each remaining setting goes on its own: `time_zone`, `arm_settings`, `alarm_settings`, `motion`, `intrusion`, `detects`, `nest_tags`, `security_030c`, `location` and `chimes`. The Guard's built-in Google Assistant setting is never sent: Assistant cannot work without Google's servers, and sending it (switched off) made the Guard restart its connection. One the Guard does not accept is marked (`refused`, `no_reply`, or `resubscribed` when the Guard restarted its connection instead of answering) and skipped; once the Guard is connected again the app carries on with the next. Live data can drop for a few minutes while a stage is refused. If only some stages were accepted, the send step shows *partial*. The page lists each stage under the steps, and the checklist ticks *Guard left setup mode*, *Passcodes sent to the Guard* and *All settings accepted* as they happen.
@@ -47,7 +47,7 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
 
    Pressing *Finish setup* again always sends the stages again and skips the keypad-secret and owner steps once they are done; that is the fix if a stage was refused (an owner already exists, so the passcode can then be left empty).
 
-The Guard's IP address must not change after enrolment (reserve it in your router); automatic discovery of the address is planned.
+After enrolment the app follows the Guard's address automatically. This host's address must not change after enrolment; if it does, enrol the Guard again.
 
 ## Locks that disarm the Guard
 

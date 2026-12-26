@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3
+
+- The app now follows the Guard's address. If your router gives the Guard a new address, the app picks it up the next time the Guard connects. You no longer need to reserve the Guard's address in your router.
+- The app page shows the Guard's current address and where it came from.
+
 ## 0.5.2
 
 - Fixed: with the Guard unplugged, Home Assistant kept showing mains power as

@@ -87,8 +87,13 @@ def mark_enrolled(layout: Layout) -> None:
                        {"enrolled_at": datetime.now(timezone.utc).isoformat()})
 
 
-def save_guard_ip(layout: Layout, ip: str) -> None:
-    write_private_json(layout.guard_file, {"guard_ip": ip})
+_SOURCES = ("enrol", "tunnel")
+
+
+def save_guard_ip(layout: Layout, ip: str, source: str = "enrol") -> None:
+    if source not in _SOURCES:
+        raise ValueError(f"guard address source must be one of {_SOURCES}, got {source!r}")
+    write_private_json(layout.guard_file, {"guard_ip": ip, "source": source})
 
 
 def load_guard_ip(layout: Layout) -> str | None:
@@ -96,5 +101,17 @@ def load_guard_ip(layout: Layout) -> str | None:
     try:
         raw = json.loads(layout.guard_file.read_text(encoding="utf-8"))
         return str(ipaddress.IPv4Address(raw["guard_ip"]))
-    except (FileNotFoundError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def load_guard_source(layout: Layout) -> str | None:
+    """Where the stored Guard address came from: "enrol" or "tunnel"; None if none stored."""
+    if load_guard_ip(layout) is None:
+        return None
+    try:
+        raw = json.loads(layout.guard_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    source = raw.get("source") if isinstance(raw, dict) else None
+    return source if source in _SOURCES else "enrol"

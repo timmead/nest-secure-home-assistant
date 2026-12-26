@@ -11,7 +11,8 @@
       "alarm",
       "setup",
       "options",
-      "settings"
+      "settings",
+      "people"
     ],
     "contract": {
       "oldest": 1,

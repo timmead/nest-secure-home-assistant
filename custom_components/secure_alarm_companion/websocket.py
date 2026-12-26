@@ -64,10 +64,11 @@ async def _info(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict)
     app = hub.sections(admin=False)["app"]
     state = runtime.app_state.data if runtime.app_state else None
     integration = await async_get_integration(hass, DOMAIN)
-    managed = runtime.app_state is not None and runtime.app_state.document is not None
+    document = runtime.app_state.document if runtime.app_state else None
     return {
         "contract": {"version": CONTRACT_VERSION, "oldest": CONTRACT_OLDEST},
-        "capabilities": ["alarm", *(("setup", "options", "settings") if managed else ())],
+        "capabilities": ["alarm", *(("setup", "options", "settings") if document else ()),
+                         *(("people",) if document and "people" in document else ())],
         "versions": {"integration": str(integration.version), "app": (state or {}).get("version")},
         "app": app,
         "may": hub.rights(user),
@@ -163,12 +164,13 @@ async def _panic(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict
 
 def _forward(name: str) -> Callable[..., Awaitable[dict]]:
     async def forward(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
-        return await _runtime(hass, hub).client.command(name, params)
+        return await _runtime(hass, hub).client.command(name, params, user_id=user.id)
     return forward
 
 
 FORWARDED = ("setup/get", "setup/provision", "setup/enrol", "setup/finish", "options/get", "options/set",
-             "settings/get", "settings/retry", "settings/resend", "jobs/get")
+             "settings/get", "settings/retry", "settings/resend", "jobs/get", "people/list", "people/set",
+             "people/clear", "people/view_pin", "people/suggest_pin", "people/connect", "people/remove_other")
 # Every command and who may call it. Compared with contract/companion/commands.yaml by a test.
 COMMANDS: dict[str, tuple[str, Callable[..., Awaitable[dict]] | None]] = {
     "info": (POLICY_READ, _info),

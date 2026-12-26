@@ -56,6 +56,10 @@
     "guard_pins_not_updated": {
       "title": "A PIN change has not reached the Guard",
       "description": "The Guard still has the previous list of PINs, so a removed or changed PIN may still work at its keypad, and a new one may not work yet. Open the Secure Alarm Companion app and look under \"Settings on the Guard\" for the reason. This message goes away once the Guard confirms the change."
+    },
+    "people_unknown": {
+      "title": "Connect the Guard's users to people in Home Assistant again",
+      "description": "The app no longer knows which of the Guard's users belongs to whom. This happens after a new Home Assistant installation, or if the app's own record was damaged. No PIN was removed, and all of them still work at the keypad. Open the Secure Alarm Companion app and, under \"People\", connect each user or remove it."
     }
   },
   "exceptions": {

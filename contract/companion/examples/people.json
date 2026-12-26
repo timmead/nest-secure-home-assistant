@@ -1,0 +1,53 @@
+{
+  "schema": "People",
+  "value": {
+    "known": true,
+    "others": [],
+    "people": [
+      {
+        "active": true,
+        "admin": true,
+        "can_sign_in": true,
+        "id": "user:00000000000000000000000000000001",
+        "name": "Mock User",
+        "owner": true,
+        "pin": {
+          "enabled": true,
+          "guard_owner": true,
+          "in_schedule": true,
+          "schedule": null,
+          "state": "active",
+          "viewed": null
+        },
+        "revision": "0123456789abcdef"
+      },
+      {
+        "active": true,
+        "admin": false,
+        "can_sign_in": true,
+        "id": "user:00000000000000000000000000000002",
+        "name": "Jo",
+        "owner": false,
+        "pin": {
+          "enabled": true,
+          "guard_owner": false,
+          "in_schedule": false,
+          "schedule": {
+            "days": [
+              1,
+              3
+            ],
+            "end_date": null,
+            "end_min": 1020,
+            "start_date": "2099-01-01",
+            "start_min": 540
+          },
+          "state": "off",
+          "viewed": null
+        },
+        "revision": "0123456789abcdef"
+      }
+    ],
+    "removing": []
+  }
+}

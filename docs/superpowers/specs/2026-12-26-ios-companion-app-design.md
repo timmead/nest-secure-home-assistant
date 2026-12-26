@@ -193,6 +193,8 @@ The full list stays available in diagnostics. The HA app's page shows it today a
 
 ### 6.3 People and PINs
 
+> **Superseded in part by the [People and PINs design](2026-12-26-people-and-pins-design.md)** (2026-12-26). Home Assistant's users are the source of truth, and our app stores only a PIN and settings against them. An administrator decides who may disarm.
+
 The goal is one person, one PIN, everywhere. This is the "next project" named by the [lock link design](2026-12-23-lock-link-design.md). It is bigger than the iOS app, so it gets its own design, but the app's API must be shaped for it from the start.
 
 **The record.** A person has a name, one PIN of 4 to 8 digits, an optional link to a Home Assistant user, a schedule, Tags, and the places the PIN goes: the Guard and any chosen locks. The link is optional because a cleaner or a child may need a PIN without a Home Assistant login. The HA app stores it. The Guard's user list becomes a copy.

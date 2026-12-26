@@ -1,131 +1,164 @@
 # People and PINs
 
-Date: 2026-12-26. Status: draft for review. Phase 1b of the [iOS companion plan](2026-12-26-ios-companion-app-design.md), built on the [HA foundations](2026-12-26-ha-foundations-design.md) (app 0.8.0, integration 0.2.0).
+Date: 2026-12-26. Status: revised the same day after the user's review; section 12 has what is still open. Phase 1b of the [iOS companion plan](2026-12-26-ios-companion-app-design.md), built on the [HA foundations](2026-12-26-ha-foundations-design.md) (app 0.8.0, integration 0.2.0).
 
 ## 1. Summary
 
-One list of people in the HA app. Each person has a name, one PIN, an optional schedule, an optional link to a Home Assistant user, and the places the PIN goes: the Guard and any chosen door locks.
+**Home Assistant's users are the source of truth.** An administrator gives a Home Assistant user a PIN, and the app keeps the Guard and the chosen door locks in step with it. Deleting the user in Home Assistant removes the PIN everywhere. There is no second list of people to maintain.
 
-It ships in three steps, and only the last one touches a lock:
+An administrator also decides who may disarm. Home Assistant has no such permission (section 4), so the app adds it.
 
 | Step | Delivers | Needs |
 |---|---|---|
-| E | People in the app and on its page, sent to the Guard | Nothing new |
-| F | `people/*` commands, and arm and disarm as the signed-in person | E. **The iOS app can start after this** |
+| E | PINs for Home Assistant users, on the Guard. View a PIN. Removal follows Home Assistant | Nothing new |
+| F | The right to disarm, and arm and disarm as the signed-in user | E. **The iOS app can start after this** |
 | G | PINs on door locks, through Lock Code Manager | E, and check L1 on the real lock |
-
-Lock work comes last because it carries the most unknowns and nothing in the phone app waits for it.
 
 ## 2. What must never happen
 
 - A client shows "removed" while the PIN still works somewhere.
+- A user deleted in Home Assistant keeps a working PIN without anyone being told.
+- A fault in Home Assistant, or a restored backup, removes everybody's PIN.
 - A code already on a lock is overwritten or deleted.
-- Someone's PIN is returned, logged, or confirmed as in use by a named person.
-- A phone disarms as a person other than the one signed in.
-- The last way to disarm at the keypad, the owner's PIN, is removed.
+- A PIN is logged, or shown to anyone who is not an administrator, by our app or integration.
+- A phone disarms as someone other than the signed-in user.
 
 ## 3. What exists today
 
-- **The Guard's users** live in upstream's settings file with their PINs. Upstream validates 4 to 8 digits, accepts duplicates, and gives a new user the lowest free number. A removed user's ID is therefore reused.
-- **The first user is the owner.** Upstream lets that user have no schedule. Our app needs an owner before it sends anything.
-- **Schedules** are evaluated by upstream every 30 seconds and sent to the Guard as a per-user on/off flag. The outbox delivers that change.
+- **The Guard's users** live in upstream's settings file with their PINs. Upstream validates 4 to 8 digits, accepts duplicates, and gives a new user the lowest free number, so a removed user's ID is reused.
+- **User number 1 is the Guard's owner.** Upstream does not allow a schedule for it, and our app sends nothing without it.
+- **Schedules** are evaluated by upstream every 30 seconds and sent as a per-user on/off flag, which the outbox delivers.
 - **The integration has its own Guard user**, "Home Assistant", for actions without a code. It can be turned off in the integration's options.
-- **There is no page for managing people.** *Finish setup* creates the owner, and nothing else can be edited.
 
-## 4. The person
+## 4. What Home Assistant and Alarmo offer
 
-```json
-{"id": "p-4c1f", "name": "Alex", "owner": false, "has_pin": true, "enabled": true,
- "schedule": {"mode": "scheduled", "days": [1, 2, 3], "start_min": 540, "end_min": 1020,
-              "start_date": null, "end_date": null},
- "ha_user": "…", "targets": {"guard": true, "locks": ["…"]}, "revision": "…"}
-```
+**Home Assistant** has three fixed groups: Administrators, Users and Read Only. Administrators and Users have the same rights over entities, so every normal user may operate every entity, the alarm panel included. The code can evaluate finer rules per entity, but it has no way to create such a group; a comment in its source says "until we get group management". So Home Assistant alone can say "administrator or not" and "may look only", but not "may disarm".
 
-- **ID:** random and never reused, unlike upstream's.
-- **PIN:** 4 to 8 digits, so that it is valid on both devices. Clients can set it and never read it.
-- **Home Assistant user:** optional, and at most one person per user. A cleaner or a child can have a PIN without a login.
-- **Owner:** exactly one. Always enabled, always on the Guard, no schedule, cannot be removed. The name, PIN and link can change.
-- **Revision:** random, and changed on each write. It is not derived from the PIN, because a PIN is short enough to find by trying them all.
+**Alarmo** has what you describe. Each of its users has `can_arm`, `can_disarm` and a limit to certain areas. Two differences matter:
 
-### 4.1 Where it is stored
+- Its users are its own list. Its README suggests using the same name as the Home Assistant account, but nothing connects the two.
+- The rights belong to the *code* that is typed. If Alarmo is set to need no code, it checks nobody.
 
-`sac/people.json`, a private file next to the outbox's records. It holds everything except the PIN of a person who is on the Guard. That PIN stays only in upstream's settings file, so that two copies cannot disagree. A PIN for locks only is stored in `people.json`.
+We take Alarmo's idea and attach it to the Home Assistant user instead of to a code.
 
-Moving a person onto or off the Guard moves the PIN. The new place is written first and the old one cleared after, so a crash leaves two copies and never none. At start, the Guard's copy wins.
+## 5. The model
 
-### 4.2 Taking over existing users
+### 5.1 Who can have a PIN
 
-At the first start, and whenever the list is read, each Guard user without a person becomes one. The user with number 1 becomes the owner. "Home Assistant" is not a person: it is shown as a system user that is changed in the integration's options.
+| In Home Assistant | Example | PIN | Can use the phone app |
+|---|---|---|---|
+| A user who can sign in | Family member | Optional | Yes |
+| A person *without* a login | Cleaner, child | Optional | No |
 
-A person is matched to a Guard user by upstream's ID *and* name, because IDs are reused. A user renamed directly through the Guard API therefore appears as a new person without a Home Assistant link. That fails safely: a link is lost, and never moved to someone else.
+Home Assistant's own *People* page creates both, so the second kind does not need a list of ours either. System accounts are left out.
 
-### 4.3 PINs
+What we store per user is only what Home Assistant has no place for: PIN, schedule, right to disarm, and which devices get the PIN. **Name and existence always come from Home Assistant.** The page links there to add, rename or delete someone.
 
-- A PIN must be unique among all people and "Home Assistant", including disabled ones. The answer is `pin_not_unique` and does not say who has it.
-- That answer still reveals that a PIN is in use. Only administrators can ask, and they can set any PIN anyway.
-- The page and the phone offer *Suggest a PIN*: random, unique, 6 digits.
-- Changing a PIN changes it everywhere it goes. There is no separate PIN per lock.
+### 5.2 Following Home Assistant
 
-## 5. Delivery
+The integration sends the app the full list when it starts and after each change. Home Assistant fires an event when a user is added, changed or removed.
 
-Each target reports on its own, and the person's state is the worst of them:
-
-| State | Meaning |
+| In Home Assistant | On the Guard and locks |
 |---|---|
-| `active` | Every target confirmed the PIN |
-| `off` | Every target confirmed that it is off (disabled or outside the schedule) |
-| `changing` | Some target may still accept the old PIN |
-| `not_yet_active` | Some target does not have it yet |
-| `removing` | Removed here, but some target may still accept it |
-| `refused` | A target rejected it. The reason is shown |
+| User deleted | PIN removed at once |
+| User deactivated | PIN turned off, back on when reactivated |
+| Login deleted, person entry kept | PIN removed. The entry can be given a new PIN |
+| Person entry without a login deleted | PIN removed |
+| Person entry deleted, login kept | Nothing. The user still exists |
+| Renamed | Renamed |
 
-A removed person stays in the list as `removing` until the last target confirms. The record keeps the name and targets, and the PIN only where a lock needs it for the removal.
+**Protection against wiping everyone.** A list counts only if it is complete and comes from a Home Assistant that has finished starting. If *none* of the known users is in it, as after a fresh installation, the app changes nothing and raises a Repair issue: link the users again, or remove their PINs. A backup from before a user was created also removes that user, and so the PIN. That is what "source of truth" means, and the page's history says it happened.
 
-**What users see:** nothing for `active`. The other states appear on the person they concern, in plain words. A PIN that may still work is always shown. There is no list of targets and groups, following "Showing delivery" in the iOS plan.
+**If a removal cannot reach a device,** the user stays on the page as "Removed. The PIN may still work on the Guard" until it is confirmed. After 15 minutes a Repair issue appears, as for every PIN change today. This also answers how an administrator deactivates such a PIN later: they do not have to, because the app keeps trying.
 
-**The Guard** uses the outbox from step A without changes. Its per-user states already have these meanings.
+### 5.3 The Guard's owner
 
-**Schedules are evaluated in one place,** upstream's function, for the Guard and for locks. If the HA host is down when a schedule ends, the PIN keeps working on both devices until it is back. The page says so next to the schedule.
+User number 1 is always **Home Assistant's owner account**, which Home Assistant refuses to delete. The Guard therefore can never lose its owner, and no rule for handing the role over is needed. That account must have a PIN, and *Finish setup* asks for it.
 
-## 6. Commands
+At the first start after the update, the existing Guard owner is connected to that account and takes its name. The PIN does not change. Any other existing Guard user keeps working and is listed as "not in Home Assistant", with two choices: connect to a user, or remove. The integration's "Home Assistant" user is a system user and is not listed there.
 
-All are for administrators and are added to the existing table, so the page and the phone use the same ones. The contract stays at version 1, because it only gains commands and fields.
+### 5.4 Storage
+
+`sac/people.json`, a private file. It keeps Home Assistant's IDs, never names alone, because names can repeat. PINs of users who are on the Guard stay in upstream's settings file only, so that two copies cannot disagree. A PIN for locks only is stored in `people.json`.
+
+When a PIN moves between the two, the new place is written first and the old one cleared after. A crash leaves two copies and never none.
+
+A record is matched to a Guard user by upstream's ID *and* name, because upstream reuses IDs.
+
+### 5.5 PINs
+
+- **4 to 8 digits**, valid on both kinds of device. One PIN per user, the same everywhere.
+- **Unique**, including turned-off users. The answer `pin_not_unique` does not say who has it.
+- **Suggest a PIN** gives a free one of 6 digits.
+- **An administrator can view a PIN**, to share it with a person. It is a separate action for one user, and lists never contain PINs. The app records who viewed whose PIN and when, and not the PIN. On the phone the action asks for Face ID, and the PIN is hidden again when the app leaves the screen.
+
+## 6. The right to disarm
+
+An administrator chooses one per user:
+
+| Setting | From the phone or a dashboard | At the keypad and by lock link |
+|---|---|---|
+| **No** | Refused, even with a valid PIN | Their PIN works |
+| **With a PIN** | Asks for a PIN each time | Their PIN works |
+| **Yes** | No PIN needed | Their PIN works |
+
+- **Defaults:** *Yes* for administrators, who could grant it to themselves anyway. *No* for everyone else until an administrator changes it.
+- ***With a PIN*** is for a shared account, such as a wall tablet. The PIN decides who disarmed.
+- **The keypad column does not change.** The Guard knows a PIN or it does not. To stop someone there, turn off or remove their PIN.
+- **Arming** stays open to everyone who may operate the alarm panel. Alarmo has a separate right for it, and one can be added here if you want it.
+- **Schedules** also apply to disarming without a PIN.
+
+### 6.1 Where it is enforced
+
+In the integration, for the phone's commands *and* for the existing alarm panel. If the panel did not check, any user could call its disarm action and get around the rule. Home Assistant passes the calling user along with each action, so the panel can check it.
+
+| Who asks | Result |
+|---|---|
+| Phone app | Checked. The user comes from the authenticated connection, and the message has no field for it |
+| Dashboard, or an action called by a user | Checked. This changes today's behaviour |
+| Script run by a user | Checked as that user |
+| Automation | Not checked, because no user is behind it. Administrators write automations |
+
+**What this cannot stop:**
+
+- A user can start an automation that disarms, if one exists.
+- If Alarmo is connected to the Guard by automations, its own codes decide. Alarmo without a code lets any user disarm.
+- A user who knows a valid PIN can use it at the keypad. This matters for section 8.2.
+
+### 6.2 Disarming without a PIN
+
+1. The phone sends `disarm` without a PIN.
+2. The integration takes the user from the connection and passes its ID to the app.
+3. The app checks the right, that the user is active and on the Guard, and the schedule.
+4. It sends the disarm with that user's Guard ID. The Guard's command carries a user and no PIN, so its history shows who it was.
+
+A user who has the right but no PIN is not on the Guard. Their disarm is sent as "Home Assistant", and the app's own history adds the name.
+
+Errors: `not_allowed`, `pin_required`, `pin_disabled`, `outside_schedule`. The phone asks for Face ID before a disarm by default. Home Assistant cannot check that this happened, so it protects against a borrowed phone and not against a stolen login.
+
+Arming uses the same path. If *Ask for a PIN to arm* is on, *Yes* counts as the PIN.
+
+**It uses the same command lock, retry and late-arm rules as today,** through a new local route in the Guard API process. `lock_disarm.py` belongs to the lock-link stream and is not changed.
+
+## 7. Delivery and commands
+
+Each device reports on its own, and the user's state is the worst of them: `active`, `off`, `changing` (the old PIN may still work), `not_yet_active`, `removing` (may still work), `refused`. The Guard uses the outbox from step A without changes.
+
+**What users see:** nothing for `active`. The other states appear on the person they concern, in plain words. A PIN that may still work is always shown. There is no list of settings groups, following "Showing delivery" in the iOS plan.
+
+**Schedules are evaluated in one place,** upstream's function, for the Guard and for locks. If the HA host is down when a schedule ends, the PIN keeps working on both until it is back. The page says so next to the schedule.
 
 | Command | Does |
 |---|---|
-| `people/list` | People, their delivery states, system users, possible targets, Home Assistant users that can be linked |
-| `people/add` | Name, PIN and optional fields |
-| `people/update` | `id`, `revision`, and only the changed fields |
-| `people/remove` | `id`, `revision` |
-| `people/suggest_pin` | A free PIN. The only answer that contains one, and it belongs to nobody yet |
+| `people/list` | Home Assistant's users and people with their settings and delivery states, users "not in Home Assistant", and the devices that can be chosen. No PINs |
+| `people/set` | One user, with `revision` and only the changed fields: PIN, schedule, right to disarm, devices |
+| `people/clear` | Removes the PIN and settings. The Home Assistant user stays |
+| `people/view_pin` | One user's PIN. Recorded |
+| `people/suggest_pin` | A free PIN |
 
-The app cannot list Home Assistant users by itself in a form it can trust to stay current, so the integration adds them to `people/list` and checks the ID on a write. The page lists them through the app's existing Home Assistant connection.
+All are for administrators. The contract stays at version 1, because it only gains commands and fields. `revision` is random and not derived from the PIN, which is short enough to find by trying them all. New error codes: `pin_not_unique`, `owner_required`, `not_allowed`, `pin_required`.
 
-New error codes: `pin_not_unique`, `owner_required`, `ha_user_taken`.
-
-`info` gains `person`: the name and ID of the person linked to the signed-in user, or `null`. The phone uses it to decide whether to ask for a PIN.
-
-## 7. Arm and disarm as the signed-in person
-
-1. The phone sends `disarm` without a PIN.
-2. The integration takes the user ID from the authenticated connection. The message has no field for it.
-3. It passes that ID to the app. The app finds the person and checks that they are enabled, on the Guard and inside their schedule.
-4. The app sends the disarm with that person's Guard user ID. The Guard's command carries a user and no PIN.
-
-| Case | Answer |
-|---|---|
-| No person linked | `pin_required`. The phone asks for a PIN, as today |
-| Person disabled | `pin_disabled` |
-| Outside the schedule | `outside_schedule` |
-| A PIN was sent | The PIN decides, and the link is ignored |
-
-Arming works the same way, except that a user without a link arms as "Home Assistant", as today. If the Guard option *Ask for a PIN to arm* is on, a link counts as the PIN.
-
-**Why this is acceptable.** Home Assistant's login is the control, as agreed on 2026-12-26. Someone with an unlocked phone can disarm. The phone therefore asks for Face ID before a disarm by default. Home Assistant cannot check that this happened, so it protects against a borrowed phone and not against a stolen login.
-
-**The command goes through the same path as today's:** the same command lock, the same single retry, and the same rules about arms that arrive late. It is a new local route in the Guard API process. `lock_disarm.py` belongs to the lock-link stream and is not changed.
-
-The Home Assistant alarm panel keeps its behaviour: with a code, or as "Home Assistant" without one.
+`info` gains `disarm` for the signed-in user: `no`, `pin` or `yes`. The phone shows the matching control, and the integration decides again on every command.
 
 ## 8. Door locks
 
@@ -144,26 +177,27 @@ The Home Assistant alarm panel keeps its behaviour: with a code, or as "Home Ass
 The user installs it and creates its entry with their locks. We do not automate that. Our app then lists that entry's locks as targets. Without it, the page explains what to install, and everything else works.
 
 - Locks in one entry share all of its users. A person who should be on one lock only needs a second entry. The page shows entries as targets, named after their locks.
-- Our app manages only the users that it added, and remembers which those are. Others are shown as "managed in Lock Code Manager" and can be taken over by typing their PIN here.
+- Our app manages only the users that it added, and remembers which those are. Others stay untouched and are shown as "added in Lock Code Manager".
 - If someone edits one of our users there, the page shows the difference and offers *Send again*. Nothing is copied back.
 
 ### 8.2 The cost: PINs become readable in Home Assistant
 
-This is the decision for you, because the same PIN disarms the alarm. Today no Guard PIN can be read from Home Assistant. With Lock Code Manager:
+Accepted by the user on 2026-12-26. Letting an administrator view a PIN (5.5) is a different thing from what happens here, because this reaches **every** user:
 
 1. **Every user of your Home Assistant can read the PIN.** It is the state of a text entity. The project's own code says so: "the PIN entities' states remain readable to them", meaning non-administrators.
 2. **It is stored in the history database and in backups that include it.** The recorder stores that state, and also each action call with its data. By default it excludes neither.
 3. **Reading it leaves no trace, and it keeps working** after that person loses access to Home Assistant.
 
-What a non-administrator could already do matters here: open the lock from Home Assistant, and disarm without a code while that option is on. So what they gain is a code that works at the door and the keypad, away from Home Assistant.
+**It weakens the right to disarm.** A user set to *No* cannot disarm through Home Assistant, even with a PIN. But they can read someone else's PIN and type it at the keypad. So once a PIN is on a lock this way, *No* limits remote use only.
 
 | Option | For | Against |
 |---|---|---|
-| **A. Lock Code Manager, off per person until chosen (recommended)** | Does the hard part, and supports far more than Z-Wave | The exposure above |
-| B. Our integration writes to Z-Wave locks itself | No entity, no action call, no history. PINs stay in the app | Z-Wave only. We would own slot choice, reading back and repairs, for locks that we cannot test |
-| C. A different PIN for locks | A leaked lock PIN does not disarm at the keypad | Gives up "one person, one PIN". With lock link on, the lock PIN disarms anyway |
+| **A. Lock Code Manager, off per user until chosen (accepted)** | Does the hard part, and supports far more than Z-Wave | The exposure above |
+| B. Our integration writes to Z-Wave locks itself | No entity, no action call, no history. Only administrators can see a PIN | Z-Wave only. We would own slot choice, reading back and repairs, for locks that we cannot test |
 
-With A, the page warns about this before the first lock is ticked. It also gives the recorder settings that keep the PINs out of the database:
+B stays possible later: a lock is a delivery target, and what is behind it can be changed without touching the rest.
+
+The page warns about this before the first lock is ticked. It also gives the recorder settings that keep the PINs out of the database:
 
 ```yaml
 recorder:
@@ -195,50 +229,53 @@ Steps 1, 2 and 5 can be done from anywhere. Steps 3 and 4 need someone at the do
 A *People* section replaces the user list under *Settings on the Guard*. The rest of that list stays as a development aid until the page is redesigned.
 
 ```
-People
-Jo       Owner                                       [Edit]
-Alex     Mon-Fri   PIN not yet active on Front door  [Edit]
-Sam                Removed. The PIN may still work on the Guard
-
-[Add person]
-System: Home Assistant, used for actions without a code
+People                                        Add or remove people in Home Assistant >
+Jo       Owner     Disarm: yes                                      [Edit]
+Alex     Mon-Fri   Disarm: no    PIN not yet active on Front door   [Edit]
+Tablet   No PIN    Disarm: with a PIN                               [Edit]
+Sam      Removed. The PIN may still work on the Guard
 ```
 
-*Edit* holds name, new PIN, schedule, enabled, Home Assistant user, targets and *Remove*. The phone shows the same fields in phase 4.
+*Edit* holds the PIN (view, change, suggest, remove), schedule, right to disarm and devices. The phone shows the same in phase 4.
 
 ## 10. Failure and mixed versions
 
 | Case | Result |
 |---|---|
-| `people.json` is damaged | It is set aside, and people are rebuilt from the Guard's users. Links and lock targets are lost, and a Repair issue says so |
-| The app stops between writing the PIN and the record | The next read takes over the user. No PIN is lost |
-| Lock Code Manager is removed | Locks show `unreachable`. PINs may still work there, and the page says so |
-| Old integration, new app | Works as today. No commands for people, and disarm needs a PIN |
-| New integration, old app | `people/*` answers `app_too_old`. Disarm needs a PIN |
+| Home Assistant is restarting or unreachable | Nothing changes. PINs keep working |
+| None of the known users exists any more | Nothing changes, and a Repair issue asks (5.2) |
+| `people.json` is damaged | It is set aside. The Guard's users appear as "not in Home Assistant" and keep working. Everyone but administrators loses the right to disarm, and a Repair issue says so |
+| Lock Code Manager is removed | Its locks show as unreachable. PINs may still work there, and the page says so |
+| Old integration, new app | The app never gets a list, so nothing is removed. Everything works as today |
+| New integration, old app | `people/*` answers `app_too_old`. The alarm panel works as today |
+
+**The update changes who can disarm.** Users who are not administrators can disarm from dashboards today, without a code while that option is on. After step F they cannot until an administrator allows it. The changelog says this first, and a Repair issue lists it once if such users exist.
 
 ## 11. Testing
 
-- **App:** taking over users, reused IDs, a crash at each write, duplicate PINs, the owner's rules, two clients editing at once.
-- **Disarm:** each case in section 7 against the simulated Guard, and a message that tries to name another user.
-- **No PIN** in any answer, log line, event or record, using the existing scan with known PINs.
+- **Following Home Assistant:** each row of 5.2, changes made while the app is stopped, an incomplete list, a list with nobody known in it.
+- **The right to disarm:** each setting, through the phone's command, the alarm panel, a script and an automation, and a message that tries to name another user.
+- **App:** connecting existing users, reused IDs, a crash at each write, duplicate PINs, two clients editing at once.
+- **No PIN** in any log line, event, list or record. Only `people/view_pin` and `people/suggest_pin` return one.
 - **Locks:** a fake Lock Code Manager that accepts, refuses, stays silent and disappears. Then the real one with its virtual lock.
-- **Contract:** new examples recorded from a real run.
 
 **Hardware checks**
 
 | Step | Check |
 |---|---|
-| E | Add a person: the PIN works at the keypad. Give them a schedule that ends in 5 minutes: it stops. Remove them: it stops |
-| F | Disarm as a linked user who is **not** the owner. The Guard accepts it, and its history shows the right name |
-| G | L1, then add and remove a person on both the Guard and the lock |
+| E | Give a user a PIN: it works at the keypad. Give them a schedule that ends in 5 minutes: it stops. Delete the user in Home Assistant: it stops |
+| F | Disarm as a user who is **not** the owner. The Guard accepts it, and its history shows the right name |
+| G | L1, then give and remove a PIN on both the Guard and the lock |
 
-## 12. Decisions for you
+## 12. Decisions
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
-| 1 | May PINs be readable in Home Assistant through Lock Code Manager? | Yes, off per person until chosen, with the warning (option A). Steps E and F do not depend on the answer |
-| 2 | Disarm from the phone without a PIN for linked people? | Yes, with Face ID on by default. You agreed to the link on 2026-12-26, and this adds the Face ID default |
-| 3 | Should removing the Home Assistant user also disable the person? | No. Remove only the link, and raise a Repair issue. The person may still need the keypad |
+| 1 | May PINs be readable in Home Assistant through Lock Code Manager? | **Yes** (user, 2026-12-26). Administrators can also view a PIN in the app and on the phone |
+| 2 | Disarm from the phone without a PIN? | **Yes for now** (user), for users an administrator allows |
+| 3 | Does deleting a Home Assistant user stop the PIN? | **Yes** (user). Home Assistant's users are the source of truth |
+| 4 | People without a login, such as a cleaner | **Open.** Recommended: use Home Assistant's own person entries (5.1) |
+| 5 | Users who are not administrators, after the update | **Open.** Recommended: no disarming until an administrator allows it (section 10) |
 
 ## 13. Not verified
 
@@ -246,12 +283,13 @@ System: Home Assistant, used for actions without a code
 - **[UNVERIFIED]** The Guard obeys the per-user *enabled* flag that schedules rely on (step A, check 5).
 - **[UNVERIFIED]** Lock Code Manager sees the code in slot 2 (L1), and works with this lock at all.
 - **[UNVERIFIED]** The pattern `text.*_pin` matches its PIN entities.
-- **[UNVERIFIED]** The recorder findings hold in Home Assistant 2026.12. I read them in 2026.10.4.
+- **[UNVERIFIED]** Home Assistant 2026.12 behaves like the 2026.10.4 source I read, for the recorder, users, people and the calling user of an action.
 
 ## Sources
 
 - Users, schedules and the arm command: `.upstream/server/owner-service/wyse_guard_api.py`
 - Delivery states: `app/secure_alarm_companion/controller/sac_controller/outbox.py`
 - Lock Code Manager: `README.md`, `services.yaml`, `text.py`, `binary_sensor.py`, `websocket.py`, `ha/services.py`, `ha/slot_coordinator.py`, `model/events.py`
-- Home Assistant 2026.10.4: `core.py` (the action event carries the data), `components/recorder/core.py` (every event type not excluded is stored)
+- Home Assistant 2026.10.4: `auth/permissions/system_policies.py` and `auth/auth_store.py` (groups), `auth/__init__.py` (user events, the owner cannot be removed), `components/person/__init__.py`, `components/automation/__init__.py` (no user in an automation's context), `core.py` and `components/recorder/core.py` (action data is stored)
+- [Alarmo](https://github.com/nielsfaber/alarmo) 1.10.20: `store.py`, `alarm_control_panel.py`, `README.md`
 - Slot 2 and the empty user list: [lock link design](2026-12-23-lock-link-design.md)

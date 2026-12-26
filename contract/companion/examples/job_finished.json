@@ -1,0 +1,33 @@
+{
+  "schema": "Job",
+  "value": {
+    "error": null,
+    "finished_at": "2027-01-15T08:00:00Z",
+    "id": "j-1a2b3c4d",
+    "kind": "finish_setup",
+    "started_at": "2027-01-15T08:00:00Z",
+    "state": "succeeded",
+    "steps": [
+      {
+        "detail": "Time zone UTC",
+        "name": "settings",
+        "state": "done"
+      },
+      {
+        "detail": "Synced from the Guard",
+        "name": "fabric_secret",
+        "state": "done"
+      },
+      {
+        "detail": "Created Ann",
+        "name": "owner",
+        "state": "done"
+      },
+      {
+        "detail": "All settings accepted",
+        "name": "send",
+        "state": "done"
+      }
+    ]
+  }
+}

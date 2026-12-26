@@ -2,6 +2,11 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.2.0
+
+- New: the commands, live updates and sign-in page that the coming iOS app will use. Users see and control what their Home Assistant permissions for the alarm panel allow, and only administrators can set up or change the Guard. Managing the Guard this way needs app 0.7.0. Nothing changes for your entities.
+- Changed: with app 0.7.0 the app's state arrives at once instead of every 30 seconds.
+
 ## 0.1.6
 
 - New: a repair issue appears when the Guard has refused a PIN change, or has not confirmed one within 15 minutes, because a removed or changed PIN may still work at its keypad. This needs app 0.6.0.

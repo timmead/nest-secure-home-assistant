@@ -1,0 +1,277 @@
+# JSON Schema for contract version 1: what the integration sends to the iOS app and takes from it.
+#
+# For clients: ignore fields and enum values you do not know. They may be added without a new
+# version. Act on error codes, never on message texts.
+$schema: https://json-schema.org/draft/2020-12/schema
+$defs:
+  NoParams: {type: object, maxProperties: 0}
+  Nothing: {type: "null"}
+
+  ArmParams:
+    type: object
+    required: [mode]
+    additionalProperties: false
+    properties:
+      mode: {enum: [home, away]}
+      pin: {type: string, description: "Required when guard.pin_to_arm is true."}
+  DisarmParams:
+    type: object
+    required: [pin]
+    additionalProperties: false
+    properties: {pin: {type: string}}
+  Outcome:
+    type: object
+    required: [result]
+    properties:
+      result:
+        enum: [confirmed, not_confirmed]
+        description: >-
+          confirmed: the Guard reports the new state. not_confirmed: no answer in time. The command
+          may still take effect, so keep showing the Guard's own state and say so.
+
+  ProvisionParams:
+    type: object
+    required: [guard_node_id, fabric_id]
+    additionalProperties: false
+    properties:
+      guard_node_id: {type: string}
+      fabric_id: {type: string}
+      advertise_host: {type: string, description: "The address the user was shown; a conflict if it has changed."}
+  EnrolParams:
+    type: object
+    required: [guard_ip, entry_key]
+    additionalProperties: false
+    properties: {guard_ip: {type: string}, entry_key: {type: string}}
+  FinishParams:
+    type: object
+    required: [owner_name, pin]
+    additionalProperties: false
+    properties: {owner_name: {type: string}, pin: {type: string}}
+  OptionsParams:
+    type: object
+    required: [revision, values]
+    additionalProperties: false
+    properties:
+      revision: {type: string, description: From options/get or the last options/set.}
+      values: {type: object, description: Only the options to change.}
+  JobParams:
+    type: object
+    required: [id]
+    additionalProperties: false
+    properties: {id: {type: string}}
+
+  Info:
+    type: object
+    required: [contract, capabilities, versions, app, may]
+    properties:
+      contract:
+        type: object
+        required: [version, oldest]
+        properties: {version: {type: integer}, oldest: {type: integer, description: Oldest version still served.}}
+      capabilities:
+        type: array
+        items: {type: string}
+        description: "What can be done now: alarm, setup, options, settings. Ask this, not the versions."
+      versions:
+        type: object
+        required: [integration, app]
+        properties: {integration: {type: string}, app: {type: [string, "null"]}}
+      app: {$ref: "#/$defs/App"}
+      may:
+        type: object
+        required: [view, control, manage]
+        properties: {view: {type: boolean}, control: {type: boolean}, manage: {type: boolean}}
+
+  Event:
+    type: object
+    required: [server_time, sections]
+    properties:
+      server_time: {type: integer, description: "Milliseconds since 1970. Count down against this, not the phone's clock."}
+      sections:
+        type: object
+        description: >-
+          The first event has every section the user may see. Later ones have only those that changed,
+          each whole. If every section becomes null, the user has lost access.
+        properties:
+          guard: {anyOf: [{$ref: "#/$defs/Guard"}, {type: "null", description: No Guard yet}]}
+          app: {anyOf: [{$ref: "#/$defs/App"}, {type: "null"}]}
+          setup: {anyOf: [{$ref: "#/$defs/Setup"}, {type: "null"}]}
+          settings: {anyOf: [{$ref: "#/$defs/Settings"}, {type: "null"}]}
+          job: {anyOf: [{$ref: "#/$defs/Job"}, {type: "null"}]}
+
+  Guard:
+    type: object
+    required: [id, name, online, stale, last_report, mode, phase, countdown_ends, pin_to_arm, tampered, power, problems, detects]
+    properties:
+      id: {type: string}
+      name: {type: string}
+      online: {type: boolean}
+      stale: {type: boolean, description: "True: Home Assistant has lost the app, so this may be out of date."}
+      last_report: {type: [string, "null"]}
+      mode: {enum: [disarmed, home, away, null]}
+      phase: {enum: [disarmed, arming, armed, entry_delay, alarm, null]}
+      countdown_ends: {type: [integer, "null"], description: "Milliseconds since 1970; null if the Guard did not say."}
+      pin_to_arm: {type: boolean}
+      tampered: {type: boolean}
+      power:
+        type: object
+        required: [mains, battery_pct, battery]
+        properties: {mains: {type: boolean}, battery_pct: {type: [integer, "null"]}, battery: {type: [string, "null"]}}
+      problems:
+        type: array
+        items:
+          type: object
+          required: [code, label]
+          properties: {code: {}, label: {type: [string, "null"]}}
+      detects:
+        type: array
+        items: {$ref: "#/$defs/Detect"}
+  Detect:
+    type: object
+    required: [id, name, room, placement, online, open, last_motion, tampered, battery]
+    properties:
+      id: {type: string}
+      name: {type: string}
+      room: {type: [string, "null"]}
+      placement: {enum: [door, window, wall, object, null]}
+      online: {type: boolean}
+      open: {type: [boolean, "null"], description: Null on a wall or when not known.}
+      last_motion: {type: [string, "null"]}
+      tampered: {type: boolean}
+      battery: {type: [string, "null"]}
+  App:
+    type: object
+    required: [reachable, too_old, state, setup_step]
+    properties:
+      reachable: {type: boolean}
+      too_old: {type: boolean, description: "True: the app must be updated before anything can be managed."}
+      state: {enum: [unprovisioned, provisioned, enrolled, fault, null]}
+      setup_step: {enum: [provision, enrol, finish, done, null]}
+
+  Setup:
+    type: object
+    required: [state, problems, step, checklist, guard_node_id, fabric_id, advertise_host, guard_ip, guard_connected, version]
+    properties:
+      state: {enum: [UNPROVISIONED, PROVISIONED, ENROLLED, FAULT]}
+      problems: {type: array, items: {type: string}}
+      step: {enum: [provision, enrol, finish, done, null]}
+      checklist: {type: object, additionalProperties: {type: [boolean, "null"]}}
+      guard_node_id: {type: [string, "null"]}
+      fabric_id: {type: [string, "null"]}
+      advertise_host: {type: [string, "null"]}
+      guard_ip: {type: [string, "null"]}
+      guard_connected: {type: boolean}
+      version: {type: string}
+  SetupAndJob:
+    type: object
+    required: [setup, job]
+    properties:
+      setup: {$ref: "#/$defs/Setup"}
+      job: {anyOf: [{$ref: "#/$defs/Job"}, {type: "null"}]}
+
+  Settings:
+    type: object
+    required: [state, groups, users, pins]
+    properties:
+      state: {enum: [inactive, pending, refused, delivered]}
+      groups:
+        type: array
+        items:
+          type: object
+          required: [name, state, reason, detail]
+          properties:
+            name: {type: string}
+            state: {enum: [pending, sending, refused, delivered]}
+            reason: {enum: [guard_offline, armed, busy, retrying, after_passcodes, null]}
+            detail: {type: string}
+      users:
+        type: array
+        items:
+          type: object
+          required: [id, name, state]
+          properties: {id: {type: string}, name: {type: string}, state: {type: string}}
+      pins:
+        type: [object, "null"]
+        required: [delivered, refused, overdue]
+        properties: {delivered: {type: boolean}, refused: {type: boolean}, overdue: {type: boolean}}
+
+  Job:
+    type: object
+    required: [id, kind, state, steps, error, started_at, finished_at]
+    properties:
+      id: {type: string}
+      kind: {type: string}
+      state: {enum: [running, succeeded, partial, failed]}
+      steps:
+        type: array
+        items:
+          type: object
+          required: [name, state, detail]
+          properties:
+            name: {type: string}
+            state: {enum: [pending, running, done, skipped, partial, failed]}
+            detail: {type: string}
+      error:
+        type: [object, "null"]
+        required: [code, message]
+        properties: {code: {type: string}, message: {type: string}}
+      started_at: {type: string}
+      finished_at: {type: [string, "null"]}
+      log: {type: array, items: {type: string}, description: Only from the commands, not in events.}
+  StartedJob:
+    allOf:
+      - {$ref: "#/$defs/Job"}
+      - type: object
+        required: [attached]
+        properties:
+          attached: {type: boolean, description: "True: it was already running, and what was sent was not used. Say so."}
+
+  Options:
+    type: object
+    required: [revision, values, fields]
+    properties:
+      revision: {type: string}
+      values: {type: object}
+      fields:
+        type: object
+        additionalProperties:
+          type: object
+          required: [type]
+          properties:
+            type: {enum: [boolean, choice]}
+            choices: {type: array}
+            labels: {type: object}
+            requires: {type: string, description: The option that must be on for this one to be on.}
+
+  Error:
+    type: object
+    required: [code, message]
+    properties:
+      code:
+        enum:
+          - not_configured      # the integration is not added
+          - app_unreachable
+          - app_too_old
+          - not_ready           # an earlier setup step is missing
+          - already_done
+          - invalid             # field names the parameter
+          - conflict            # changed by someone else; read again
+          - busy                # job names the running job
+          - not_found
+          - refused             # the Guard or the app said no
+          - guard_offline
+          - pin_invalid
+          - pin_locked_out
+          - pin_disabled
+          - outside_schedule
+          - failed              # an error inside the app or the integration
+          - unauthorized        # Home Assistant's own
+          - unknown_command     # Home Assistant's own: the integration is older than the client
+      message: {type: string}
+      field: {type: string}
+      job: {type: string}
+  SignIn:
+    description: GET /api/secure_alarm_companion/sign_in without a code, as a check before signing in.
+    type: object
+    required: [contract]
+    properties: {contract: {$ref: "#/$defs/Info/properties/contract"}}

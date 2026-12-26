@@ -1,0 +1,44 @@
+{
+  "schema": "Event",
+  "value": {
+    "sections": {
+      "app": {
+        "reachable": true,
+        "setup_step": "provision",
+        "state": "unprovisioned",
+        "too_old": false
+      },
+      "guard": null,
+      "job": null,
+      "settings": {
+        "core": 0,
+        "groups": [],
+        "pins": null,
+        "state": "inactive",
+        "users": []
+      },
+      "setup": {
+        "advertise_host": "192.0.2.10",
+        "advertise_host_source": "option",
+        "checklist": {
+          "config_done": null,
+          "fabric_secret": false,
+          "owner": false,
+          "pincodes_configured": null,
+          "settings_accepted": null,
+          "settings_saved": false
+        },
+        "fabric_id": null,
+        "guard_connected": false,
+        "guard_ip": null,
+        "guard_ip_source": null,
+        "guard_node_id": null,
+        "problems": [],
+        "state": "UNPROVISIONED",
+        "step": "provision",
+        "version": "0.0.0"
+      }
+    },
+    "server_time": 1800000000000
+  }
+}

@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import fixtures
@@ -15,6 +16,7 @@ ARM_PROFILE = "0x235a0303"
 # arm command (as upstream's _build_arm_command_args_hex encodes it). They are
 # not a capture from a real Guard; reconcile with one in plan 4 / spike S1.
 KEEPALIVE_S = 30.0
+PUSH_MODES = ("accept", "refuse", "silent", "reconnect")
 MAX_DELTAS = 50
 
 
@@ -45,7 +47,7 @@ def _require_bools(**values) -> None:
 
 class SimGateway:
     def __init__(self, state_dir: Path, accounts_dir: Path, exit_delay_s: float = 0.5,
-                 counter: int | None = None):
+                 counter: int | None = None, push_file: Path | None = None):
         fixtures.check_counter(counter)
         self.state_file = state_dir / "guard-wdm-state.json"
         self.detects_file = state_dir / "detects-wdm-state.json"
@@ -67,6 +69,12 @@ class SimGateway:
         self._guard = {"alarm": 1, "online": True, "ac_present": True}
         self._detect = {"open": True, "motion": True, "tamper": False}
         self._provisioned = True
+        self._push_file = push_file  # the settings the app sends; None: no controller here
+        self._push_mode, self._pin_delay_s = "accept", 0.0
+        self._push: dict | None = None  # the Guard's answer to the last settings
+        self._push_due: tuple[float, dict] | None = None
+        self.pushed: list[str] = []  # the traits of each settings push
+        self._subscribed_at: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="sim-gateway", daemon=True)
 
@@ -76,12 +84,50 @@ class SimGateway:
         if not empty:
             self.provision()
 
-    def provision(self) -> None:
+    def provision(self, *, report: bool = True) -> None:
         with self._lock:
-            self._provisioned = True
+            self._provisioned = report
             atomic_write_json(self.settings_file, fixtures.settings())
             atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect))
             self._write_state_locked()
+
+    def connect(self) -> None:
+        """The Guard connects for the first time. The app has saved no settings yet."""
+        with self._lock:
+            self._provisioned = True
+            self._write_state_locked()
+
+    def set_push(self, *, mode: str = "accept", pin_delay_s: float = 0.0) -> None:
+        """How the Guard answers settings. "silent" is what a lost answer looks like to the app."""
+        if mode not in PUSH_MODES:
+            raise ValueError(f"mode must be one of {PUSH_MODES}, got {mode!r}")
+        with self._lock:
+            self._push_mode, self._pin_delay_s = mode, float(pin_delay_s)
+
+    def _take_push_locked(self) -> None:
+        """Answer a new settings file as the gateway would record the Guard's answer."""
+        try:
+            sent = json.loads(self._push_file.read_text(encoding="utf-8"))
+            version, traits = sent["version"], str(sent.get("sac_push_traits", ""))
+        except (OSError, ValueError, KeyError):
+            return
+        last = self._push_due[1] if self._push_due else self._push
+        if last is not None and last["data_version"] == version:
+            return
+        self.pushed.append(traits)
+        answer = {"data_version": version, "pushed_at_utc": fixtures.utc_now(), "phase": "sent",
+                  "complete": False}
+        if self._push_mode == "accept":
+            answer.update(phase="done", complete=True, ack_profile="0x00000000", ack_code="0x0000",
+                          pincodes_configured=True, config_done=True)
+        elif self._push_mode == "refuse":
+            answer.update(ack_profile="0x0000000b", ack_code="0x0021")
+        else:  # silent, or a restarted connection instead of an answer
+            answer.update(phase="p1-timeout")
+            if self._push_mode == "reconnect":
+                self._subscribed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        slow = self._pin_delay_s if "0e01" in traits else 0.0  # the trait that carries PINs
+        self._push_due = (time.monotonic() + slow, answer)
 
     def set_guard(self, *, alarm: int | None = None, online: bool | None = None,
                   ac_present: bool | None = None) -> None:
@@ -134,8 +180,16 @@ class SimGateway:
     def _write_state_locked(self) -> None:
         if not self._provisioned or self._silent:
             return
-        atomic_write_json(self.state_file, fixtures.guard_snapshot(
-            self._mode, self._state, self._deltas, counter=self._counter, **self._guard))
+        state = fixtures.guard_snapshot(
+            self._mode, self._state, self._deltas, counter=self._counter, **self._guard)
+        if self._push_file is not None:
+            state.pop("settings_push")
+            if self._push is not None:
+                state["settings_push"] = self._push
+            if self._guard["online"]:  # stays the same until the Guard connects again
+                self._subscribed_at = self._subscribed_at or state["subscribed_at_utc"]
+                state["subscribed_at_utc"] = self._subscribed_at
+        atomic_write_json(self.state_file, state)
         self._last_write = time.monotonic()
 
     def _loop(self) -> None:
@@ -144,6 +198,11 @@ class SimGateway:
                 if self.command_file.exists():
                     self._handle_command()
                 with self._lock:
+                    if self._push_file is not None and self._guard["online"]:
+                        self._take_push_locked()
+                        if self._push_due is not None and time.monotonic() >= self._push_due[0]:
+                            self._push, self._push_due = self._push_due[1], None
+                            self._write_state_locked()
                     if self._armed_at is not None and time.monotonic() >= self._armed_at:
                         self._armed_at = None
                         self._state = 3

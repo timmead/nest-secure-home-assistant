@@ -119,6 +119,11 @@ class Layout:
         return self.sac_dir / "gateway-settings.json"
 
     @property
+    def delivery_file(self) -> Path:
+        # What the Guard has accepted; written by outbox. Holds a key, never a PIN.
+        return self.sac_dir / "delivery.json"
+
+    @property
     def push_result_file(self) -> Path:
         return self.sac_dir / "settings-push.json"
 

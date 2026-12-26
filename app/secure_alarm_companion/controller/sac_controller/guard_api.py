@@ -62,6 +62,15 @@ class GuardApi:
     def sync_fabric_secret(self) -> dict:
         return self._call("POST", "/sac/v1/fabric-secret/sync", {}, timeout=SYNC_TIMEOUT_S)
 
+    def guard_options(self) -> dict:
+        options = (self._call("GET", "/api/v1/guard-options") or {}).get("guard_options")
+        if not isinstance(options, dict):
+            raise GuardApiError(0, "The Guard API gave no options")
+        return options
+
+    def put_guard_options(self, values: dict) -> None:
+        self._call("PUT", "/api/v1/guard-options", values)
+
     def list_users(self) -> list[dict]:
         users = (self._call("GET", "/api/v1/users") or {}).get("users")
         return users if isinstance(users, list) else []

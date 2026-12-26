@@ -1,6 +1,6 @@
 # People and PINs
 
-Date: 2026-12-26. Status: agreed, except for Alarmo's part (section 4.1), which decides how step F is built. Step E is built (app 0.9.0, integration 0.3.0), not yet tested on the real Guard. Phase 1b of the [iOS companion plan](2026-12-26-ios-companion-app-design.md), built on the [HA foundations](2026-12-26-ha-foundations-design.md) (app 0.8.0, integration 0.2.0).
+Date: 2026-12-26. Status: agreed. Step E is built (app 0.9.0, integration 0.3.0), not yet tested on the real Guard. Phase 1b of the [iOS companion plan](2026-12-26-ios-companion-app-design.md), built on the [HA foundations](2026-12-26-ha-foundations-design.md) (app 0.8.0, integration 0.2.0).
 
 ## 1. Summary
 
@@ -43,7 +43,7 @@ We take Alarmo's idea and attach it to the Home Assistant user instead of to a c
 
 ### 4.1 Alarmo as a requirement
 
-**Open.** On 2026-12-26 the user decided that Alarmo becomes a requirement for the integration and the iOS app, because its user roles are needed. Reading and testing Alarmo 1.10.20 for that showed that its roles cannot do this job:
+**Decided: we do not rely on Alarmo** (option A; user, 2026-12-26). The user had first made it a requirement for the integration and the iOS app, for its user roles. Reading and testing Alarmo 1.10.20 for that showed that its roles cannot do this job:
 
 - **Any signed-in user can change them.** Alarmo's web addresses for users and settings check for a login and not for an administrator. In a test with Home Assistant 2026.10.4, a normal user *and* a read-only user each created an Alarmo user with a code of their choice and the right to disarm. Both could also turn off the setting that asks for a code. Only the page in the side bar is limited to administrators.
 - **They belong to a code and not to a Home Assistant user.** A phone that disarms without a PIN has no code to check.
@@ -137,6 +137,7 @@ In the integration, for the phone's commands *and* for the existing alarm panel.
 | Dashboard, or an action called by a user | Checked. This changes today's behaviour |
 | Script run by a user | Checked as that user |
 | Automation | Not checked, because no user is behind it. Administrators write automations |
+| Apple Home through Home Assistant's HomeKit bridge | Not checked. The bridge sends no user, so this looks like an automation. Turning off actions without a code in the integration's options stops both |
 
 **What this cannot stop:**
 
@@ -301,7 +302,7 @@ Sam      Removed. The PIN may still work on the Guard
 | 3 | Does deleting a Home Assistant user stop the PIN? | **Yes** (user). Home Assistant's users are the source of truth |
 | 4 | People without a login, such as a cleaner | **Home Assistant's own person entries** (user, 2026-12-26; 5.1) |
 | 5 | Users who are not administrators, after the update | **No disarming until an administrator allows it** (user, 2026-12-26; section 10) |
-| 6 | Is Alarmo required? | **Open.** The user decided yes, for its user roles. The test in 4.1 shows that these cannot do it. Recommended: option A |
+| 6 | Is Alarmo required? | **No** (user, 2026-12-26, after the test in 4.1) |
 
 ## 13. Not verified
 

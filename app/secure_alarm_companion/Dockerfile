@@ -62,7 +62,9 @@ RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
 # timestamped [sac-tunnel] log and TCP state on a Guard command timeout.
     && git apply /build/sac-patches/0005-tunnel-keepalive.patch \
 # 3f. Record the Guard's LAN address (peer of its tunnel) to $SAC_GUARD_ADDR_FILE on TunOpen.
-    && git apply /build/sac-patches/0006-guard-address.patch
+    && git apply /build/sac-patches/0006-guard-address.patch \
+# 3g. Settings for Detects from a file of their own ($SAC_DETECT_SETTINGS_PATH), with the outcome per Detect.
+    && git apply /build/sac-patches/0007-detect-settings.patch
 
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \

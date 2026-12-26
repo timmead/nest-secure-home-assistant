@@ -112,3 +112,18 @@ def test_an_option_does_not_touch_the_pins(app):
     settings = command(app, "settings/get")
     assert settings["pins"]["delivered"] and settings["users"][0]["state"] == "active"
     assert {g["name"] for g in settings["groups"] if g["state"] != "delivered"} == {"arm_settings"}
+
+
+def test_a_detect_gets_its_settings(app):
+    wait(app, "settings/get", delivered)
+    [detect] = command(app, "settings/get")["detects"]
+    assert detect["state"] == "delivered" and detect["reason"] is None
+    app.gateway.set_push(mode="refuse")
+    options = command(app, "options/get")
+    flipped = not options["values"]["pet_rejection_enabled"]
+    command(app, "options/set", revision=options["revision"], values={"pet_rejection_enabled": flipped})
+    refused = wait(app, "settings/get", lambda s: s["detects"][0]["state"] == "refused")
+    assert refused["state"] == "delivered"  # the Guard itself has no use for this option
+    app.gateway.set_push(mode="accept")
+    command(app, "settings/retry")
+    wait(app, "settings/get", lambda s: s["detects"][0]["state"] == "delivered")

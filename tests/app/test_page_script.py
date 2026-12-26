@@ -396,3 +396,22 @@ run(async () => {
   assert.strictEqual(box(0).checked, false);
 });
 """)
+
+
+def test_page_shows_guard_address_with_both_sources():
+    page = page_text()
+    assert 'id="guardip"' in page
+    assert "learned from the Guard's connection" in page
+    assert "entered at Enrol" in page
+
+
+def test_page_no_longer_asks_to_reserve_addresses():
+    assert "reserve it" not in page_text()
+
+
+def test_page_copy_matches_the_spec():
+    page = page_text()
+    assert ("The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your "
+            "router's device list. The app keeps track of it after enrolment.") in page
+    assert ("The Guard will be told to connect to ${s.advertise_host} (${src}). The Guard is given "
+            "this address once. If this host's address ever changes, the Guard must be enrolled again.") in page

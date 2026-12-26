@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Callable, Optional
 
-from . import __version__, nsr_env, provisioning, staging
+from . import __version__, guard_address, nsr_env, provisioning, staging
 from .host_address import HostChoice, HostResolver
 from .lifecycle import State, derive_state, tunnel_problems
 from .options import Options, advertise_host_problem
@@ -124,6 +124,11 @@ class Controller:
             if record is not None and connected and not self._layout.enrolled_file.exists():
                 provisioning.mark_enrolled(self._layout)
                 log.info("guard connected; state is ENROLLED")
+            if record is not None and self._layout.enrolled_file.exists():
+                if guard_address.adopt(self._layout, record):
+                    self._write_env(record)
+            guard_ip = provisioning.load_guard_ip(self._layout) if record else None
+            guard_ip_source = provisioning.load_guard_source(self._layout) if record else None
             if corrupt is not None:
                 state, problems = State.FAULT, [corrupt]
             else:
@@ -143,6 +148,8 @@ class Controller:
                 "fabric_id": record.fabric_id if record else None,
                 "advertise_host": record.advertise_host if record else choice.host,
                 "advertise_host_source": "recorded" if record else choice.source,
+                "guard_ip": guard_ip,
+                "guard_ip_source": guard_ip_source,
                 "guard_connected": connected,
                 "version": __version__,
             }

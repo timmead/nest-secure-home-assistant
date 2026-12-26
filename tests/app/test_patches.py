@@ -291,3 +291,49 @@ def test_0005_applied_in_dockerfile():
     assert (d.index("0004-safe-settings-push.patch")
             < d.index("0005-tunnel-keepalive.patch")
             < d.index("/build/openweave-src/configure"))
+
+
+PATCH_0006 = ROOT / "app/secure_alarm_companion/patches/0006-guard-address.patch"
+
+
+@pytest.fixture
+def gateway_0006(tmp_path):
+    """The build tree after 0001, 0004, 0005 and 0006, applied as the Dockerfile does."""
+    if not (OWNER_SOURCE.is_file() and TUNNEL_SOURCE.is_file()):
+        pytest.skip("upstream not fetched")
+    owner = tmp_path / "owner-service/wyse_owner_service_v2.cpp"
+    tunnel = tmp_path / "openweave-src/src/test-apps/MockTunnelServer.cpp"
+    owner.parent.mkdir(parents=True)
+    tunnel.parent.mkdir(parents=True)
+    shutil.copy(OWNER_SOURCE, owner)
+    shutil.copy(TUNNEL_SOURCE, tunnel)
+    for args in (["--include=owner-service/*", str(PATCH_0001)], [str(PATCH_0004)],
+                 [str(PATCH_0005)], [str(PATCH_0006)]):
+        subprocess.run(["git", "apply", *args], cwd=tmp_path, check=True, capture_output=True)
+    return tmp_path
+
+
+def test_0006_tun_open_logs_addr(gateway_0006):
+    src = (gateway_0006 / "openweave-src/src/test-apps/MockTunnelServer.cpp").read_text()
+    assert 'tun-open con=%p node=0x%016" PRIx64 " addr=%s' in src
+
+
+def test_0006_records_guard_addr_atomically(gateway_0006):
+    src = (gateway_0006 / "openweave-src/src/test-apps/MockTunnelServer.cpp").read_text()
+    assert 'getenv("SAC_GUARD_ADDR_FILE")' in src
+    assert "fchmod" in src and "0600" in src and "rename(" in src
+    assert '\\"node_id\\":\\"%016" PRIx64 "\\"' in src
+    assert '\\"lan_addr\\"' in src and '\\"at_utc\\"' in src
+    assert "guard-addr-write-failed" in src
+
+
+def test_0006_applied_after_0005_in_dockerfile():
+    text = DOCKERFILE.read_text()
+    assert text.index("0005-tunnel-keepalive.patch") < text.index("0006-guard-address.patch")
+
+
+def test_0006_guards_null_connection_on_tun_open(gateway_0006):
+    src = (gateway_0006 / "openweave-src/src/test-apps/MockTunnelServer.cpp").read_text()
+    assert "if (ec->Con != NULL)\n                        ec->Con->PeerAddr.ToString(guardAddrStr" in src
+    assert 'strcpy(guardAddrStr, "?")' in src
+    assert "if (ec->Con != NULL)\n                        SacRecordGuardAddr(" in src

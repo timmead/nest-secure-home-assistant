@@ -152,3 +152,9 @@ def test_gateway_env_names_tunnel_log(layout):
     assert role_env("gateway", layout, PROV)["SAC_TUNNEL_LOG"] == str(layout.tunnel_log)
     for role in ("directory", "pairing"):
         assert "SAC_TUNNEL_LOG" not in role_env(role, layout, PROV)
+
+
+def test_gateway_env_names_guard_addr_file(layout):
+    assert role_env("gateway", layout, PROV)["SAC_GUARD_ADDR_FILE"] == str(layout.guard_addr_file)
+    for role in ("directory", "pairing"):
+        assert "SAC_GUARD_ADDR_FILE" not in role_env(role, layout, PROV)

@@ -124,11 +124,21 @@ struct ModeButtons: View {
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.tint, lineWidth: isSelected ? 2 : 0) }
             .opacity(isEnabled || isSelected || isPending ? 1 : 0.45)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TileStyle())
         .disabled(!isEnabled)
         .accessibilityLabel(mode == .disarmed ? Text("Disarm") : Text("Arm \(Text(Wording.name(mode)))"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(isPending ? Text("In progress") : Text(verbatim: ""))
         .accessibilityIdentifier("mode.\(mode.rawValue)")
+    }
+}
+
+/// Unlike `.plain`, it does not dim a disabled button: the mode that is on cannot be tapped, and
+/// must still stand out.
+private struct TileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(.rect)
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

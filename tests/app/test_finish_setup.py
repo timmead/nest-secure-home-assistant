@@ -2,10 +2,11 @@ import json
 
 import pytest
 
-from sac_controller import finish_setup, provisioning, settings_push
+from sac_controller import finish_setup, outbox as ob, provisioning
 from sac_controller.controller import InvalidRequest, NotReady
 from sac_controller.guard_api import GuardApiError
 from sac_controller.provisioning import Provisioning
+from tests.app.test_outbox import ANN, World, traits
 
 PIN = "482915"
 
@@ -50,44 +51,21 @@ def enrolled(layout):
     provisioning.mark_enrolled(layout)
 
 
-ALL_NAMES = tuple(name for name, _ in settings_push.STAGES)
+class FakeOutbox:
+    """An outbox that has delivered everything."""
+
+    def retry_now(self):
+        pass
+
+    def status(self):
+        return {"state": "delivered", "core": 2, "users": [],
+                "groups": [{"name": "passcodes", "state": "delivered", "reason": None, "detail": ""}],
+                "pins": {"delivered": True, "refused": False, "overdue": False}}
 
 
-def push_result(accepted, refused=None, detail="Guard answered 0x0000000b:0x0020"):
-    """A scripted SettingsPush result: stages up to `accepted` pass, `refused` fails."""
-    upto = ALL_NAMES.index(accepted) if accepted else -1
-    stages = []
-    for i, name in enumerate(ALL_NAMES):
-        if i <= upto:
-            stages.append({"stage": name, "state": "accepted", "detail": ""})
-        elif name == refused:
-            stages.append({"stage": name, "state": "refused", "detail": detail})
-        else:
-            stages.append({"stage": name, "state": "skipped", "detail": ""})
-    complete = accepted == ALL_NAMES[-1]
-    core = accepted if accepted in ("setup_complete", "app_keys", "passcodes") else (
-        "passcodes" if accepted else None)
-    return {"stages": stages, "accepted": core, "complete": complete, "live_after": True,
-            "finished_at": 1}
-
-
-class FakePush:
-    def __init__(self, result, seen=None, boom=None):
-        self.result, self.seen, self.boom = result, seen, boom
-
-    def run(self, on_progress=lambda stages: None):
-        on_progress([dict(s) for s in self.result["stages"]])
-        if self.seen is not None:
-            self.seen()
-        if self.boom:
-            raise self.boom
-        return self.result
-
-
-def make(layout, api, tz="Australia/Sydney", push=None):
-    push = push or FakePush(push_result(ALL_NAMES[-1]))
+def make(layout, api, tz="Australia/Sydney", outbox=None, **kw):
     return finish_setup.FinishSetup(layout, api, timezone=lambda: tz, spawn=lambda fn, *a: fn(*a),
-                                    push_factory=lambda: push)
+                                    outbox=outbox or FakeOutbox(), **kw)
 
 
 def test_runs_all_steps_in_order(layout):
@@ -167,15 +145,10 @@ def test_one_job_at_a_time(layout):
     pending = []
     job = finish_setup.FinishSetup(layout, FakeApi(layout), timezone=lambda: "UTC",
                                    spawn=lambda fn, *a: pending.append((fn, a)),
-                                   push_factory=lambda: FakePush(push_result(ALL_NAMES[-1])))
+                                   outbox=FakeOutbox())
     job.start("Tim", PIN)
     with pytest.raises(finish_setup.SetupBusy):
         job.start("Tim", PIN)
-
-
-def write_result(layout, result):
-    layout.push_result_file.parent.mkdir(parents=True, exist_ok=True)
-    layout.push_result_file.write_text(json.dumps(result))
 
 
 def write_files(layout, secret="ab" * 36, owner=True):
@@ -186,73 +159,11 @@ def write_files(layout, secret="ab" * 36, owner=True):
     layout.settings_file.write_text(json.dumps(raw))
 
 
-def test_checklist_without_a_push_result_is_unknown(layout):
-    assert finish_setup.checklist(layout) == {
-        "settings_saved": False, "fabric_secret": False, "owner": False,
-        "config_done": None, "pincodes_configured": None, "settings_ack": None,
-        "settings_accepted": None}
-
-
-def test_checklist_reads_push_result(layout):
-    write_files(layout)
-    write_result(layout, push_result(ALL_NAMES[-1]))
-    c = finish_setup.checklist(layout)
-    assert c["config_done"] is True and c["pincodes_configured"] is True
-    assert c["settings_accepted"] is True and c["settings_ack"] == "0x00000000:0x0000"
-    assert c["settings_saved"] and c["owner"] and c["fabric_secret"]
-
-    write_result(layout, push_result("app_keys", refused="passcodes"))
-    c = finish_setup.checklist(layout)
-    assert c["config_done"] is True and c["pincodes_configured"] is False
-    assert c["settings_accepted"] is False
-    assert c["settings_ack"] == "Guard answered 0x0000000b:0x0020"
-
-    write_result(layout, push_result("passcodes", refused="time_zone"))
-    c = finish_setup.checklist(layout)
-    assert c["pincodes_configured"] is True and c["settings_accepted"] is False
-
-    write_result(layout, push_result(None, refused="setup_complete"))
-    c = finish_setup.checklist(layout)
-    assert c["config_done"] is False and c["pincodes_configured"] is False
-    assert c["settings_accepted"] is False
-
-
 def test_checklist_secret_must_be_72_hex(layout):
     write_files(layout, secret="zz" * 36)
-    assert finish_setup.checklist(layout)["fabric_secret"] is False
+    assert finish_setup.checklist(layout, FakeOutbox().status())["fabric_secret"] is False
     write_files(layout, secret="AB" * 36)
-    assert finish_setup.checklist(layout)["fabric_secret"] is False
-
-
-def test_send_step_runs_push_and_reports_partial(layout):
-    enrolled(layout)
-    job = make(layout, FakeApi(layout), push=FakePush(push_result("setup_complete", refused="app_keys")))
-    job.start("Tim", PIN)
-    s = job.status()
-    assert s["state"] == "partial"
-    assert job.push_running() is False
-    assert s["steps"][3] == {"name": "send", "state": "partial",
-                             "detail": "setup_complete accepted; app_keys: Guard answered 0x0000000b:0x0020"}
-    assert [p["stage"] for p in s["push"]] == list(ALL_NAMES)
-
-
-def test_send_step_fails_when_nothing_accepted(layout):
-    enrolled(layout)
-    job = make(layout, FakeApi(layout), push=FakePush(push_result(None, refused="setup_complete")))
-    job.start("Tim", PIN)
-    s = job.status()
-    assert s["state"] == "failed" and s["steps"][3]["state"] == "failed"
-    assert "setup_complete" in s["steps"][3]["detail"]
-
-
-def test_send_step_survives_push_exception_with_type_name_only(layout):
-    enrolled(layout)
-    job = make(layout, FakeApi(layout), push=FakePush(push_result(ALL_NAMES[-1]), boom=OSError("No space /secret/path")))
-    job.start("Tim", PIN)
-    s = job.status()
-    assert s["state"] == "failed"
-    assert s["steps"][3] == {"name": "send", "state": "failed", "detail": "OSError"}
-    assert job.push_running() is False
+    assert finish_setup.checklist(layout, FakeOutbox().status())["fabric_secret"] is False
 
 
 def test_send_step_runs_even_when_earlier_steps_skipped(layout):
@@ -262,45 +173,6 @@ def test_send_step_runs_even_when_earlier_steps_skipped(layout):
     job = make(layout, api)
     job.start("Tim", PIN)
     assert [st["state"] for st in job.status()["steps"]] == ["done", "skipped", "skipped", "done"]
-
-
-def test_send_step_waits_when_an_earlier_step_failed(layout):
-    enrolled(layout)
-    ran = []
-    job = make(layout, FakeApi(layout, fail={"settings": GuardApiError(500, "no")}),
-               push=FakePush(push_result(ALL_NAMES[-1]), seen=lambda: ran.append(1)))
-    job.start("Tim", PIN)
-    assert ran == [] and job.status()["steps"][3]["state"] == "pending"
-
-
-def test_push_running_true_only_during_send(layout):
-    enrolled(layout)
-    seen = []
-    holder = {}
-    push = FakePush(push_result(ALL_NAMES[-1]), seen=lambda: seen.append(holder["job"].push_running()))
-    job = make(layout, FakeApi(layout), push=push)
-    holder["job"] = job
-    assert job.push_running() is False
-    job.start("Tim", PIN)
-    assert seen == [True] and job.push_running() is False
-
-
-def test_pin_never_in_push_detail_or_status(layout):
-    enrolled(layout)
-    job = make(layout, FakeApi(layout),
-               push=FakePush(push_result("setup_complete", refused="app_keys", detail=f"Guard said {PIN}")))
-    job.start("Tim", PIN)
-    assert PIN not in json.dumps(job.status())
-
-
-def test_cleanup_gateway_file_respects_a_running_push(layout):
-    layout.gateway_settings_file.parent.mkdir(parents=True, exist_ok=True)
-    layout.gateway_settings_file.write_text("{}")
-    assert settings_push.cleanup_gateway_file(layout, lambda: True) is False
-    assert layout.gateway_settings_file.exists()
-    assert settings_push.cleanup_gateway_file(layout, lambda: False) is True
-    assert not layout.gateway_settings_file.exists()
-    assert settings_push.cleanup_gateway_file(layout, lambda: False) is False
 
 
 def test_pin_is_redacted_from_failure_details(layout):
@@ -325,7 +197,7 @@ def test_owner_with_dict_key_1_counts(layout):
     raw = json.loads(layout.settings_file.read_text())
     raw["users"] = [{"name": "A", "role": "guest", "dict_key": 1}]
     layout.settings_file.write_text(json.dumps(raw))
-    assert finish_setup.checklist(layout)["owner"] is True
+    assert finish_setup.checklist(layout, FakeOutbox().status())["owner"] is True
     enrolled(layout)
     api = FakeApi(layout, users=raw["users"])
     job = make(layout, api)
@@ -337,7 +209,7 @@ def test_busy_reported_before_validation(layout):
     enrolled(layout)
     job = finish_setup.FinishSetup(layout, FakeApi(layout), timezone=lambda: "UTC",
                                    spawn=lambda fn, *a: None,
-                                   push_factory=lambda: FakePush(push_result(ALL_NAMES[-1])))
+                                   outbox=FakeOutbox())
     job.start("Tim", PIN)
     with pytest.raises(finish_setup.SetupBusy):
         job.start("", "")
@@ -367,29 +239,82 @@ def test_name_containing_the_pin_is_redacted(layout):
     assert PIN not in json.dumps(job.status())
 
 
-def test_partial_lists_every_optional_stage_not_accepted(layout):
+# -- the last step, with a real outbox and a scripted Guard --
+
+@pytest.fixture
+def world(layout):
+    """`world.setup` runs Finish setup; waiting in it gives the outbox's worker time to work."""
     enrolled(layout)
-    result = push_result(ALL_NAMES[-1])
-    result["complete"] = False
-    for st in result["stages"]:
-        if st["stage"] in ("time_zone", "nest_tags"):
-            st.update(state="resubscribed", detail="The Guard restarted its connection instead of answering")
-    job = make(layout, FakeApi(layout), push=FakePush(result))
-    job.start("Tim", PIN)
-    s = job.status()
-    assert s["state"] == "partial"
-    assert s["steps"][3]["detail"] == (
-        "passcodes accepted; time_zone: The Guard restarted its connection instead of answering; "
-        "nest_tags: The Guard restarted its connection instead of answering")
-    write_result(layout, result)  # the real push writes its result file
-    c = finish_setup.checklist(layout)
-    assert c["pincodes_configured"] is True and c["settings_accepted"] is False
-    assert c["settings_ack"] == "The Guard restarted its connection instead of answering"
+    w = World(layout)
+    w.box._target = lambda: finish_setup.ready_target(layout)
+    w.box._read_settings = lambda: finish_setup._read_json(layout.settings_file)
+
+    def sleep(seconds):
+        while w.box.tick():
+            pass
+        w.t += seconds
+
+    w.setup = make(layout, FakeApi(layout), outbox=w.box, mono=lambda: w.t, sleep=sleep)
+    return w
 
 
-def test_checklist_reads_a_0_3_3_result(layout):
+def finish(world):
+    world.setup.start("Tim", PIN)
+    status = world.setup.status()
+    assert PIN not in json.dumps(status)
+    return status["state"], status["steps"][3]["detail"], status["checklist"]
+
+
+def test_send_waits_until_everything_is_delivered(world):
+    before = world.setup.status()["checklist"]
+    assert before["config_done"] is before["pincodes_configured"] is before["settings_accepted"] is None
+    state, detail, checks = finish(world)
+    assert (state, detail) == ("succeeded", "All settings accepted") and all(checks.values())
+
+
+def test_send_is_partial_when_an_optional_group_is_refused(world):
+    world.answer = lambda s, t: ("refused", "Guard answered x") if t == traits("motion") else ("accepted", "")
+    state, detail, checks = finish(world)
+    assert state == "partial"
+    assert detail == "motion: Guard answered x. The app keeps trying; see Settings on the Guard"
+    assert checks["pincodes_configured"] is True and checks["settings_accepted"] is False
+
+
+def test_send_fails_when_the_core_is_refused(world):
+    world.answer = lambda s, t: ("refused", "Guard answered x")
+    state, detail, checks = finish(world)
+    assert state == "failed" and detail.startswith("passcodes: Guard answered x.")
+    assert checks["config_done"] is False and len(world.sent) == 1
+
+
+def test_send_gives_up_waiting_but_the_outbox_does_not(world):
+    world.hold, started = (ob.OFFLINE, ob.OFFLINE), world.t
+    state, detail, _ = finish(world)
+    assert state == "failed" and "guard_offline" in detail
+    assert finish_setup.SEND_IDLE_S <= world.t - started < finish_setup.SEND_IDLE_S + 10
+    world.hold = (None, None)
+    world.run()
+    assert world.setup.status()["checklist"]["settings_accepted"] is True
+
+
+def test_send_says_so_when_the_guard_is_armed(world):
+    world.hold = (None, ob.ARMED)
+    state, detail, _ = finish(world)
+    assert state == "failed" and detail.startswith("passcodes: armed")
+
+
+def test_nothing_is_sent_before_an_owner_exists(world):
+    world.setup._api.fail["owner"] = GuardApiError(500, "no")
+    state, _, _ = finish(world)
+    assert state == "failed" and world.run() == []
+
+
+@pytest.mark.parametrize("change", [{"users": []}, {"users": [{**ANN, "role": "Guest", "dict_key": 2}]},
+                                    {"fabric_secret_hex": "ab"}, {"fabric_secret_hex": None}])
+def test_ready_target_needs_an_owner_and_the_secret(layout, change):
+    enrolled(layout)
     write_files(layout)
-    write_result(layout, {"stages": [{"stage": "all", "state": "accepted", "detail": ""}],
-                          "accepted": "all", "live_after": None})
-    c = finish_setup.checklist(layout)
-    assert c["settings_accepted"] is True and c["pincodes_configured"] is True
+    assert finish_setup.ready_target(layout).guard_node_id == "18b43000004052c7"
+    raw = json.loads(layout.settings_file.read_text())
+    layout.settings_file.write_text(json.dumps({**raw, **change}))
+    assert finish_setup.ready_target(layout) is None

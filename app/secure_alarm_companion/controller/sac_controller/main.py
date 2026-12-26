@@ -21,7 +21,7 @@ from .arm_history import ArmHistory
 from .controller import Controller
 from .disarm_job import DisarmJobs
 from .enrolment import Enrolment
-from .finish_setup import FinishSetup, _read_json
+from .finish_setup import FinishSetup, _read_json, ready_target
 from .guard_api import GuardApi, fetch_timezone
 from .ha_client import HaClient, call_service, open_websocket
 from .init_data import read_token
@@ -30,7 +30,8 @@ from .lock_notify import Notifier
 from .options import DEFAULT_OPTIONS_FILE, load_options
 from .paths import Layout
 from .server import make_server
-from .settings_push import SettingsPush, safe_cleanup
+from .outbox import Outbox, make_gate
+from .settings_push import GatewayPush, safe_cleanup
 
 GUARD_API_URL = "http://127.0.0.1:8420"
 API_HEALTH_URL = "http://127.0.0.1:8420/api/v1/health"
@@ -136,11 +137,12 @@ def main() -> int:
         detect_host=detect_host,
     )
     token = partial(read_token, layout.token_file)
+    push = GatewayPush(layout, read_state=partial(_read_json, layout.state_file))
+    outbox = Outbox(layout, push, read_settings=partial(_read_json, layout.settings_file),
+                    target=partial(ready_target, layout),
+                    gate=make_gate(layout, push, GuardApi(GUARD_API_URL, token, timeout=3.0)))
     setup = FinishSetup(layout, GuardApi(GUARD_API_URL, token),
-                        timezone=lambda: fetch_timezone(supervisor_token),
-                        push_factory=lambda: SettingsPush(
-                            layout, read_settings=partial(_read_json, layout.settings_file),
-                            read_state=partial(_read_json, layout.state_file)))
+                        timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox)
     try:
         lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
     except Exception as err:  # the rest of the app works without it
@@ -161,9 +163,11 @@ def main() -> int:
     else:
         log.warning("SUPERVISOR_TOKEN not set; not announcing discovery")
 
-    safe_cleanup(layout, lambda: False)
+    safe_cleanup(layout, lambda: False)  # before the outbox starts, or it could remove its file
+    layout.push_result_file.unlink(missing_ok=True)  # written by 0.5.3 and older
+    threading.Thread(target=outbox.run_forever, name="outbox", daemon=True).start()
     while True:
-        safe_cleanup(layout, setup.push_running)
+        safe_cleanup(layout, push.running)
         refresh_once(controller)
         time.sleep(5)
 

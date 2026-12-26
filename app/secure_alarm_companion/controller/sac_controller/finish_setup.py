@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import threading
+import time
 from typing import Any, Callable, Optional
 
 from . import provisioning
@@ -20,11 +21,15 @@ from .controller import InvalidRequest, NotReady, ProvisionError
 from .enrolment import thread_spawn
 from .guard_api import GuardApiError
 from .paths import Layout
-from .settings_push import SettingsPush, load_result
+from .provisioning import Provisioning
+from .outbox import AFTER_PASSCODES, ARMED, RETRYING, Outbox
+from .settings_groups import CORE
 
 log = logging.getLogger("sac.finish_setup")
 STEPS = ("settings", "fabric_secret", "owner", "send")
 OWNER_ROLE = "Owner"
+SEND_IDLE_S = 300.0  # give up waiting, not sending, after this long without progress
+SEND_POLL_S = 1.0
 _PIN = re.compile(r"[0-9]{4,8}")
 
 
@@ -41,7 +46,6 @@ def _read_json(path) -> dict:
 
 
 _SECRET = re.compile(r"[0-9a-f]{72}")
-_ACK_OK = "0x00000000:0x0000"
 
 
 def _has_owner(users: Any) -> bool:
@@ -50,35 +54,35 @@ def _has_owner(users: Any) -> bool:
         for u in users)
 
 
-def _complete(result: dict) -> bool:
-    """Every stage accepted (0.3.3 results recorded this as accepted == "all")."""
-    return result.get("complete") is True or result.get("accepted") == "all"
+def ready_target(layout: Layout) -> Optional[Provisioning]:
+    """The Guard to keep up to date, or None while setup is unfinished.
 
-
-def checklist(layout: Layout) -> dict:
+    Without an owner the gateway sends no passcodes at all, so nothing goes out before then.
+    """
     settings = _read_json(layout.settings_file)
-    result = load_result(layout)
     secret = settings.get("fabric_secret_hex")
-    fabric_secret = isinstance(secret, str) and _SECRET.fullmatch(secret) is not None
-    owner = _has_owner(settings.get("users"))
-    if result:
-        accepted = result.get("accepted")
-        stages = [s for s in result.get("stages", []) if isinstance(s, dict)]
-        first_open = next((s for s in stages if s.get("state") != "accepted"), None)
-        all_ok = _complete(result)
-        config_done = accepted is not None or all_ok
-        pincodes = accepted in ("passcodes", "all") or all_ok
-        ack = _ACK_OK if first_open is None else (first_open.get("detail") or first_open.get("state") or None)
-    else:
-        config_done = pincodes = all_ok = ack = None
+    if not (isinstance(secret, str) and _SECRET.fullmatch(secret) and _has_owner(settings.get("users"))):
+        return None
+    if not layout.enrolled_file.exists():
+        return None
+    try:
+        return provisioning.load(layout)
+    except provisioning.CorruptRecord:
+        return None
+
+
+def checklist(layout: Layout, view: dict) -> dict:
+    """The setup steps. The last three are None until there is something to send."""
+    settings = _read_json(layout.settings_file)
+    secret = settings.get("fabric_secret_hex")
+    sent = view["state"] != "inactive"
     return {
         "settings_saved": layout.settings_file.exists(),
-        "fabric_secret": fabric_secret,
-        "owner": owner,
-        "settings_accepted": all_ok,
-        "config_done": config_done,
-        "pincodes_configured": pincodes,
-        "settings_ack": ack,
+        "fabric_secret": isinstance(secret, str) and _SECRET.fullmatch(secret) is not None,
+        "owner": _has_owner(settings.get("users")),
+        "config_done": view["core"] >= 1 if sent else None,
+        "pincodes_configured": view["pins"]["delivered"] if sent else None,
+        "settings_accepted": view["state"] == "delivered" if sent else None,
     }
 
 
@@ -97,60 +101,65 @@ def _redact(detail: str, pin: str) -> str:
     return re.sub(re.escape(pin), "****", detail) if pin else detail
 
 
+def _stuck(left: list[dict]) -> bool:
+    """Nothing more will happen soon: each group left was refused, or waits for a retry or a disarm."""
+    return bool(left) and all(g["state"] == "refused" or g["reason"] in (ARMED, RETRYING, AFTER_PASSCODES)
+                              for g in left)
+
+
 class FinishSetup:
     def __init__(self, layout: Layout, api, *, timezone: Callable[[], Optional[str]],
-                 push_factory: Callable[[], SettingsPush], spawn: Callable = thread_spawn):
+                 outbox: Outbox, spawn: Callable = thread_spawn,
+                 mono: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
         self._layout = layout
         self._api = api
         self._timezone = timezone
-        self._push_factory = push_factory
+        self._outbox = outbox
+        self._mono, self._sleep = mono, sleep
         self._spawn = spawn
         self._lock = threading.Lock()
-        self._job: dict = {"state": "idle", "steps": [], "push": []}
+        self._job: dict = {"state": "idle", "steps": []}
 
     def status(self) -> dict:
         with self._lock:
-            job = {"state": self._job["state"], "steps": [dict(s) for s in self._job["steps"]],
-                   "push": [dict(s) for s in self._job["push"]]}
-        job["checklist"] = checklist(self._layout)
+            job = {"state": self._job["state"], "steps": [dict(s) for s in self._job["steps"]]}
+        job["checklist"] = checklist(self._layout, self._outbox.status())
         return job
 
     def start(self, owner_name: str, pin: str) -> dict:
         with self._lock:
             if self._job["state"] == "running":
                 raise SetupBusy("Setup is already running")
-            name, pin = _validate(owner_name, pin, checklist(self._layout)["owner"])
+            name, pin = _validate(owner_name, pin, _has_owner(_read_json(self._layout.settings_file).get("users")))
             if provisioning.load(self._layout) is None or not self._layout.enrolled_file.exists():
                 raise NotReady("Enrol the Guard first")
             self._job = {"state": "running",
                          "steps": [{"name": n, "state": "pending", "detail": ""} for n in STEPS],
-                         "push": []}
+                         }
         log.info("finish setup started")
         self._spawn(self._run, name, pin)
         return self.status()
 
-    def push_running(self) -> bool:
-        with self._lock:
-            return any(st["name"] == "send" and st["state"] == "running" for st in self._job["steps"])
-
-    def _send(self, index: int, pin: str) -> None:
-        def progress(stages: list) -> None:
-            clean = [{**st, "detail": _redact(str(st.get("detail", "")), pin)} for st in stages]
-            with self._lock:
-                self._job["push"] = clean
-
+    def _send(self, index: int) -> None:
+        """Wait for the outbox, which does the sending, and keeps trying after this gives up."""
         self._set(index, "running")
-        result = self._push_factory().run(on_progress=progress)
-        stages = [s for s in result.get("stages", []) if isinstance(s, dict)]
-        accepted = result.get("accepted")
-        open_ = [s for s in stages if s.get("state") not in ("accepted", "skipped")]
-        why = "; ".join(f"{s.get('stage')}: {s.get('detail') or s.get('state')}" for s in open_)
-        if _complete(result):
-            self._set(index, "done", "All settings accepted")
-        elif accepted is None:
-            self._set(index, "failed", _redact(why or "Nothing was sent", pin))
-        else:
-            self._set(index, "partial", _redact(f"{accepted} accepted; {why or 'some settings were not sent'}", pin))
+        self._outbox.retry_now()
+        last, since = None, self._mono()
+        while True:
+            groups = self._outbox.status()["groups"]
+            left = [g for g in groups if g["state"] != "delivered"]
+            if groups != last:
+                last, since = groups, self._mono()
+            if (groups and not left) or _stuck(left) or self._mono() - since >= SEND_IDLE_S:
+                break
+            self._sleep(SEND_POLL_S)
+        if groups and not left:
+            return self._set(index, "done", "All settings accepted")
+        why = "; ".join(f"{g['name']}: {g['detail'] or g['reason'] or g['state']}" for g in left
+                        if g["reason"] != AFTER_PASSCODES) or "Nothing was sent"
+        core_left = not groups or any(g["name"] == CORE for g in left)
+        self._set(index, "failed" if core_left else "partial",
+                  f"{why}. The app keeps trying; see Settings on the Guard")
 
     def _set(self, index: int, state: str, detail: str = "") -> None:
         with self._lock:
@@ -162,13 +171,13 @@ class FinishSetup:
             self._api.put_settings(tz)
             self._set(index, "done", f"Time zone {tz}" if tz else "Time zone unchanged")
         elif STEPS[index] == "fabric_secret":
-            if checklist(self._layout)["fabric_secret"]:
+            if _SECRET.fullmatch(str(_read_json(self._layout.settings_file).get("fabric_secret_hex"))):
                 self._set(index, "skipped", "Already synced")
             else:
                 self._api.sync_fabric_secret()
                 self._set(index, "done", "Synced from the Guard")
         elif STEPS[index] == "send":
-            self._send(index, pin)
+            self._send(index)
         else:
             if _has_owner(self._api.list_users()):
                 self._set(index, "skipped", "An owner already exists")

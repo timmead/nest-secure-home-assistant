@@ -27,37 +27,13 @@ from .provisioning import fsync_dir
 
 log = logging.getLogger("sac.settings_push")
 
-CORE_STAGES: tuple[tuple[str, str], ...] = (
-    ("setup_complete", "00001401"),
-    ("app_keys", "00001401,0000001d"),
-    ("passcodes", "00001401,0000001d,00000e01,00000d02"),
-)
-CORE_TRAITS = CORE_STAGES[-1][1]
-# On the real Guard, sending these together with part 2 made it restart its
-# subscription instead of answering, so each one goes on its own.
-OPTIONAL_STAGES: tuple[tuple[str, str], ...] = (
-    ("time_zone", "00001103"),
-    ("arm_settings", "235a0304"),
-    ("alarm_settings", "235a0302"),
-    ("motion", "235a020b"),
-    ("intrusion", "235a0212"),  # the gateway sends it as part 2, after the core traits
-    ("detects", "00001301"),
-    ("nest_tags", "00000e0f"),
-    ("security_030c", "235a030c"),
-    ("location", "235a2103"),  # only sent once the Guard or a Detect has a room set
-    ("chimes", "235a0250"),  # one per paired Detect
-)
 # Never sent. 0x235a0802 is the Guard's built-in Google Assistant: the gateway
 # would only ever send it switched off, Assistant cannot work without Google's
 # servers, and on the real Guard it made the Guard restart its connection.
 NEVER_SENT: tuple[str, ...] = ("235a0802",)
-STAGES: tuple[tuple[str, str], ...] = CORE_STAGES + tuple(
-    (name, f"{CORE_TRAITS},{trait}") for name, trait in OPTIONAL_STAGES)
 ACK_OK = ("0x00000000", "0x0000")
-LIVE_WAIT_S = 300
 ACK_WAIT_S = 150  # 30 s per part; location and chimes span 1 + ceil(detects/4) parts
 LOST_GRACE_S = 20
-RECOVER_WAIT_S = 600
 POLL_S = 2
 STALE_S = 300  # upstream's STALE_THRESHOLD_SECONDS
 
@@ -171,14 +147,6 @@ def write_gateway_file(layout: Layout, settings: dict, traits: Optional[str], ve
     _write_atomic(layout.gateway_settings_file, json.dumps(doc))
 
 
-def load_result(layout: Layout) -> dict:
-    try:
-        data = json.loads(layout.push_result_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 class GatewayPush:
     """Sends one set of traits to the Guard and waits for its answer."""
 
@@ -265,83 +233,3 @@ class GatewayPush:
             if now >= deadline:
                 return "no_reply", "No answer from the Guard"
             self._sleep(POLL_S)
-
-
-class SettingsPush(GatewayPush):
-    def __init__(self, layout: Layout, *, read_settings: Callable[[], dict],
-                 read_state: Callable[[], dict], clock: Callable[[], float] = time.time,
-                 sleep: Callable[[float], None] = time.sleep):
-        self._layout = layout
-        self._read_settings = read_settings
-        self._read_state = read_state
-        self._clock = clock
-        self._sleep = sleep
-
-    def _wait_live(self, limit: float, since: Optional[float] = None) -> bool:
-        deadline = self._clock() + limit
-        while True:
-            if is_live(self._state(), self._clock(), since):
-                return True
-            if self._clock() >= deadline:
-                return False
-            self._sleep(POLL_S)
-
-    def run(self, on_progress: Callable[[list], None] = lambda s: None) -> dict:
-        stages = [{"stage": name, "state": "pending", "detail": ""} for name, _ in STAGES]
-        result = {"stages": stages, "accepted": None, "complete": False, "live_after": None}
-
-        def progress():
-            on_progress([dict(s) for s in stages])
-
-        def finish() -> dict:
-            result["complete"] = all(s["state"] == "accepted" for s in stages)
-            result["finished_at"] = int(self._clock())
-            _write_atomic(self._layout.push_result_file, json.dumps(result))
-            progress()
-            return result
-
-        def skip_rest(start: int) -> None:
-            for s in stages[start:]:
-                s["state"] = "skipped"
-
-        progress()
-        settings = self._read_settings()
-        if not settings:
-            skip_rest(0)
-            stages[0]["detail"] = "No settings saved yet"
-            return finish()
-        stages[0]["detail"] = "Waiting for the Guard to connect (up to 5 minutes)"
-        progress()
-        if not self._wait_live(LIVE_WAIT_S):
-            stages[0].update(state="not_live", detail="The Guard is not connected")
-            skip_rest(1)
-            return finish()
-        stages[0]["detail"] = ""
-
-        last_version = 0
-        for i, (name, traits) in enumerate(STAGES):
-            # Wall-clock based so it exceeds the gateway's counter. A clock near the
-            # epoch, or stepped backwards, would make every stage no_reply, which fails safe.
-            version = max(int(self._clock()), last_version + 1)
-            last_version = version
-            subscribed_at = self._state().get("subscribed_at_utc")
-            try:
-                with _file_lock:
-                    write_gateway_file(self._layout, settings, traits, version)
-                verdict, detail = self._await_verdict(version, subscribed_at)
-            finally:
-                remove_gateway_file(self._layout)
-            stages[i].update(state=verdict, detail=detail)
-            log.info("settings push stage %s: %s", name, verdict)
-            if verdict == "accepted":
-                if i < len(CORE_STAGES):
-                    result["accepted"] = name
-                progress()
-                continue
-            progress()
-            result["live_after"] = self._wait_live(RECOVER_WAIT_S, since=self._clock())
-            if i < len(CORE_STAGES) or not result["live_after"]:
-                skip_rest(i + 1)
-                return finish()
-        return finish()
-

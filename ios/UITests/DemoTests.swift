@@ -46,6 +46,13 @@ final class DemoTests: XCTestCase {
         for mode in ["disarmed", "home", "away"] { XCTAssertFalse(app.buttons["mode.\(mode)"].isEnabled) }
     }
 
+    @MainActor func testTheAlarmCanBeSoundedWithoutScrolling() {
+        let app = launch("away")
+        let button = app.buttons["Sound the alarm"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.isHittable)
+    }
+
     @MainActor func testTheActivityFollowsWhatIsDone() throws {
         let app = launch("disarmed")
         app.buttons["mode.home"].tap()
@@ -56,6 +63,10 @@ final class DemoTests: XCTestCase {
         let entry = app.descendants(matching: .any).matching(identifier: "activity.armed_home").firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertTrue(entry.label.contains("Ann"), entry.label)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "activity"
+        picture.lifetime = .keepAlways
+        add(picture)
         try app.performAccessibilityAudit(for: [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait])
     }
 

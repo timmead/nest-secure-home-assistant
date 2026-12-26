@@ -16,10 +16,11 @@ struct AlarmView: View {
                 if let notice = store.notice {
                     NoticeRow(text: Wording.notice(notice), dismiss: store.dismissNotice)
                 }
+                // Above what can grow, so that it is never off the screen.
+                if store.mayControl { PanicButton(store: store) }
                 Problems(guardian: guardian)
                 Sensors(detects: guardian.detects, isCurrent: store.isCurrent)
                 RecentActivity(store: store)
-                if store.mayControl { PanicButton(store: store) }
             }
             .padding(.horizontal)
             .padding(.bottom, 24)

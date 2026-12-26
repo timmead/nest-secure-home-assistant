@@ -10,7 +10,7 @@
 
 **Spec:** [HA foundations design](../specs/2026-12-26-ha-foundations-design.md), section 4 and step A of section 11.
 
-**How far this is proven:** The code below was built in a scratch copy and split into these tasks. The affected app tests pass after Tasks 1 to 6 and 8, and all tests that can run here pass at the end. That excludes the container scripts, `test_ha_client.py` (its `websocket` package was not installed), and anything on a real Guard.
+**How far this is proven:** The code below was built in a scratch copy and split into these tasks. Applying this document's code to commit `590fc2b` gives exactly the tree that was tested. The affected app tests pass after Tasks 1 to 6 and 8, and all tests that can run here pass at the end. That excludes the container scripts, `test_ha_client.py` (its `websocket` package was not installed), and anything on a real Guard.
 
 ## Global Constraints
 
@@ -2346,6 +2346,7 @@ diff --git a/tests/app/test_server.py b/tests/app/test_server.py
      assert "Guard left setup mode" in body and "All settings accepted" in body
 -    assert 'id="setuppush"' in body
      assert "setTimeout(pollSetup" not in body and body.count("setTimeout(() => { setupTimer = null") == 1
+ 
 ````
 
 - [ ] **Step 2: Run them and confirm they fail.** Run: `python -m pytest tests/app/test_page_script.py tests/app/test_server.py -q`. Expected: FAIL (`delivery` is not defined).
@@ -2784,6 +2785,8 @@ diff --git a/tests/app/test_controller.py b/tests/app/test_controller.py
      assert "advertise_host" in snap["problems"][0]
 -    assert snap["version"] == "0.5.3"
 +    assert snap["version"] == "0.6.0"
+ 
+ 
 ````
 
 - [ ] **Step 5: Run everything.** `python -m pytest -q`, `python -m pytest -c tests/integration/pytest.ini tests/integration -q`, `app/tests/smoke.sh` and `app/tests/container.sh`. The container runs Python 3.10, which the other tests do not. Expected: all pass, and `grep -rn "SettingsPush\|push_factory\|settings_ack" app tests` finds nothing in source files.

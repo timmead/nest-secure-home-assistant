@@ -4,6 +4,7 @@ The examples in contract/companion/examples are what a real run answered. After 
 change, write them again with SAC_RECORD=1 and review the difference.
 """
 import json
+import logging
 import os
 import re
 import sys
@@ -179,9 +180,13 @@ async def test_setup_from_nothing(client, app_sim, caplog):
 
 
 def no_secrets(client, caplog, sim, *secrets):
+    # At debug level, Home Assistant's own connection logs every message it gets, for every
+    # integration. That is documented in contract/companion/README.md; nothing else may do it.
+    ours = "\n".join(f"{r.getMessage()} {r.exc_text or ''}" for r in caplog.records
+                     if not (r.levelno == logging.DEBUG and r.name.startswith("homeassistant.components.websocket_api")))
     log = Path(sim.log.name).read_text().split("Control:")[1]  # it introduces itself with token and PIN
     for secret in (*secrets, sim.token, "aa" * 36, "bb" * 32, "cc" * 32):
-        for where, text in (("answers", json.dumps(client.seen)), ("Home Assistant's log", caplog.text),
+        for where, text in (("answers", json.dumps(client.seen)), ("Home Assistant's log", ours),
                             ("the app's log", log)):
             # Not as a part of a longer number: the Guard's own ids have many digits.
             assert not re.search(rf"(?<![0-9a-z]){re.escape(secret)}(?![0-9a-z])", text, re.I), where

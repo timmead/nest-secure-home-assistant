@@ -16,6 +16,8 @@ SAC_RECORD=1 python -m pytest -c tests/integration/pytest.ini tests/integration/
 
 **Call a command:** send `{"id": 5, "type": "secure_alarm_companion/arm", "params": {"mode": "home"}}`. Parameters always go inside `params`.
 
+**PINs in logs:** the integration and the app never log parameters. Home Assistant itself logs every websocket message, PINs included, if someone sets `homeassistant.components.websocket_api` to debug level. It does so for every integration, and the integration cannot prevent it.
+
 **Develop against a simulated Guard**, on the computer with this repository and after `scripts/fetch-upstream.sh`:
 
 ```bash

@@ -316,7 +316,7 @@ All of them depend on 6.2. Limits and choices come from the HA app, so the two f
 ### 8.3 Operation
 
 - Home screen: mode dial for Off, Home and Away; countdowns; open sensors; alarm state; panic; recent activity.
-- Works with the integration alone. Alarmo is neither required nor called.
+- Whether Alarmo is required is open: see [People and PINs, 4.1](2026-12-26-people-and-pins-design.md#41-alarmo-as-a-requirement).
 - An accepted command is not a state change. The dial shows *in progress* until the Guard reports the new state. The real Guard has completed an arm request after we reported a timeout, so a timeout must read as "not confirmed" and never as "failed".
 - When the connection drops, the last state is shown as old, with its time. Arm state is never guessed.
 

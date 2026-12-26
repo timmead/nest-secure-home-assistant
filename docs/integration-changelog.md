@@ -2,6 +2,10 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.1.6
+
+- New: a repair issue appears when the Guard has refused a PIN change, or has not confirmed one within 15 minutes, because a removed or changed PIN may still work at its keypad. This needs app 0.6.0.
+
 ## 0.1.5
 
 - Fixed: the Guard's Problem sensor stayed OK when the Guard lost mains power. It now turns on, and its `issues` attribute lists "Mains power disconnected". This needs app 0.5.2, which also corrects the Mains power and Backup battery sensors while the Guard is unplugged.

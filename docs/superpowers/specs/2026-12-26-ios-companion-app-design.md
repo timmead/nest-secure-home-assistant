@@ -1,6 +1,6 @@
 # iOS companion app: high-level plan
 
-Date: 2026-12-26, revised the same day after the user's review. Status: **direction agreed; Tag enrolment is open until the tests in section 8.1**. Decisions are in section 13.
+Date: 2026-12-26, revised the same day after the user's review. Status: **direction agreed**. Decisions are in section 13.
 
 Covers roadmap plans 5 to 8. Builds on the [original design](2026-11-29-nest-secure-home-assistant-design.md) and replaces parts of its sections 5.5, 5.6, 6.7 and 7 (listed in section 12). Task-level plans follow once the spikes in section 10 have reported.
 
@@ -26,7 +26,7 @@ Three findings change the shape of the project:
 
 1. **Upstream now has a native iOS app** (`.upstream/ios`, Apache-2.0) with a complete Swift implementation of the Guard's BLE provisioning, Tag reading and the operation screens. The original design ruled out native crypto because CryptoKit lacks secp224r1. Upstream uses Weave PASE config 1 instead, which is plain modular arithmetic. The Python script we used on the real Guard uses the same config.
 2. **Most of the risk is in the HA app, not the iOS app.** Setup is only reachable from the ingress page, settings reach the Guard only when *Finish setup* is pressed, there is no way to replace a reset Guard, and Detect pairing has never been run on the real system.
-3. **A serial number is not enough to pair a Detect**, and whether it is enough for a Tag is not known yet. Section 3 has the evidence, and 8.1 has the tests.
+3. **A serial number is not enough to pair a Detect or, with what we know today, to add a Tag.** Tags are added with the iPhone's NFC; section 3 has the evidence and 8.1 the alternatives left open.
 
 ## 2. Architecture
 
@@ -60,13 +60,14 @@ Rules that follow:
 
 **A serial number is not enough to pair a Detect.** The pairing API takes the 6-character Entry Key, because that key is the password in the Weave handshake with the Detect. Nothing in the code maps a serial number to it. The HA app should ask for the Entry Key. OpenWeave's device-label format has separate fields for serial number (`S`), device ID (`E`) and pairing code (`C`), so the QR code probably carries the Entry Key and one scan is enough. **[UNVERIFIED]** until we scan a real label.
 
-**Adding a Tag may be possible without the iPhone's NFC, but upstream's code does not show how.** The first version of this plan said NFC on the phone was the only way. That was too strong: it is the only way *upstream found*.
+**Tags are added with the iPhone's NFC, and other ways stay open.** NFC is the only method known to work today: upstream's phone apps and USB reader tool all read the Tag this way. The brief's idea of using the label, or tapping the Tag on the Guard, may also work but is deferred.
 
 - The Guard needs a Tag's ID **and** its P-256 public key. Upstream sends both in the settings trait `0x00000e0f`, and its API rejects a Tag without a valid key.
+- The Tag ID is a 64-bit Weave device ID starting `18b430`. The serial number is a separate text field, and nothing in the code converts one to the other. OpenWeave's label format has a field for each (`E` and `S`), so a Tag's QR code may contain the ID. **[UNVERIFIED]**
 - Third-party guides show the original Nest app scanning the Tag's QR code, naming it, then holding it to the Guard. One forum user reports entering a 6-digit key instead of scanning. So a code on the label was enough for *Nest's servers*. The likely explanation is that they looked up the public key, which we cannot do. **[UNVERIFIED]**
 - A Tag gives its public key to any reader that asks; upstream's Android, iOS and USB readers all get it without a password. The Guard's reader could therefore do the same. Whether its firmware can report the key of an unknown Tag is **[UNVERIFIED]**.
 
-Section 8.1 has three cheap tests. Until they are done, the contract treats Tag enrolment as one job with several possible methods, so the answer does not change the rest of the design.
+To keep the alternatives open, the contract treats Tag enrolment as one job with a named method. Only `nfc` exists at first. A new method is added as a capability, without a breaking change.
 
 **The Guard cannot be the main source of truth today.** The gateway sees live state from the Guard (arm state, alarms, sensors, the facts it reports about its Detects), but it does not subscribe to the settings traits. It only writes them. Section 6 has the working model; spike I9 tests how much can be read back.
 
@@ -260,11 +261,11 @@ Detect pairing blocks a request for up to 85 seconds. It becomes a job with prog
 | Pair a Detect | Scan QR or type Entry Key | Type Entry Key |
 | Choose door, window or wall; room; name | Yes | Yes |
 | Remove a Detect | Yes | Yes |
-| Add a Tag | Depends on the tests below; NFC as the fallback | Depends on the tests below |
+| Add a Tag | NFC | Not at first; see below |
 | Assign, rename, remove a Tag | Yes | Yes |
 | People and PINs | Yes | Yes |
 
-**Tag tests, cheapest first**
+**Other ways to add a Tag (deferred).** None of these block the first version. They are recorded so the work can resume, cheapest first:
 
 | Test | How | If it works |
 |---|---|---|
@@ -272,9 +273,9 @@ Detect pairing blocks a request for up to 85 seconds. It becomes a job with prog
 | T2. Tap an unknown Tag | With the alarm off, hold a new Tag to the Guard. Arm and disarm once, so the Guard uploads its logs, then download them from the app page | If the logs show the Tag's ID or key, *tap it on the Guard* could work on both front ends |
 | T3. Send a Tag without a key | Push the ID alone, then tap the Tag | If the Guard accepts it and reads the key itself, the ID is enough |
 
-T2 is the user's suggestion and the best outcome: no phone hardware, and the same steps everywhere. The gateway does not subscribe to any Tag trait today, so the Guard's own logs are where to look. T3 needs a test build and an ID from T1 or T2.
+T2 would be the best outcome: no phone hardware, and the same steps on both front ends. The gateway does not subscribe to any Tag trait today, so the Guard's own logs are where to look. T3 needs a test build and an ID from T1 or T2, because upstream's API and gateway both drop a Tag without a key.
 
-If all three fail, Tags are added with the iPhone's NFC (I5), and the HA app manages them but cannot add them.
+Until one of them works, the HA app lists, renames, reassigns and removes Tags but cannot add them. This is the one gap in Setup parity.
 
 **Other rules**
 
@@ -335,7 +336,7 @@ Numbered I1 to I9 so they are not confused with S1 to S7 in the original design.
 | I2 | Does the ported Swift code provision our firmware, and does registration over BLE work? | D2 and 4.3. If the first fails, the relay returns; if the second fails, LAN enrolment stays | iPhone, Mac, reset Guard |
 | I3 | Does Detect pairing work end to end, and does a Detect keep its settings between connections? | 6.2, 7.4 | Detect, Guard |
 | I4 | Can we adopt an enrolled Guard with its Entry Key? Can the service address be updated in place? | Section 5 | Guard |
-| I5 | Does iOS accept the Tag's NFC identifier, which starts with `FF`? | Whether the NFC fallback exists | iPhone, Tag, paid developer account |
+| I5 | Does iOS accept the Tag's NFC identifier, which starts with `FF`? | Whether the iPhone can add Tags at all | iPhone, Tag, paid developer account |
 | I6 | What is in the QR codes on the Guard, Detect and Tag? | 3, 8.1 | Any QR scanner |
 | I7 | Does sign-in work with the return page served by our integration? | 7.1 | HA, iPhone |
 | I8 | Does the Guard accept a push of only the changed traits? | 6.2 | Guard |
@@ -343,7 +344,7 @@ Numbered I1 to I9 so they are not confused with S1 to S7 in the original design.
 
 I6 takes minutes and needs no code. If a label contains an Entry Key, share the format and not the key.
 
-The Tag tests T1 to T3 are in 8.1; T1 is part of I6. If they and I5 all fail, Tags need an Android phone or a USB reader.
+I5 matters most for Tags, because NFC is the chosen method. If it fails, bring forward tests T1 to T3 in 8.1; the last resort is an Android phone or a USB reader.
 
 ## 11. Phases
 
@@ -384,7 +385,7 @@ The earlier direction was for the iOS app to own Detect pairing, with the HA app
 | # | Question | Answer (2026-12-26) |
 |---|---|---|
 | 1 | Sign in to Home Assistant before provisioning? | Yes. The app is tightly coupled to Home Assistant and relies on it for authentication |
-| 2 | Add Tags on iPhone only? | **Open.** Test the label and a tap on the Guard first (8.1) |
+| 2 | Add Tags on iPhone only? | Yes for now, with NFC. Label and tap-on-Guard methods are deferred, and the contract leaves room for them (8.1) |
 | 3 | Disarm through a link between HA users and Guard users? | Yes, as part of one list of people and PINs for the Guard and door locks (6.3) |
 | 4 | Distribution | TestFlight now, App Store eventually. Name, artwork and demo mode are built to App Store rules from the start |
 | 5 | Where the sign-in page lives | In Home Assistant, served by our integration (7.1) |

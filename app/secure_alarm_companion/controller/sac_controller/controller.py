@@ -17,23 +17,36 @@ log = logging.getLogger("sac.controller")
 
 
 class ProvisionError(Exception):
-    status = 400
+    """Something a client asked for that was not done. Clients act on `code`, never on the text."""
+    status, code = 400, "failed"
+
+    def __init__(self, message: str = "", *, field: Optional[str] = None, job: Optional[str] = None):
+        super().__init__(message)
+        self.field, self.job = field, job
+
+    def body(self) -> dict:
+        extra = {k: v for k, v in (("field", self.field), ("job", self.job)) if v is not None}
+        return {"error": {"code": self.code, "message": str(self), **extra}}
 
 
 class InvalidRequest(ProvisionError):
-    status = 400
+    status, code = 400, "invalid"
 
 
 class AlreadyProvisioned(ProvisionError):
-    status = 409
+    status, code = 409, "already_done"
 
 
 class NotReady(ProvisionError):
-    status = 412
+    status, code = 412, "not_ready"
 
 
-class HostMismatch(ProvisionError):
-    status = 409
+class Conflict(ProvisionError):
+    status, code = 409, "conflict"
+
+
+class HostMismatch(Conflict):
+    pass
 
 
 class ProvisionFailed(ProvisionError):
@@ -69,10 +82,13 @@ class Controller:
     def provision(self, guard_node_id: str, fabric_id: str,
                   advertise_host: Optional[str] = None) -> dict:
         with self._lock:
-            try:
-                node, fabric = normalise_id(guard_node_id), normalise_id(fabric_id)
-            except ValueError as err:
-                raise InvalidRequest(str(err)) from None
+            ids = []
+            for field, value in (("guard_node_id", guard_node_id), ("fabric_id", fabric_id)):
+                try:
+                    ids.append(normalise_id(value))
+                except ValueError as err:
+                    raise InvalidRequest(str(err), field=field) from None
+            node, fabric = ids
             try:
                 existing = provisioning.load(self._layout)
             except CorruptRecord as err:

@@ -24,7 +24,7 @@ def serve(layout, tmp_path):
     servers = []
 
     def start(ingress: bool, host="192.168.1.20", stage_fn=None, detected=None, enrol=None, setup=None,
-              lock_link=None):
+              lock_link=None, outbox=None):
         c = Controller(layout, options_loader=lambda: Options(host, "info"),
                        generate_pki=lambda lay, h: fake_identity(lay),
                        stage=stage_fn or (lambda lay: stage(lay, enrollment_dir=tmp_path, run=Recorder(lay))),
@@ -32,7 +32,7 @@ def serve(layout, tmp_path):
                        detect_host=lambda: detected)
         srv = make_server(c, host="127.0.0.1", port=0, token_reader=lambda: TOKEN,
                           ingress_peers=frozenset({"127.0.0.1"}) if ingress else frozenset(),
-                          enrolment=enrol, setup=setup, lock_link=lock_link)
+                          enrolment=enrol, setup=setup, lock_link=lock_link, outbox=outbox)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         servers.append(srv)
         return f"http://127.0.0.1:{srv.server_address[1]}"
@@ -287,9 +287,8 @@ def test_page_has_setup_panel_without_login_signals(serve):
 def test_page_setup_checklist_and_single_timer(serve):
     _, _, body = call(serve(ingress=True) + "/")
     assert "not needed if an owner exists" in body
-    assert "Guard acknowledged settings:" in body and "Then test the Master Passcode at the Guard's keypad." in body
+    assert "Then test the Master Passcode at the Guard's keypad." in body
     assert "Guard left setup mode" in body and "All settings accepted" in body
-    assert 'id="setuppush"' in body
     assert "setTimeout(pollSetup" not in body and body.count("setTimeout(() => { setupTimer = null") == 1
 
 
@@ -411,3 +410,46 @@ def test_a_failed_save_answers_with_an_error(serve, locks, monkeypatch):
     monkeypatch.setattr("sac_controller.lock_links._write_atomic", full_disk)
     status, answer = post_link(base, {"device_id": "front", "linked": True})
     assert status == 500 and "not saved" in answer["error"] and "private" not in answer["error"]
+
+
+class FakeOutbox:
+    def __init__(self):
+        self.calls = []
+
+    def status(self):
+        return {"state": "pending", "users": [{"id": "1", "name": "Ann", "state": "active"}], "groups": []}
+
+    def summary(self):
+        return {"state": "pending", "pins": {"delivered": False, "refused": False, "overdue": True}}
+
+    def retry_now(self):
+        self.calls.append("retry")
+
+    def resend_all(self):
+        self.calls.append("resend")
+
+
+def test_state_has_the_settings_summary_without_names(serve):
+    status, _, body = call(serve(ingress=False, outbox=FakeOutbox()) + "/controller/v1/state", token=TOKEN)
+    assert status == 200 and json.loads(body)["settings"]["pins"]["overdue"] is True
+    assert "Ann" not in body
+    assert "settings" not in json.loads(call(serve(ingress=True) + "/controller/v1/state")[2])
+
+
+def test_settings_status_and_actions(serve):
+    box = FakeOutbox()
+    base = serve(ingress=True, outbox=box) + "/controller/v1/settings"
+    assert json.loads(call(base)[2])["users"][0]["name"] == "Ann"
+    for action in ("retry", "resend"):
+        status, _, body = call(f"{base}/{action}", "POST", {})
+        assert status == 200 and json.loads(body)["state"] == "pending"
+    assert box.calls == ["retry", "resend"]
+
+
+def test_settings_are_ingress_only(serve):
+    box = FakeOutbox()
+    base = serve(ingress=False, outbox=box) + "/controller/v1/settings"
+    assert call(base, token=TOKEN)[0] == 403
+    for action in ("retry", "resend"):
+        assert call(f"{base}/{action}", "POST", {}, token=TOKEN)[0] == 403
+    assert box.calls == []

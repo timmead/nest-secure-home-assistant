@@ -62,7 +62,7 @@
 </div>
 <div id="setup" class="panel" role="group" aria-labelledby="setuptitle" hidden>
   <strong id="setuptitle">Finish setup</strong>
-  <span class="note">Saves the Guard's settings (with Home Assistant's time zone), copies its keypad secret, creates the owner, and sends the settings to the Guard in stages. The first three stop at the first one the Guard does not accept; each remaining setting then goes on its own, and one the Guard does not accept is skipped. Stages it accepted stay applied. The Guard then leaves setup mode and accepts the Master Passcode at its keypad.</span>
+  <span class="note">Saves the Guard's settings (with Home Assistant's time zone), copies its keypad secret, creates the owner, and waits for the settings to reach the Guard. The Guard then leaves setup mode and accepts the Master Passcode at its keypad.</span>
   <ul id="setupchecklist" class="note"></ul>
   <input id="ownername" type="text" aria-label="Owner's name" placeholder="Owner's name" maxlength="32"
          autocomplete="off" autocorrect="off" spellcheck="false"
@@ -74,7 +74,15 @@
   <span class="note">Shown as you type, so check nobody is watching. It is cleared when you press Finish setup.</span>
   <button id="setupbutton" type="button">Finish setup</button>
   <ol id="setupsteps" class="note"></ol>
-  <ul id="setuppush" class="note"></ul>
+</div>
+<div id="delivery" class="panel" role="group" aria-labelledby="deliverytitle" hidden>
+  <strong id="deliverytitle">Settings on the Guard</strong>
+  <span class="note">Changes reach the Guard by themselves. "On the Guard" means that the Guard confirmed it.</span>
+  <ul id="deliveryusers" class="note"></ul>
+  <ul id="deliverygroups" class="note"></ul>
+  <button id="deliveryretry" type="button">Try again now</button>
+  <button id="deliveryresend" type="button">Send everything again</button>
+  <span id="deliveryerror" class="note"></span>
 </div>
 <div id="locks" class="panel" role="group" aria-labelledby="lockstitle" hidden>
   <strong id="lockstitle">Locks that disarm the Guard</strong>
@@ -187,19 +195,12 @@ function renderSetup(j) {
     li.textContent = `${c[k] === true ? "✓" : c[k] === false ? "✗" : "–"} ${label}`;
     return li;
   });
-  const ack = document.createElement("li");
-  ack.textContent = `Guard acknowledged settings: ${c.settings_ack || "not yet"}`;
   const hint = document.createElement("li");
   hint.textContent = "Then test the Master Passcode at the Guard's keypad.";
-  $("setupchecklist").replaceChildren(...items, ack, hint);
+  $("setupchecklist").replaceChildren(...items, hint);
   $("setupsteps").replaceChildren(...(j.steps || []).map((st) => {
     const li = document.createElement("li");
     li.textContent = `${st.name}: ${st.state}${st.detail ? " (" + st.detail + ")" : ""}`;
-    return li;
-  }));
-  $("setuppush").replaceChildren(...(j.push || []).map((st) => {
-    const li = document.createElement("li");
-    li.textContent = `${st.stage}: ${st.state}${st.detail ? " (" + st.detail + ")" : ""}`;
     return li;
   }));
   $("setupbutton").disabled = j.state === "running";
@@ -234,6 +235,41 @@ $("setupbutton").addEventListener("click", finishSetup);
 for (const id of ["ownername", "ownerpin"]) {
   $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finishSetup(); } });
 }
+const GROUP_LABELS = { passcodes: "PINs and keys", nest_tags: "Tags", time_zone: "Time zone",
+  arm_settings: "Arming countdown", alarm_settings: "Entry delays", motion: "Guard motion sensing",
+  intrusion: "What sets off the alarm", detects: "List of Detects", security_030c: "Quiet Open",
+  location: "Rooms and names", chimes: "Chimes" };
+const REASONS = { guard_offline: "waiting for the Guard to connect", armed: "waiting until the alarm is off",
+  busy: "waiting for the Guard to be free", retrying: "will try again", after_passcodes: "after the PINs" };
+const USER_STATES = { active: "PIN works", off: "PIN switched off", not_yet_active: "PIN does not work yet",
+  changing: "the old PIN may still work", removing: "removed, but the PIN may still work" };
+function groupText(g) {
+  const state = { delivered: "on the Guard", sending: "sending", refused: "the Guard refused it" }[g.state]
+    || REASONS[g.reason] || "about to be sent";
+  return `${GROUP_LABELS[g.name] || g.name}: ${state}${g.detail ? ` (${g.detail})` : ""}`;
+}
+function renderDelivery(d) {
+  $("delivery").hidden = d.state === "inactive";
+  const items = (list, text) => list.map((x) => {
+    const li = document.createElement("li");
+    li.textContent = text(x);
+    return li;
+  });
+  $("deliveryusers").replaceChildren(...items(d.users, (u) => `${u.name}: ${USER_STATES[u.state] || u.state}`));
+  $("deliverygroups").replaceChildren(...items(d.groups, groupText));
+}
+async function delivery(path, method) {
+  try {
+    const r = await fetch(`controller/v1/settings${path}`, { method, cache: "no-store",
+      ...(method === "POST" ? { headers: { "Content-Type": "application/json" }, body: "{}" } : {}) });
+    if (r.ok) renderDelivery(await r.json());
+    if (method === "POST") $("deliveryerror").textContent = r.ok ? "" : "That did not work. Try again.";
+  } catch (err) {
+    if (method === "POST") $("deliveryerror").textContent = "Could not reach the app. Try again.";
+  }
+}
+$("deliveryretry").addEventListener("click", () => delivery("/retry", "POST"));
+$("deliveryresend").addEventListener("click", () => delivery("/resend", "POST"));
 let enrolled = false;
 let lockData = null;     // the last status; null until there is one, or if the app has no lock link
 let lockSaving = false;
@@ -377,6 +413,7 @@ $("locknotify").addEventListener("change", () => saveLocks({ phone: $("locknotif
 setInterval(pollLocks, 5000);
 setInterval(() => { if (!setupTimer && !$("setup").hidden) pollSetup(); }, 5000);
 pollSetup();
+delivery("", "GET"); setInterval(() => delivery("", "GET"), 5000);
 pollEnrol();
 load(); setInterval(load, 5000);
 </script>

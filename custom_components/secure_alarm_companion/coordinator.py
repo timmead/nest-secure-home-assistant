@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import SacAuthError, SacClient, SacConnectionError, SacError
@@ -16,6 +17,9 @@ from .const import CONSISTENCY_REFRESH, DOMAIN, LOGGER
 
 STATUS_EVENTS = ("state", "arm_change")  # both carry the full normalised status
 MAX_BACKOFF_S = 30.0
+
+
+PINS_ISSUE = "guard_pins_not_updated"
 
 
 class SacCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
@@ -88,8 +92,20 @@ class AppStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.client.get_controller_state()
+            state = await self.client.get_controller_state()
         except SacAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except SacError as err:
             raise UpdateFailed(str(err)) from err
+        self._report_pins(state.get("settings"))
+        return state
+
+    def _report_pins(self, settings: Any) -> None:
+        """Raise or clear the PIN repair issue. App versions before 0.6.0 send no `settings`."""
+        pins = settings.get("pins") if isinstance(settings, dict) else None
+        pins = pins if isinstance(pins, dict) else {}
+        if pins.get("refused") or pins.get("overdue"):
+            ir.async_create_issue(self.hass, DOMAIN, PINS_ISSUE, is_fixable=False,
+                                  severity=ir.IssueSeverity.WARNING, translation_key=PINS_ISSUE)
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, PINS_ISSUE)

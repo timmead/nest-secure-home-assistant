@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Changes to users, PINs and settings now reach the Guard by themselves. You no longer need to press *Finish setup* again, and a removed user's PIN stops working once the Guard confirms it.
+- PIN changes are also sent while the alarm is armed. Other settings wait until it is off.
+- The page shows, for each user and setting, whether the Guard has it, and why not if it does not.
+- After this update the app sends everything to the Guard once. That starts when the alarm is off, and live data can drop for a few minutes.
+
 ## 0.5.3
 
 - The app now follows the Guard's address. If your router gives the Guard a new address, the app picks it up the next time the Guard connects. You no longer need to reserve the Guard's address in your router.

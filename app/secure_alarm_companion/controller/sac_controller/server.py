@@ -27,7 +27,7 @@ class ControllerHTTPServer(ThreadingHTTPServer):
 def make_server(controller: Controller, *, host: str, port: int, token_reader: Callable[[], str],
                 ingress_peers: frozenset = INGRESS_PEERS, enrolment=None,
                 setup=None, guard_logs: Callable[[], bytes] | None = None,
-                lock_link=None) -> ControllerHTTPServer:
+                lock_link=None, outbox=None) -> ControllerHTTPServer:
     page = resources.files("sac_controller").joinpath("page.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -71,7 +71,14 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
             if path == "/controller/v1/state":
                 if not (self._ingress() or self._bearer_ok()):
                     return self._json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized"})
-                return self._json(HTTPStatus.OK, controller.snapshot())
+                state = controller.snapshot()
+                if outbox is not None:
+                    state["settings"] = outbox.summary()  # no names: the integration reads this too
+                return self._json(HTTPStatus.OK, state)
+            if path == "/controller/v1/settings" and outbox is not None:
+                if not self._ingress():
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
+                return self._json(HTTPStatus.OK, outbox.status())
             if path == "/controller/v1/enrol" and enrolment is not None:
                 if not self._ingress():
                     return self._json(HTTPStatus.FORBIDDEN, {"error": "Forbidden"})
@@ -126,6 +133,10 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Body is not valid JSON"})
             return self._INVALID
 
+        def _settings(self, action) -> None:
+            action()
+            self._json(HTTPStatus.OK, outbox.status())
+
         def do_POST(self) -> None:  # noqa: N802
             path = urlparse(self.path).path
             routes = {"/controller/v1/provision": self._provision}
@@ -135,6 +146,9 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
                 routes["/controller/v1/setup"] = self._setup
             if lock_link is not None:
                 routes["/controller/v1/lock-links"] = self._lock_links
+            if outbox is not None:
+                routes["/controller/v1/settings/retry"] = lambda body: self._settings(outbox.retry_now)
+                routes["/controller/v1/settings/resend"] = lambda body: self._settings(outbox.resend_all)
             route = routes.get(path)
             if route is None:
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

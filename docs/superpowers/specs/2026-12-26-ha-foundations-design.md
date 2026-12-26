@@ -1,6 +1,6 @@
 # HA foundations: design
 
-Date: 2026-12-26. Status: **draft for approval**. Decisions for you are in section 12.
+Date: 2026-12-26. Status: **approved** (decisions in section 12). Step A: [implementation plan](../plans/2026-12-26-settings-outbox.md).
 
 This is phase 1 of the [iOS companion plan](2026-12-26-ios-companion-app-design.md). It changes the HA app and the integration only. No iOS code.
 
@@ -109,16 +109,16 @@ The outbox starts only when the Guard is enrolled, an owner exists and the fabri
 
 ### 4.4 When it may send
 
-| Situation | PIN changes | Other changes |
+| Situation | PIN and Tag changes | Other changes |
 |---|---|---|
 | Disarmed | Send | Send |
 | Armed Home or Away | Send | Hold until disarmed |
 | Exit countdown, entry delay, alarm | Hold | Hold |
 | A command was sent in the last 10 seconds | Hold | Hold |
-| A hardware job is running | Hold | Hold |
+| A hardware job is running (from step B; none can run beside the outbox in step A) | Hold | Hold |
 | Guard not connected | Hold | Hold |
 
-PIN changes go out while armed for two reasons: a removed PIN should stop working at once, and a scheduled PIN often has to start working while the house is empty. Everything else waits, because on this Guard one unwanted trait made it drop its connection, and that is a poor thing to risk while the alarm is on.
+The first full push for a Guard also waits until the alarm is off, even its PINs, because it is not one known change. PIN changes go out while armed for two reasons: a removed PIN should stop working at once, and a scheduled PIN often has to start working while the house is empty. Everything else waits, because on this Guard one unwanted trait made it drop its connection, and that is a poor thing to risk while the alarm is on.
 
 The cost is that the Guard is busy for more than 5 seconds while it stores PINs. A disarm sent from Home Assistant in that window may be slow. The keypad's behaviour in that window is **[UNVERIFIED]**; section 11 tests it.
 
@@ -131,7 +131,7 @@ The cost is that the Guard is busy for more than 5 seconds while it stores PINs.
 | Reconnected instead of answering | Either a bad trait or an ordinary connection drop | Try twice more, then treat as refused |
 | No answer, or connection lost | Unknown. It may have been applied | Try again after 30 s, 2 min, 10 min, then hourly, and after each reconnect |
 
-Sending twice is harmless, because each push carries full values and not changes. A refused group does not block the others, except that nothing goes out if `passcodes` is refused.
+Sending twice is harmless, because each push carries full values and not changes. Before each push, whatever it changes stops counting as delivered. Otherwise a lost answer followed by undoing the change would look finished, and a removed PIN could stay on the Guard. A refused group does not block the others, except that nothing goes out if `passcodes` is refused.
 
 ### 4.6 What users see
 
@@ -339,13 +339,15 @@ If check 4 fails, PIN changes wait for disarm like everything else, and the page
 
 **Shared files.** Steps A and B change `main.py`, `server.py` and `page.html`, which lock link also uses. Its own modules are not touched. App version numbers are agreed with that stream at release.
 
-## 12. Decisions for you
+## 12. Decisions
 
-| # | Question | Recommendation |
+Agreed on 2026-12-26.
+
+| # | Question | Decision |
 |---|---|---|
-| 1 | Send PIN changes while the alarm is armed? | Yes, subject to hardware check 4. Otherwise a removed PIN works until someone disarms, and scheduled PINs cannot start while you are away |
-| 2 | Send everything once, automatically, after the update? | Yes. Without it the app does not know what the Guard holds, and removed or changed PINs could stay |
-| 3 | Require a PIN for phone disarm until people are linked to Home Assistant users? | Yes. It affects only builds made before 1b |
+| 1 | Send PIN changes while the alarm is armed? | **Yes**, subject to hardware check 4. Otherwise a removed PIN works until someone disarms, and scheduled PINs cannot start while you are away. If the check fails, PIN changes wait for disarm |
+| 2 | Send everything once, automatically, after the update? | **Yes.** Without it the app does not know what the Guard holds, and removed or changed PINs could stay |
+| 3 | Require a PIN for phone disarm until people are linked to Home Assistant users? | **Yes.** It affects only builds made before 1b |
 
 ## 13. Not verified
 

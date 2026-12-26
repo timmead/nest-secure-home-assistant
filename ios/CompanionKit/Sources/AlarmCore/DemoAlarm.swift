@@ -21,6 +21,7 @@ public actor DemoAlarm: AlarmService {
     private let answersAfter: Duration
     private let scene: Scene
     private var state: Guard
+    private var past: [ActivityEntry]
     private var stream: AsyncStream<ServiceUpdate>.Continuation?
     private var countdown: Task<Void, Never>?
 
@@ -31,6 +32,33 @@ public actor DemoAlarm: AlarmService {
         self.exitDelay = exitDelay
         self.answersAfter = answersAfter
         state = Self.house(scene)
+        past = Self.history(scene)
+    }
+
+    /// What led to the scene, newest first.
+    static func history(_ scene: Scene, now: Int64 = time()) -> [ActivityEntry] {
+        let minute: Int64 = 60_000
+        let recent: [(Int64, ActivityEntry.Kind, String?, ActivityEntry.How?, String?)] = switch scene {
+        case .disarmed, .arming, .offline, .lost, .home, .setup: []
+        case .away: [(45, .armedAway, "Ann", .app, nil)]
+        case .entryDelay: [(0, .entryDelay, nil, nil, "Door or window opened"), (45, .armedAway, "Ann", .app, nil)]
+        case .alarm: [(1, .alarm, nil, nil, "Door or window opened"), (2, .entryDelay, nil, nil, "Door or window opened"),
+                      (45, .armedAway, "Ann", .app, nil)]
+        }
+        let before: [(Int64, ActivityEntry.Kind, String?, ActivityEntry.How?, String?)] = [
+            (130, .disarmed, "Jo", .keypad, nil), (610, .armedAway, "Ann", .app, nil), (640, .disarmed, "Ann", .app, nil),
+            (1130, .armedHome, nil, .keypad, nil), (1500, .disarmed, "Jo", .tag, nil),
+        ]
+        return (recent + before).enumerated().map { index, entry in
+            ActivityEntry(id: "past\(index)", at: now - entry.0 * minute, kind: entry.1, who: entry.2, how: entry.3,
+                          cause: entry.4)
+        }
+    }
+
+    public func activity(limit: Int) -> Activity { Activity(entries: Array(past.prefix(limit))) }
+
+    private func note(_ kind: ActivityEntry.Kind, who: String? = nil, how: ActivityEntry.How? = nil) {
+        past.insert(ActivityEntry(id: "new\(past.count)", at: Self.time(), kind: kind, who: who, how: how), at: 0)
     }
 
     public static func house(_ scene: Scene) -> Guard {
@@ -74,7 +102,7 @@ public actor DemoAlarm: AlarmService {
     public func info() -> Info { answer() }
 
     private func answer() -> Info {
-        Info(versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
+        Info(capabilities: ["alarm", "activity"], versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
              disarm: right)
     }
 
@@ -83,6 +111,7 @@ public actor DemoAlarm: AlarmService {
         countdown?.cancel()
         (state.mode, state.phase) = (mode, .arming)
         state.countdownEnds = Self.time() + Int64(exitDelay * 1000)
+        note(mode == .home ? .armedHome : .armedAway, who: "Ann", how: .app)
         report()
         countdown = Task {
             guard (try? await Task.sleep(for: .seconds(exitDelay))) != nil else { return }
@@ -101,6 +130,7 @@ public actor DemoAlarm: AlarmService {
         }
         countdown?.cancel()
         (state.mode, state.phase, state.countdownEnds) = (.disarmed, .disarmed, nil)
+        note(.disarmed, who: "Ann", how: .app)
         report()
         return Outcome(.confirmed)
     }
@@ -109,6 +139,7 @@ public actor DemoAlarm: AlarmService {
         try? await Task.sleep(for: answersAfter)
         countdown?.cancel()
         (state.phase, state.countdownEnds) = (.alarm, nil)
+        note(.panic)
         report()
         return Outcome(.confirmed)
     }

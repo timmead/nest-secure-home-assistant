@@ -26,7 +26,7 @@ SCHEMA = yaml.safe_load((CONTRACT / "schema.yaml").read_text())
 SPEC = yaml.safe_load((CONTRACT / "commands.yaml").read_text())
 PIN, WRONG_PIN, ENTRY_KEY = "482915", "90817263", "AB12CD"
 JO_PIN = "739104"
-_VOLATILE = re.compile(r"(_utc|_at|_time|_ends|_report|_motion)$|^(id|job|revision|integration|app|version)$")
+_VOLATILE = re.compile(r"(_utc|_at|_time|_ends|_report|_motion)$|^(id|at|job|revision|integration|app|version)$")
 
 
 def validate(name, value):
@@ -218,6 +218,13 @@ async def test_a_day_of_use(hass, client, app_sim, caplog):
     assert wrong["code"] == "pin_invalid"
     assert (await client.call("disarm", {"pin": OWNER_PIN}))["result"] == "confirmed"
     await client.until(lambda s: s["guard"]["phase"] == "disarmed")
+    activity = await client.call("activity")
+    examples.take("activity", "Activity", activity)
+    assert [(e["kind"], e["who"], e["how"]) for e in activity["entries"]] == [
+        ("disarmed", "Owner", "app"), ("armed_away", "Owner", "app")]
+    assert (await client.call("activity", {"limit": 1}))["entries"] == activity["entries"][:1]
+    for limit in (0, 201, True, "5"):
+        assert (await client.call("activity", {"limit": limit}))["code"] == "invalid"
     examples.check()
     no_secrets(client, caplog, app_sim, OWNER_PIN, WRONG_PIN)
 

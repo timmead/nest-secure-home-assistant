@@ -18,10 +18,16 @@ struct AlarmView: View {
                 }
                 Problems(guardian: guardian)
                 Sensors(detects: guardian.detects, isCurrent: store.isCurrent)
+                RecentActivity(store: store)
                 if store.mayControl { PanicButton(store: store) }
             }
             .padding(.horizontal)
             .padding(.bottom, 24)
+        }
+        .task(id: store.activityTrigger) {
+            // An alarm reaches the history a moment after the state.
+            if store.activity != nil { try? await Task.sleep(for: .seconds(1)) }
+            if !Task.isCancelled { await store.loadActivity() }
         }
         .navigationTitle(Text(verbatim: guardian.name))
         .navigationBarTitleDisplayMode(.inline)

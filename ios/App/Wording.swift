@@ -23,6 +23,43 @@ enum Wording {
         }
     }
 
+    static func name(_ kind: ActivityEntry.Kind) -> LocalizedStringResource {
+        switch kind {
+        case .disarmed: "Turned off"
+        case .armedHome: "Set to Home"
+        case .armedAway: "Set to Away"
+        case .entryDelay: "Entry countdown started"
+        case .alarm: "Alarm"
+        case .panic: "Panic alarm"
+        case .tampered: "Tampered with"
+        case .glassBreak: "Breaking glass heard"
+        case .moved: "Moved"
+        case .unknown: "Unknown"
+        }
+    }
+
+    static func symbol(_ kind: ActivityEntry.Kind) -> String {
+        switch kind {
+        case .disarmed: symbol(Mode.disarmed)
+        case .armedHome: symbol(Mode.home)
+        case .armedAway: symbol(Mode.away)
+        case .entryDelay: "timer"
+        case .alarm, .panic: "light.beacon.max.fill"
+        case .tampered, .moved: "exclamationmark.triangle.fill"
+        case .glassBreak: "waveform"
+        case .unknown: "questionmark"
+        }
+    }
+
+    static func how(_ how: ActivityEntry.How) -> LocalizedStringResource? {
+        switch how {
+        case .keypad: "Keypad"
+        case .tag: "Nest Tag"
+        case .app: "Home Assistant"
+        case .unknown: nil
+        }
+    }
+
     static func problem(_ error: SignInError) -> LocalizedStringResource {
         switch error {
         case .interrupted(let reason): problem(reason)

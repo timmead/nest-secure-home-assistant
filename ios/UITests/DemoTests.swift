@@ -46,6 +46,19 @@ final class DemoTests: XCTestCase {
         for mode in ["disarmed", "home", "away"] { XCTAssertFalse(app.buttons["mode.\(mode)"].isEnabled) }
     }
 
+    @MainActor func testTheActivityFollowsWhatIsDone() throws {
+        let app = launch("disarmed")
+        app.buttons["mode.home"].tap()
+        expect(app, dial: "Arming")
+        let all = app.buttons["activity.all"]
+        for _ in 0..<4 where !all.isHittable { app.swipeUp() }
+        all.tap()
+        let entry = app.descendants(matching: .any).matching(identifier: "activity.armed_home").firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.label.contains("Ann"), entry.label)
+        try app.performAccessibilityAudit(for: [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+    }
+
     @MainActor func testTheAccessibilityOfTheMainScreens() throws {
         for scene in ["disarmed", "entry_delay", "alarm", "lost"] {
             let app = launch(scene)

@@ -138,6 +138,11 @@ async def test_an_administrator_arms_and_disarms(hass, entry, web):
         await client.until(mode="away", phase="armed", pending=None)
         await client.write("disarm")
         await client.until(mode="disarmed", phase="disarmed", pending=None)
+        # The Guard's history has its own names for those who have no PIN of their own.
+        await client.write("activity")
+        done = (await client.saying("activity"))["entries"].split(", ")
+        assert [entry.split()[0] for entry in done] == ["disarmed", "armed_away"]
+        assert all(entry.endswith(" app") for entry in done)
         assert not [s for s in client.seen if s.get("notice")]
 
 

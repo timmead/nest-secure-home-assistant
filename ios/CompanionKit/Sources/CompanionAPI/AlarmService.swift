@@ -38,6 +38,7 @@ public protocol AlarmService: Sendable {
     /// Do not wait for the next try. For when the app returns to the front.
     func retryNow() async
     func info() async throws -> Info
+    func activity(limit: Int) async throws -> Activity
     func arm(_ mode: Mode, pin: String?) async throws -> Outcome
     func disarm(pin: String?) async throws -> Outcome
     func panic() async throws -> Outcome

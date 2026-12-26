@@ -5,6 +5,7 @@ Release notes for the Home Assistant integration (`custom_components/secure_alar
 ## 0.3.1
 
 - Changed: tells the coming iOS app at once when an administrator changes who may disarm. Nothing changes for your entities.
+- New: a command for the iOS app that lists what has happened to the alarm lately and who did it, to users who may see the alarm panel.
 
 ## 0.3.0
 

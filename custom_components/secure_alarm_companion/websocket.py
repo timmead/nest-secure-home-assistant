@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.loader import async_get_integration
 
+from . import activity
 from .api import (SacCommandError, SacConnectionError, SacError, SacManageError, SacNotSentError,
                   SacTooOldError)
 from .companion import CompanionHub, async_get_hub, guard_section
@@ -67,7 +68,7 @@ async def _info(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict)
     document = runtime.app_state.document if runtime.app_state else None
     return {
         "contract": {"version": CONTRACT_VERSION, "oldest": CONTRACT_OLDEST},
-        "capabilities": ["alarm", *(("setup", "options", "settings") if document else ()),
+        "capabilities": ["alarm", "activity", *(("setup", "options", "settings") if document else ()),
                          *(("people",) if document and "people" in document else ())],
         "versions": {"integration": str(integration.version), "app": (state or {}).get("version")},
         "app": app,
@@ -179,6 +180,14 @@ async def _panic(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict
     return await _act(runtime, runtime.client.panic, lambda g: g.get("phase") == "alarm")
 
 
+async def _activity(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
+    _known(params, "limit")
+    limit = params.get("limit", activity.DEFAULT)
+    if type(limit) is not int or not 1 <= limit <= activity.MOST:
+        raise CommandFailed("invalid", f"The limit must be from 1 to {activity.MOST}", field="limit")
+    return {"entries": await activity.async_activity(_runtime(hass, hub).client, limit)}
+
+
 def _forward(name: str) -> Callable[..., Awaitable[dict]]:
     async def forward(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
         return await _runtime(hass, hub).client.command(name, params, user_id=user.id)
@@ -195,6 +204,7 @@ COMMANDS: dict[str, tuple[str, Callable[..., Awaitable[dict]] | None]] = {
     "arm": (POLICY_CONTROL, _arm),
     "disarm": (POLICY_CONTROL, _disarm),
     "panic": (POLICY_CONTROL, _panic),
+    "activity": (POLICY_READ, _activity),
     **{name: (ADMIN, _forward(name)) for name in FORWARDED},
 }
 

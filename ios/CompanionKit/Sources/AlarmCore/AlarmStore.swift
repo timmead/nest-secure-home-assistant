@@ -50,6 +50,8 @@ public final class AlarmStore {
     public private(set) var rights: Rights?
     /// When Home Assistant last said anything, by this phone's clock.
     public private(set) var lastHeard: Date?
+    /// Newest first. Nil until it has been loaded.
+    public private(set) var activity: [ActivityEntry]?
     public private(set) var pending: Command?
     public private(set) var notice: Notice?
     public var pinRequest: PINRequest?
@@ -121,6 +123,27 @@ public final class AlarmStore {
     /// Also when the Guard's state is old: trying costs nothing, and it may still get through.
     public var canPanic: Bool {
         connection == .live && mayControl && pending != .panic && guardian != nil && guardian?.phase != .alarm
+    }
+
+    /// Changes whenever there may be something new in `activity`.
+    public struct ActivityTrigger: Equatable, Sendable {
+        var isOffered: Bool
+        var isLive: Bool
+        var mode: Mode?
+        var phase: Phase?
+    }
+
+    public var activityTrigger: ActivityTrigger {
+        ActivityTrigger(isOffered: info?.capabilities.contains("activity") == true, isLive: connection == .live,
+                        mode: guardian?.mode, phase: guardian?.phase)
+    }
+
+    /// If it cannot be loaded, what was loaded before stays.
+    public func loadActivity() async {
+        guard activityTrigger.isOffered, activityTrigger.isLive else { return }
+        guard let new = try? await service.activity(limit: 100) else { return }
+        // The user may have lost access while it was on its way.
+        if app != nil { activity = new.entries.filter { $0.kind != .unknown } }
     }
 
     // MARK: What to do
@@ -246,6 +269,7 @@ public final class AlarmStore {
     private func forget() {
         guardian = nil
         app = nil
+        activity = nil
         info = nil
         rights = nil
         pinRequest = nil

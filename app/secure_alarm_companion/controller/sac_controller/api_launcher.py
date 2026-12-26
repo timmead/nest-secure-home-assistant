@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-from . import command_retry, diag, lock_disarm, power_state, provisioning
+from . import command_retry, diag, history_names, lock_disarm, power_state, provisioning
 from .paths import Layout
 
 DEFAULT_UPSTREAM_DIR = Path("/opt/sac/upstream/owner-service")
@@ -92,6 +92,7 @@ def install_wrappers(api: Any, write: Callable[[str], None] = diag._stderr) -> l
     arms = getattr(api, "sac_arm_watch", None)
     if arms is None:
         power_state.install(api)
+        history_names.install(api)
         diag.install(api, write)
         arms = lock_disarm.ArmWatch()
         api.dispatch_guard_command = api.sac_dispatch_once = arms.wrap(api.dispatch_guard_command)

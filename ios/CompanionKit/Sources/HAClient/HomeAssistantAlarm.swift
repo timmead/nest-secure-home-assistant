@@ -168,6 +168,10 @@ public actor HomeAssistantAlarm: AlarmService {
 
     public func info() async throws -> Info { try await Self.info(connected()) }
 
+    public func activity(limit: Int) async throws -> Activity {
+        try await connected().call("\(domain)/activity", params: ["limit": limit], as: Activity.self)
+    }
+
     public func arm(_ mode: Mode, pin: String?) async throws -> Outcome {
         struct Params: Encodable { var mode: String; var pin: String? }
         return try await connected().call("\(domain)/arm", params: Params(mode: mode.rawValue, pin: pin),

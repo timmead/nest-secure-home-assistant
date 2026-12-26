@@ -27,6 +27,7 @@ private let notReadYet = ["Job", "StartedJob", "Options", "People", "Settings", 
         switch kind {
         case "Info": _ = try example(name, as: Info.self)
         case "Event": _ = try example(name, as: Event.self)
+        case "Activity": _ = try example(name, as: Activity.self)
         case "Outcome": _ = try example(name, as: Outcome.self)
         case "Error": _ = try example(name, as: CommandError.self)
         default: #expect(notReadYet.contains(kind), "\(name) has the new schema \(kind)")
@@ -42,6 +43,13 @@ private let notReadYet = ["Job", "StartedJob", "Options", "People", "Settings", 
     #expect(house.power.batteryPercent == 100)
     #expect(house.detects == [Detect(id: "18b4300000000002", name: "Door Sensor", room: "Entryway", placement: .door,
                                      open: true, lastMotion: "2027-01-15T08:00:00Z")])
+}
+
+@Test func theActivityIsReadCompletely() throws {
+    let activity: Activity = try example("activity.json")
+    #expect(activity.entries.map(\.kind) == [.disarmed, .armedAway])
+    #expect(activity.entries.first == ActivityEntry(id: activity.entries[0].id, at: 1_800_000_000_000, kind: .disarmed,
+                                                    who: "Owner", how: .app))
 }
 
 @Test func aMissingSectionIsNotAnEmptyOne() throws {

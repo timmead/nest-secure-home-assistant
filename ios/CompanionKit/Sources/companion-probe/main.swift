@@ -74,6 +74,10 @@ for await line in commands {
     case "disarm": await store.disarm()
     case "panic": await store.panic()
     case "pin": await store.enter(pin: words.last ?? "")
+    case "activity":
+        await store.loadActivity()
+        say("activity", ["entries": (store.activity ?? []).map { "\($0.kind.rawValue) \($0.who ?? "-") \($0.how?.rawValue ?? "-")" }
+            .joined(separator: ", ")])
     case "revoke": await revoke(session, http: http)
     default: say("unknown_command")
     }

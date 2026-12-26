@@ -15,6 +15,7 @@ PATHS = {
     "disarm": "/api/v1/command/disarm",
     "panic": "/api/v1/command/panic",
     "events": "/api/v1/events",
+    "history": "/api/v1/history",
     "controller_state": "/controller/v1/state",
     "controller_command": "/controller/v2/commands/{name}",
     "controller_events": "/controller/v2/events",
@@ -141,6 +142,13 @@ class SacClient:
         if status != 200 or not isinstance(payload, dict):
             raise SacConnectionError(f"Unexpected status response ({status})")
         return payload
+
+    async def get_history(self, category: str, limit: int) -> list[dict]:
+        url = self.base_url + PATHS["history"] + f"?category={category}&limit={limit}"
+        status, payload = await self._request("GET", url)
+        if status != 200 or not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
+            raise SacConnectionError(f"Unexpected history response ({status})")
+        return payload["events"]
 
     async def get_users(self) -> list[dict]:
         status, payload = await self._request("GET", self.base_url + PATHS["users"])

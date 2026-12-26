@@ -28,6 +28,31 @@ $defs:
           confirmed: the Guard reports the new state. not_confirmed: no answer in time. The command
           may still take effect, so keep showing the Guard's own state and say so.
 
+  ActivityParams:
+    type: object
+    additionalProperties: false
+    properties: {limit: {type: integer, minimum: 1, maximum: 200, description: 50 if missing.}}
+  Activity:
+    type: object
+    required: [entries]
+    properties:
+      entries:
+        type: array
+        description: >-
+          Newest first, from the history the app keeps. Arming and then being armed is one entry, at
+          the time the arming began. Ask again when the guard section's mode or phase changes.
+        items:
+          type: object
+          required: [id, at, kind, who, how, cause, device]
+          properties:
+            id: {type: string}
+            at: {type: integer, description: "Milliseconds since 1970, by the Guard's clock or the app's."}
+            kind: {enum: [disarmed, armed_home, armed_away, entry_delay, alarm, panic, tampered, glass_break, moved]}
+            who: {type: [string, "null"], description: "The name at that time. null: not known, for example without a PIN at the keypad."}
+            how: {enum: [keypad, tag, app, null], description: "app: from Home Assistant, this app or a lock link."}
+            cause: {type: [string, "null"], description: "What set it off, in English."}
+            device: {type: [string, "null"]}
+
   ProvisionParams:
     type: object
     required: [guard_node_id, fabric_id]
@@ -185,7 +210,7 @@ $defs:
       capabilities:
         type: array
         items: {type: string}
-        description: "What can be done now: alarm, setup, options, settings, people. Ask this, not the versions."
+        description: "What can be done now: alarm, activity, setup, options, settings, people. Ask this, not the versions."
       versions:
         type: object
         required: [integration, app]

@@ -14,13 +14,14 @@ private final class FakeAlarm: AlarmService {
         var info: Info
         var answers: [Result<Outcome, any Error>] = []
         var commands: [String] = []
+        var activity: Activity?
         /// A command waits here until the test lets it go on.
         var gate: AsyncStream<Void>?
     }
 
     init(right: Right? = .yes, control: Bool = true) {
         (stream, push) = AsyncStream.makeStream()
-        state = Mutex(State(info: Info(versions: .init(integration: "1", app: "1"),
+        state = Mutex(State(info: Info(capabilities: ["alarm", "activity"], versions: .init(integration: "1", app: "1"),
                                        may: .init(view: true, control: control, manage: false), disarm: right)))
     }
 
@@ -40,6 +41,10 @@ private final class FakeAlarm: AlarmService {
         return try answer.get()
     }
 
+    func activity(limit: Int) throws -> Activity {
+        guard let activity = state.withLock({ $0.activity }) else { throw Undelivered.noAnswer }
+        return activity
+    }
     func arm(_ mode: Mode, pin: String?) async throws -> Outcome { try await answer("arm \(mode) \(pin ?? "-")") }
     func disarm(pin: String?) async throws -> Outcome { try await answer("disarm \(pin ?? "-")") }
     func panic() async throws -> Outcome { try await answer("panic") }
@@ -113,6 +118,41 @@ private func event(_ guardian: Guard?, time: Int64 = 0) -> ServiceUpdate {
         await until("cleared") { store.notice == nil }
         await store.arm(.away)
         #expect(store.notice == .notSent(.arm(.away)))
+    }
+
+    @Test func theActivityStaysWhenItCannotBeLoadedAgain() async {
+        let alarm = FakeAlarm()
+        let store = await start(alarm, house(.disarmed, .disarmed))
+        await store.loadActivity()
+        #expect(store.activity == nil)
+        let entry = ActivityEntry(id: "1", at: 1, kind: .disarmed, who: "Ann", how: .keypad)
+        alarm.change { $0.activity = Activity(entries: [entry, ActivityEntry(id: "2", at: 0, kind: .unknown)]) }
+        await store.loadActivity()
+        #expect(store.activity == [entry])
+        alarm.change { $0.activity = nil }
+        await store.loadActivity()
+        #expect(store.activity == [entry])
+        alarm.push.yield(.interrupted(.noAccess))
+        await until("forgotten") { store.activity == nil }
+    }
+
+    @Test func anOldIntegrationIsNotAskedForActivity() async {
+        let alarm = FakeAlarm()
+        alarm.change { $0.info.capabilities = ["alarm"]; $0.activity = Activity(entries: []) }
+        let store = await start(alarm, house(.disarmed, .disarmed))
+        await store.loadActivity()
+        #expect(!store.activityTrigger.isOffered && store.activity == nil)
+    }
+
+    @Test func theDemoRemembersWhatWasDone() async throws {
+        let demo = DemoAlarm(scene: .disarmed, answersAfter: .zero)
+        let before = await demo.activity(limit: 100).entries
+        #expect(before == before.sorted { $0.at > $1.at })
+        _ = try await demo.arm(.home, pin: nil)
+        _ = try await demo.disarm(pin: nil)
+        let after = await demo.activity(limit: 100).entries
+        #expect(after.prefix(2).map(\.kind) == [.disarmed, .armedHome])
+        #expect(Set(after.map(\.id)).count == after.count)
     }
 
     @Test func anOldStateIsNeverCurrent() async {

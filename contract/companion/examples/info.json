@@ -9,6 +9,7 @@
     },
     "capabilities": [
       "alarm",
+      "activity",
       "setup",
       "options",
       "settings",

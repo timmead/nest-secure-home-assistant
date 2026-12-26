@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Fixed: the Guard's history named "Owner" for anyone it did not know, such as a person who has been removed. It now says "Unknown user". Entries from before this update keep the name they have.
+
 ## 0.9.0
 
 - **Changes who can disarm from Home Assistant.** After this update and integration 0.3.0, only administrators can disarm from a dashboard, a script or the phone, until you allow others under *People*. For each person with a login, choose *No*, *With a PIN* or *Yes*. PINs at the Guard's keypad, lock links and automations work as before.

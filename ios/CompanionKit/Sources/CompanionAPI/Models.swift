@@ -231,3 +231,48 @@ public struct Event: Decodable, Equatable, Sendable {
         me = try change(.me)
     }
 }
+
+/// Something that happened to the alarm.
+public struct ActivityEntry: Decodable, Equatable, Identifiable, Sendable {
+    public enum Kind: String, ContractEnum {
+        case disarmed
+        case armedHome = "armed_home"
+        case armedAway = "armed_away"
+        case entryDelay = "entry_delay"
+        case alarm, panic, tampered
+        case glassBreak = "glass_break"
+        case moved, unknown
+    }
+
+    public enum How: String, ContractEnum { case keypad, tag, app, unknown }
+
+    public var id: String
+    /// Milliseconds since 1970.
+    public var at: Int64
+    public var kind: Kind
+    /// Nil: the Guard did not say who.
+    public var who: String?
+    public var how: How?
+    /// What set it off, in English.
+    public var cause: String?
+    public var device: String?
+
+    public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
+
+    public init(id: String, at: Int64, kind: Kind, who: String? = nil, how: How? = nil, cause: String? = nil,
+                device: String? = nil) {
+        self.id = id
+        self.at = at
+        self.kind = kind
+        self.who = who
+        self.how = how
+        self.cause = cause
+        self.device = device
+    }
+}
+
+/// Newest first.
+public struct Activity: Decodable, Equatable, Sendable {
+    public var entries: [ActivityEntry]
+    public init(entries: [ActivityEntry]) { self.entries = entries }
+}

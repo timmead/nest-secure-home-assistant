@@ -25,7 +25,7 @@ COUNTDOWNS = {"arming": "expected_arm_time_ms", "entry_delay": "prealarm_end_tim
 ADMIN_SECTIONS = ("setup", "settings", "job")
 
 
-def _epoch_ms(value: Any) -> int | None:
+def epoch_ms(value: Any) -> int | None:
     """Upstream calls these fields milliseconds; the real Guard sent seconds."""
     if type(value) is not int or value <= 0:
         return None
@@ -68,7 +68,7 @@ def guard_section(status: dict[str, Any] | None, *, stale: bool) -> dict[str, An
                            default=None),
         "mode": MODES.get(status.get("arm_mode")),
         "phase": phase,
-        "countdown_ends": _epoch_ms(status.get(COUNTDOWNS[phase])) if phase in COUNTDOWNS else None,
+        "countdown_ends": epoch_ms(status.get(COUNTDOWNS[phase])) if phase in COUNTDOWNS else None,
         "pin_to_arm": bool((status.get("guard_options") or {}).get("arming_requires_auth")),
         "tampered": status.get("tamper_state") == "TAMPERED",
         "power": {"mains": mains(status), "battery_pct": power.get("battery_pct"),

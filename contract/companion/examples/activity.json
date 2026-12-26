@@ -1,0 +1,25 @@
+{
+  "schema": "Activity",
+  "value": {
+    "entries": [
+      {
+        "at": 1800000000000,
+        "cause": null,
+        "device": null,
+        "how": "app",
+        "id": "3",
+        "kind": "disarmed",
+        "who": "Owner"
+      },
+      {
+        "at": 1800000000000,
+        "cause": null,
+        "device": null,
+        "how": "app",
+        "id": "1",
+        "kind": "armed_away",
+        "who": "Owner"
+      }
+    ]
+  }
+}

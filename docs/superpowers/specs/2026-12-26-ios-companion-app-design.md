@@ -244,6 +244,7 @@ The integration has none today. Proposed set, under `secure_alarm_companion/`:
 | Command | Who | Purpose |
 |---|---|---|
 | `info` | Any user | Versions, capabilities, setup state |
+| `activity` | Any user | What has happened to the alarm lately: arming, disarming and alarms, with who and how. Doors and motion are left out |
 | `subscribe` | Any user | Snapshot, then changes: status, jobs, settings status, and what the user may do |
 | `arm`, `disarm`, `panic` | Any user allowed to control the panel | Operation |
 | `setup/*` | Admin | Provisioning session, enrol, forget Guard |
@@ -374,7 +375,7 @@ I5 matters most for Tags, because NFC is the chosen method. If it fails, bring f
 | 5. Configuration | All settings and test modes on both front ends | Outbox, phase 4 |
 | 6. Release | Recovery tests, accessibility, documentation, TestFlight | All |
 
-**Phase 2 so far** (2026-12-26, see [ios/README.md](../../../ios/README.md)): sign-in, the alarm screen with arm, disarm and panic, the demo, and finding Home Assistant again after its address has changed. Still missing: recent activity, which needs a command in the contract first, and spike I7 on a real iPhone.
+**Phase 2 so far** (2026-12-26, see [ios/README.md](../../../ios/README.md)): sign-in, the alarm screen with arm, disarm and panic, the demo, finding Home Assistant again after its address has changed, and recent activity. Still missing: spike I7 on a real iPhone, and a look at which arming events the real Guard reports, because the simulator's are made up.
 
 Operation comes before Provisioning because it exercises sign-in, the proxy, the contract and versioning against a Guard that already works. Those are the parts everything else sits on. Phases 2 and 3 can overlap after phase 1.
 

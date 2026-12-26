@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.secure_alarm_companion.const import CONF_TOKEN, DOMAIN
+from custom_components.secure_alarm_companion.const import CONF_CONTROLLER_PORT, CONF_TOKEN, DOMAIN
 
 REPO = Path(__file__).resolve().parents[2]
 OWNER_PIN = "5566"  # contract/simulator/fixtures.py
@@ -43,6 +43,7 @@ class Sim:
     control_url: str
     proc: subprocess.Popen
     log: object = field(default=None, repr=False)
+    controller_port: int | None = None
 
     @property
     def url(self) -> str:
@@ -70,7 +71,7 @@ class Sim:
             self.log.close()
 
 
-def _start(tmp_path: Path, *, empty: bool) -> Sim:
+def _start(tmp_path: Path, *, empty: bool, whole_app: bool = False) -> Sim:
     port, cport = _free_port(), _free_port()
     workdir = tmp_path / "sim"
     log = open(tmp_path / "sim.log", "w")  # a file, never a pipe: a full pipe would block the sim
@@ -78,6 +79,9 @@ def _start(tmp_path: Path, *, empty: bool) -> Sim:
            "--control-port", str(cport), "--exit-delay", "0.5", "--workdir", str(workdir)]
     if empty:
         cmd.append("--empty")
+    controller_port = _free_port() if whole_app else None
+    if whole_app:
+        cmd += ["--controller-port", str(controller_port)]
     proc = subprocess.Popen(cmd, cwd=REPO, stdout=log, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 20
@@ -89,13 +93,13 @@ def _start(tmp_path: Path, *, empty: bool) -> Sim:
                 if proc.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("simulator did not start:\n" + (tmp_path / "sim.log").read_text())
                 time.sleep(0.1)
-        token = (workdir / "accounts" / "api-token").read_text().strip()
+        token = (workdir / ("owner-service-v2" if whole_app else "") / "accounts" / "api-token").read_text().strip()
     except BaseException:
         proc.kill()
         proc.wait(5)
         log.close()
         raise
-    return Sim("127.0.0.1", port, token, f"http://127.0.0.1:{cport}", proc, log)
+    return Sim("127.0.0.1", port, token, f"http://127.0.0.1:{cport}", proc, log, controller_port)
 
 
 @pytest.fixture
@@ -112,7 +116,17 @@ def empty_sim(socket_enabled, tmp_path):
     s.stop()
 
 
+@pytest.fixture
+def app_sim(socket_enabled, tmp_path, request):
+    """The whole app, after setup, or before it with indirect parameter "empty"."""
+    s = _start(tmp_path, empty=getattr(request, "param", None) == "empty", whole_app=True)
+    yield s
+    s.stop()
+
+
 def make_entry(s: Sim, *, options: dict | None = None, **extra) -> MockConfigEntry:
+    if s.controller_port:
+        extra = {CONF_CONTROLLER_PORT: s.controller_port, **extra}
     return MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, title="Secure Alarm Companion",
                            data={"host": s.host, "port": s.port, CONF_TOKEN: s.token, **extra},
                            options=options or {})

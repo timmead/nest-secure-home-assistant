@@ -1,0 +1,7 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "conflict",
+    "message": "The options were changed in the meantime. Check them and save again."
+  }
+}

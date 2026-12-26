@@ -1,0 +1,7 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "pin_invalid",
+    "message": "Incorrect passcode"
+  }
+}

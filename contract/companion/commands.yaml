@@ -1,0 +1,23 @@
+# The websocket commands the integration offers, each under secure_alarm_companion/<name>.
+# Compared by tests/integration/test_companion_contract.py with the integration's list and with
+# the app's command table. A command is sent as {"id", "type", "params": {…}}.
+#
+# who:   view / control = Home Assistant's read / control permission on the alarm panel;
+#        manage = administrators.
+# from:  integration = answered by the integration; app = passed on to the app's controller.
+# since: the contract version that added it.
+info:             {who: view,    from: integration, since: 1, params: NoParams, result: Info}
+subscribe:        {who: view,    from: integration, since: 1, params: NoParams, result: Nothing, event: Event}
+arm:              {who: control, from: integration, since: 1, params: ArmParams, result: Outcome}
+disarm:           {who: control, from: integration, since: 1, params: DisarmParams, result: Outcome}
+panic:            {who: control, from: integration, since: 1, params: NoParams, result: Outcome}
+setup/get:        {who: manage,  from: app, since: 1, params: NoParams, result: SetupAndJob}
+setup/provision:  {who: manage,  from: app, since: 1, params: ProvisionParams, result: SetupAndJob}
+setup/enrol:      {who: manage,  from: app, since: 1, params: EnrolParams, result: StartedJob}
+setup/finish:     {who: manage,  from: app, since: 1, params: FinishParams, result: StartedJob}
+options/get:      {who: manage,  from: app, since: 1, params: NoParams, result: Options}
+options/set:      {who: manage,  from: app, since: 1, params: OptionsParams, result: Options}
+settings/get:     {who: manage,  from: app, since: 1, params: NoParams, result: Settings}
+settings/retry:   {who: manage,  from: app, since: 1, params: NoParams, result: Settings}
+settings/resend:  {who: manage,  from: app, since: 1, params: NoParams, result: Settings}
+jobs/get:         {who: manage,  from: app, since: 1, params: JobParams, result: Job}

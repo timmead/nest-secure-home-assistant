@@ -1,0 +1,8 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "busy",
+    "job": "j-1a2b3c4d",
+    "message": "Wait until this is finished: enrol"
+  }
+}

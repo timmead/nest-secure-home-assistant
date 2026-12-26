@@ -1,0 +1,7 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "not_ready",
+    "message": "Finish setup first"
+  }
+}

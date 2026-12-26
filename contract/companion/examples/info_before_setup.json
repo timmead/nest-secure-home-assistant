@@ -1,0 +1,30 @@
+{
+  "schema": "Info",
+  "value": {
+    "app": {
+      "reachable": true,
+      "setup_step": "provision",
+      "state": "unprovisioned",
+      "too_old": false
+    },
+    "capabilities": [
+      "alarm",
+      "setup",
+      "options",
+      "settings"
+    ],
+    "contract": {
+      "oldest": 1,
+      "version": 1
+    },
+    "may": {
+      "control": true,
+      "manage": true,
+      "view": true
+    },
+    "versions": {
+      "app": "0.0.0",
+      "integration": "0.0.0"
+    }
+  }
+}

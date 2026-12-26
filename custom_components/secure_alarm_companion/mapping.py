@@ -25,3 +25,16 @@ def panel_state(status: dict[str, Any]) -> AlarmControlPanelState | None:
     if arm == "ARMING":              # exit delay
         return AlarmControlPanelState.ARMING
     return AlarmControlPanelState.ARMED_HOME if mode == ARM_HOME else AlarmControlPanelState.ARMED_AWAY
+
+
+MAINS_LOST = {"code": None, "label": "Mains power disconnected"}
+
+
+def mains(status: dict[str, Any]) -> bool:
+    return bool((status.get("power") or {}).get("ac_present"))
+
+
+def problems(status: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Guard's own issues, and mains loss, which it does not list among them."""
+    issues = list(status.get("blocking_issues") or [])
+    return issues if mains(status) else [*issues, MAINS_LOST]

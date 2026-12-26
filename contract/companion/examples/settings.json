@@ -1,0 +1,92 @@
+{
+  "schema": "Settings",
+  "value": {
+    "core": 2,
+    "groups": [
+      {
+        "detail": "",
+        "name": "passcodes",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "nest_tags",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "time_zone",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "arm_settings",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "alarm_settings",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "motion",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "intrusion",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "detects",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "security_030c",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "location",
+        "reason": null,
+        "state": "delivered"
+      },
+      {
+        "detail": "",
+        "name": "chimes",
+        "reason": null,
+        "state": "delivered"
+      }
+    ],
+    "pins": {
+      "delivered": true,
+      "overdue": false,
+      "refused": false
+    },
+    "state": "delivered",
+    "users": [
+      {
+        "id": "user_1",
+        "name": "Owner",
+        "state": "active"
+      },
+      {
+        "id": "user_2",
+        "name": "Home Assistant",
+        "state": "active"
+      }
+    ]
+  }
+}

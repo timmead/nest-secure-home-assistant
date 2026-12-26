@@ -10,6 +10,7 @@ from .sim_gateway import SimGateway
 
 def start_control(gateway: SimGateway, port: int) -> ThreadingHTTPServer:
     routes = {"/sim/guard": gateway.set_guard, "/sim/detect": gateway.set_detect,
+              "/sim/push": gateway.set_push, "/sim/silent": gateway.set_silent,
               "/sim/provision": lambda: gateway.provision()}
 
     class Handler(BaseHTTPRequestHandler):

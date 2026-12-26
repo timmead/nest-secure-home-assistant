@@ -1,0 +1,27 @@
+{
+  "schema": "SetupAndJob",
+  "value": {
+    "job": null,
+    "setup": {
+      "advertise_host": "192.0.2.10",
+      "advertise_host_source": "recorded",
+      "checklist": {
+        "config_done": null,
+        "fabric_secret": false,
+        "owner": false,
+        "pincodes_configured": null,
+        "settings_accepted": null,
+        "settings_saved": false
+      },
+      "fabric_id": "0011223344556677",
+      "guard_connected": false,
+      "guard_ip": null,
+      "guard_ip_source": null,
+      "guard_node_id": "18b4300000000001",
+      "problems": [],
+      "state": "PROVISIONED",
+      "step": "enrol",
+      "version": "0.0.0"
+    }
+  }
+}

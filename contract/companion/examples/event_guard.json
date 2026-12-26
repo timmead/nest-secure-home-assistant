@@ -1,0 +1,45 @@
+{
+  "schema": "Event",
+  "value": {
+    "sections": {
+      "app": {
+        "reachable": true,
+        "setup_step": "done",
+        "state": "enrolled",
+        "too_old": false
+      },
+      "guard": {
+        "countdown_ends": null,
+        "detects": [
+          {
+            "battery": "ok",
+            "id": "18b4300000000002",
+            "last_motion": "2027-01-15T08:00:00Z",
+            "name": "Door Sensor",
+            "online": true,
+            "open": true,
+            "placement": "door",
+            "room": "Entryway",
+            "tampered": false
+          }
+        ],
+        "id": "18b4300000000001",
+        "last_report": "2027-01-15T08:00:00Z",
+        "mode": "away",
+        "name": "Nest Guard",
+        "online": true,
+        "phase": "armed",
+        "pin_to_arm": false,
+        "power": {
+          "battery": "ok",
+          "battery_pct": 100,
+          "mains": true
+        },
+        "problems": [],
+        "stale": false,
+        "tampered": false
+      }
+    },
+    "server_time": 1800000000000
+  }
+}

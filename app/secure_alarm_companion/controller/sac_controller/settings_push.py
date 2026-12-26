@@ -179,15 +179,20 @@ def load_result(layout: Layout) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-class SettingsPush:
-    def __init__(self, layout: Layout, *, read_settings: Callable[[], dict],
-                 read_state: Callable[[], dict], clock: Callable[[], float] = time.time,
-                 sleep: Callable[[float], None] = time.sleep):
+class GatewayPush:
+    """Sends one set of traits to the Guard and waits for its answer."""
+
+    def __init__(self, layout: Layout, *, read_state: Callable[[], dict],
+                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
         self._layout = layout
-        self._read_settings = read_settings
         self._read_state = read_state
         self._clock = clock
         self._sleep = sleep
+        self._last_version = 0
+        self._running = False
+
+    def running(self) -> bool:
+        return self._running
 
     def _state(self) -> dict:
         try:
@@ -196,6 +201,81 @@ class SettingsPush:
             log.debug("state unreadable: %s", type(exc).__name__)
             return {}
         return state if isinstance(state, dict) else {}
+
+    def live(self) -> bool:
+        return is_live(self._state(), self._clock())
+
+    def subscribed_at(self):
+        return self._state().get("subscribed_at_utc")
+
+    def _next_version(self, state: dict) -> int:
+        """Above everything the gateway has used, even after the clock was set back."""
+        push = state.get("settings_push")
+        used = push.get("data_version") if isinstance(push, dict) else None
+        self._last_version = max(int(self._clock()), self._last_version + 1,
+                                 used + 1 if type(used) is int else 0)
+        return self._last_version
+
+    def send(self, settings: dict, traits: str) -> tuple[str, str]:
+        """(verdict, detail). The caller has checked that the Guard is connected."""
+        state = self._state()
+        version = self._next_version(state)
+        self._running = True
+        try:
+            with _file_lock:
+                write_gateway_file(self._layout, settings, traits, version)
+            return self._await_verdict(version, state.get("subscribed_at_utc"))
+        finally:
+            try:
+                remove_gateway_file(self._layout)
+            finally:
+                self._running = False
+
+    def _await_verdict(self, version: int, subscribed_at=None) -> tuple[str, str]:
+        verdict, detail = self._gateway_verdict(version)
+        if verdict == "no_reply":
+            now_at = self._state().get("subscribed_at_utc")
+            if subscribed_at is not None and now_at is not None and now_at != subscribed_at:
+                return "resubscribed", "The Guard restarted its connection instead of answering"
+        return verdict, detail
+
+    def _gateway_verdict(self, version: int) -> tuple[str, str]:
+        deadline = self._clock() + ACK_WAIT_S
+        lost_since: Optional[float] = None
+        while True:
+            state = self._state()
+            now = self._clock()
+            push = state.get("settings_push")
+            push = push if isinstance(push, dict) else {}
+            if push.get("data_version") == version:
+                ack = (push.get("ack_profile"), push.get("ack_code"))
+                phase = str(push.get("phase") or "")
+                if phase.endswith("-timeout"):
+                    return "no_reply", "No answer from the Guard"
+                if push.get("complete") is True and ack == ACK_OK:
+                    return "accepted", ""
+                if ack != ACK_OK and ack != (None, None):
+                    return "refused", f"Guard answered {ack[0]}:{ack[1]}"
+            if is_live(state, now):
+                lost_since = None
+            else:
+                lost_since = now if lost_since is None else lost_since
+                if now - lost_since > LOST_GRACE_S:
+                    return "lost_subscription", "The Guard dropped its connection"
+            if now >= deadline:
+                return "no_reply", "No answer from the Guard"
+            self._sleep(POLL_S)
+
+
+class SettingsPush(GatewayPush):
+    def __init__(self, layout: Layout, *, read_settings: Callable[[], dict],
+                 read_state: Callable[[], dict], clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep):
+        self._layout = layout
+        self._read_settings = read_settings
+        self._read_state = read_state
+        self._clock = clock
+        self._sleep = sleep
 
     def _wait_live(self, limit: float, since: Optional[float] = None) -> bool:
         deadline = self._clock() + limit
@@ -265,37 +345,3 @@ class SettingsPush:
                 return finish()
         return finish()
 
-    def _await_verdict(self, version: int, subscribed_at=None) -> tuple[str, str]:
-        verdict, detail = self._gateway_verdict(version)
-        if verdict == "no_reply":
-            now_at = self._state().get("subscribed_at_utc")
-            if subscribed_at is not None and now_at is not None and now_at != subscribed_at:
-                return "resubscribed", "The Guard restarted its connection instead of answering"
-        return verdict, detail
-
-    def _gateway_verdict(self, version: int) -> tuple[str, str]:
-        deadline = self._clock() + ACK_WAIT_S
-        lost_since: Optional[float] = None
-        while True:
-            state = self._state()
-            now = self._clock()
-            push = state.get("settings_push")
-            push = push if isinstance(push, dict) else {}
-            if push.get("data_version") == version:
-                ack = (push.get("ack_profile"), push.get("ack_code"))
-                phase = str(push.get("phase") or "")
-                if phase.endswith("-timeout"):
-                    return "no_reply", "No answer from the Guard"
-                if push.get("complete") is True and ack == ACK_OK:
-                    return "accepted", ""
-                if ack != ACK_OK and ack != (None, None):
-                    return "refused", f"Guard answered {ack[0]}:{ack[1]}"
-            if is_live(state, now):
-                lost_since = None
-            else:
-                lost_since = now if lost_since is None else lost_since
-                if now - lost_since > LOST_GRACE_S:
-                    return "lost_subscription", "The Guard dropped its connection"
-            if now >= deadline:
-                return "no_reply", "No answer from the Guard"
-            self._sleep(POLL_S)

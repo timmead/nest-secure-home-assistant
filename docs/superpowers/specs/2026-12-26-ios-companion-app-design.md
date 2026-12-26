@@ -166,7 +166,7 @@ When the Guard and the HA app disagree about Detects, show the difference and le
 
 ### 6.2 Settings must apply themselves
 
-This is the largest missing piece in the HA app. Settings are saved immediately, but they reach the Guard only through a push of up to 13 stages, each allowed up to 150 seconds, started by *Finish setup*. Until then a removed user's PIN still works at the keypad.
+This is the largest missing piece in the HA app. Settings are saved immediately, but they reach the Guard only through a push of up to 13 stages, each allowed up to 150 seconds, started by *Finish setup*. Until then a removed user's PIN still works at the keypad, and PIN schedules would not be enforced, because the Guard is only told whether a user is enabled at the time of the push.
 
 There is a second problem. The gateway reads Detect settings from a file that exists only while a push is running. A Detect that connects at any other time gets no settings. Whether Detects remember their previous ones is **[UNVERIFIED]** (I3).
 
@@ -217,7 +217,7 @@ Every settings document carries a revision. A write names the revision it starte
 - Find Home Assistant by Bonjour (`_home-assistant._tcp`), or type the URL.
 - Sign in with Home Assistant's OAuth flow in a system browser sheet. Tokens go in the Keychain.
 - **Home Assistant itself hosts the sign-in return page.** Home Assistant accepts any return address on the same host as the app's client ID, without fetching anything. So the client ID is the Home Assistant URL, and our integration serves a small page there that passes the result to the app. No GitHub Pages, and no internet needed.
-- The app checks that page before opening the sign-in sheet. If it is missing, the integration is not installed, and the app can say exactly that.
+- The app checks that page before opening the sign-in sheet. If it is missing, the integration is not installed, or installed but not added, and the app says so.
 - The client ID is a label saved with the tokens. It must stay as it was at sign-in, even if the app later uses another URL, or refreshing the session fails.
 - Home Assistant's sign-in has no PKCE, contrary to the original design. The app relies on the `state` check and the system sign-in sheet, which returns the result only to the app that opened it.
 - Store internal and external URLs from the start, even though only the LAN is in scope. Adding Nabu Casa then means choosing a URL, not changing the protocol. Provisioning is the exception: the phone has to be next to the Guard anyway.
@@ -339,7 +339,7 @@ Numbered I1 to I9 so they are not confused with S1 to S7 in the original design.
 | I5 | Does iOS accept the Tag's NFC identifier, which starts with `FF`? | Whether the iPhone can add Tags at all | iPhone, Tag, paid developer account |
 | I6 | What is in the QR codes on the Guard, Detect and Tag? | 3, 8.1 | Any QR scanner |
 | I7 | Does sign-in work with the return page served by our integration? | 7.1 | HA, iPhone |
-| I8 | Does the Guard accept a push of only the changed traits? | 6.2 | Guard |
+| I8 | Does the Guard accept a push of only the changed traits? | Speed only: the outbox sends the core traits plus one changed group, which is known to work | Guard |
 | I9 | Which settings can be read back from the Guard and Detects? | 6.1 | Guard, Detect |
 
 I6 takes minutes and needs no code. If a label contains an Entry Key, share the format and not the key.
@@ -351,7 +351,7 @@ I5 matters most for Tags, because NFC is the chosen method. If it fails, bring f
 | Phase | Delivers | Depends on |
 |---|---|---|
 | 0. Spikes | Section 10 answered, this document updated | Hardware access |
-| 1. HA foundations | Websocket commands, contract and versioning, shared management API, jobs, settings outbox | I8 for the outbox |
+| 1. HA foundations ([design](2026-12-26-ha-foundations-design.md)) | Websocket commands, contract and versioning, shared management API, jobs, settings outbox | I3 for Detect settings only |
 | 1b. People and PINs | Its own design: people list, Guard and lock targets, Lock Code Manager | Phase 1 outbox; agreed with the lock-link stream |
 | 2. iOS shell and Operation | Sign-in, home screen, arm and disarm, activity, demo backend | Phase 1 contract, and the person link from 1b |
 | 3. Provisioning | BLE flow, registration, hand-off, forget Guard, adopt | I1, I2, I4; phase 1 |

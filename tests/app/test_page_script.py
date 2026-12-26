@@ -89,6 +89,7 @@ const reply = (status, body) =>
 const lock = (device_id, name, more = {}) =>
   ({ device_id, name, area: null, supported: true, linked: false, found: true, ...more });
 const server = {
+  settings: null, settingsDown: false, settingsCalls: [],
   state: "ENROLLED", route: 200, get: null, post: null, hold: null, posts: [], gets: 0,
   locks: {
     listening: true, reason: null, phone: null, phones: ["mobile_app_tims_i_phone"], job: null,
@@ -104,6 +105,11 @@ const server = {
 const fetch = async (url, options = {}) => {
   if (url === "controller/v1/state") {
     return reply(200, { state: server.state, problems: [], version: "1" });
+  }
+  if (url.startsWith("controller/v1/settings")) {
+    server.settingsCalls.push(url.slice(22));
+    if (server.settingsDown) throw new Error("down");
+    return server.settings ? reply(200, server.settings) : reply(404, { error: "Not found" });
   }
   if (url !== "controller/v1/lock-links") return reply(404, { error: "Not found" });
   if (options.method === "POST") {
@@ -415,3 +421,36 @@ def test_page_copy_matches_the_spec():
             "router's device list. The app keeps track of it after enrolment.") in page
     assert ("The Guard will be told to connect to ${s.advertise_host} (${src}). The Guard is given "
             "this address once. If this host's address ever changes, the Guard must be enrolled again.") in page
+
+
+def test_the_settings_panel(tmp_path):
+    in_stub_browser(tmp_path, """
+const lines = (id) => elements[id].children.map((li) => li.textContent);
+const group = (name, state, reason = null, detail = "") => ({ name, state, reason, detail });
+run(async () => {
+  server.settings = { state: "inactive", groups: [], users: [], pins: null };
+  await delivery("", "GET");
+  assert.strictEqual(elements.delivery.hidden, true);
+  server.settings = { state: "pending", pins: {},
+    users: [{ id: "1", name: "<b>Ann</b>", state: "active" }, { id: "2", name: "Bob", state: "removing" }],
+    groups: [group("passcodes", "delivered"), group("motion", "pending", "armed"), group("chimes", "sending"),
+             group("location", "refused", null, "Guard answered x"), group("detects", "pending"),
+             group("new_one", "pending", "retrying", "No answer")] };
+  await delivery("", "GET");
+  assert.strictEqual(elements.delivery.hidden, false);
+  assert.deepStrictEqual(lines("deliveryusers"),
+    ["<b>Ann</b>: PIN works", "Bob: removed, but the PIN may still work"]);
+  assert.deepStrictEqual(lines("deliverygroups"), ["PINs and keys: on the Guard",
+    "Guard motion sensing: waiting until the alarm is off", "Chimes: sending",
+    "Rooms and names: the Guard refused it (Guard answered x)", "List of Detects: about to be sent",
+    "new_one: will try again (No answer)"]);
+  server.settingsCalls.length = 0;
+  elements.deliveryretry.listeners.click(); await settle();
+  elements.deliveryresend.listeners.click(); await settle();
+  assert.deepStrictEqual(server.settingsCalls, ["/retry", "/resend"]);
+  assert.strictEqual(text("deliveryerror"), "");
+  server.settingsDown = true;
+  elements.deliveryretry.listeners.click(); await settle();
+  assert.strictEqual(text("deliveryerror"), "Could not reach the app. Try again.");
+});
+""")

@@ -287,9 +287,8 @@ def test_page_has_setup_panel_without_login_signals(serve):
 def test_page_setup_checklist_and_single_timer(serve):
     _, _, body = call(serve(ingress=True) + "/")
     assert "not needed if an owner exists" in body
-    assert "Guard acknowledged settings:" in body and "Then test the Master Passcode at the Guard's keypad." in body
+    assert "Then test the Master Passcode at the Guard's keypad." in body
     assert "Guard left setup mode" in body and "All settings accepted" in body
-    assert 'id="setuppush"' in body
     assert "setTimeout(pollSetup" not in body and body.count("setTimeout(() => { setupTimer = null") == 1
 
 

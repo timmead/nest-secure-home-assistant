@@ -1,6 +1,6 @@
 # iOS companion app: high-level plan
 
-Date: 2026-12-26. Status: **proposed, awaiting decisions in section 13**.
+Date: 2026-12-26, revised the same day after the user's review. Status: **direction agreed; Tag enrolment is open until the tests in section 8.1**. Decisions are in section 13.
 
 Covers roadmap plans 5 to 8. Builds on the [original design](2026-11-29-nest-secure-home-assistant-design.md) and replaces parts of its sections 5.5, 5.6, 6.7 and 7 (listed in section 12). Task-level plans follow once the spikes in section 10 have reported.
 
@@ -19,14 +19,14 @@ The app is a client of Home Assistant that also owns one job nothing else can do
 | D5 | Source of truth | HA app holds desired state, Guard holds reported state, phone holds neither | High |
 | D6 | Applying settings | Automatic, incremental push with a visible pending or applied status | High: Configuration does not work without it |
 | D7 | New-phone recovery | Sign in to Home Assistant. No Guard credential to exchange | Medium |
-| D8 | Who disarmed | Map HA users to Guard users in the HA app; do not store PINs on the phone | Medium |
+| D8 | People and PINs | One list of people in the HA app, each with one PIN, pushed to the Guard and chosen locks. Phone actions are attributed through it | High: it replaces the Guard's own user list as the master |
 | D9 | Platform | iOS 27 minimum, SwiftUI, Swift 6, same repository | Low |
 
 Three findings change the shape of the project:
 
 1. **Upstream now has a native iOS app** (`.upstream/ios`, Apache-2.0) with a complete Swift implementation of the Guard's BLE provisioning, Tag reading and the operation screens. The original design ruled out native crypto because CryptoKit lacks secp224r1. Upstream uses Weave PASE config 1 instead, which is plain modular arithmetic. The Python script we used on the real Guard uses the same config.
 2. **Most of the risk is in the HA app, not the iOS app.** Setup is only reachable from the ingress page, settings reach the Guard only when *Finish setup* is pressed, there is no way to replace a reset Guard, and Detect pairing has never been run on the real system.
-3. **Two parts of the brief cannot be met as written**: pairing by serial number, and adding a Tag from the HA app. Section 3 has the reasons and alternatives.
+3. **A serial number is not enough to pair a Detect**, and whether it is enough for a Tag is not known yet. Section 3 has the evidence, and 8.1 has the tests.
 
 ## 2. Architecture
 
@@ -60,12 +60,13 @@ Rules that follow:
 
 **A serial number is not enough to pair a Detect.** The pairing API takes the 6-character Entry Key, because that key is the password in the Weave handshake with the Detect. Nothing in the code maps a serial number to it. The HA app should ask for the Entry Key. OpenWeave's device-label format has separate fields for serial number (`S`), device ID (`E`) and pairing code (`C`), so the QR code probably carries the Entry Key and one scan is enough. **[UNVERIFIED]** until we scan a real label.
 
-**A Tag cannot be added by typing.** Enrolment needs the Tag's token ID and its P-256 public key, both read over NFC. Options:
+**Adding a Tag may be possible without the iPhone's NFC, but upstream's code does not show how.** The first version of this plan said NFC on the phone was the only way. That was too strong: it is the only way *upstream found*.
 
-| Option | Result |
-|---|---|
-| Enrol on the iPhone only; the HA app can list, rename, reassign and remove Tags | **Recommended.** One documented gap in parity |
-| Support a USB NFC reader on the HA host | Upstream has a variant of this. Extra hardware, and extra access for our container |
+- The Guard needs a Tag's ID **and** its P-256 public key. Upstream sends both in the settings trait `0x00000e0f`, and its API rejects a Tag without a valid key.
+- Third-party guides show the original Nest app scanning the Tag's QR code, naming it, then holding it to the Guard. One forum user reports entering a 6-digit key instead of scanning. So a code on the label was enough for *Nest's servers*. The likely explanation is that they looked up the public key, which we cannot do. **[UNVERIFIED]**
+- A Tag gives its public key to any reader that asks; upstream's Android, iOS and USB readers all get it without a password. The Guard's reader could therefore do the same. Whether its firmware can report the key of an unknown Tag is **[UNVERIFIED]**.
+
+Section 8.1 has three cheap tests. Until they are done, the contract treats Tag enrolment as one job with several possible methods, so the answer does not change the rest of the design.
 
 **The Guard cannot be the main source of truth today.** The gateway sees live state from the Guard (arm state, alarms, sensors, the facts it reports about its Detects), but it does not subscribe to the settings traits. It only writes them. Section 6 has the working model; spike I9 tests how much can be read back.
 
@@ -73,7 +74,7 @@ Rules that follow:
 
 **"Quiet Open" has two switches.** The per-Detect setting only works if the Guard-wide `bypass_feature_enabled` is also on (it is by default), and it is always off for `wall`. The UI must show the dependency.
 
-**"No Rush"** is not a term upstream uses. I have mapped it to the arming countdown, `exit_allowance_sec` (0 to 300 seconds). Upstream has separate Home and Away entry delays as well.
+**"No Rush"** is not a term upstream uses. It is the arming countdown (confirmed), `exit_allowance_sec` (0 to 300 seconds). Upstream has separate Home and Away entry delays as well.
 
 ## 4. Provisioning
 
@@ -104,13 +105,13 @@ Upstream's app skips this rejection: if a fabric exists it carries on and change
 1. Preflight through Home Assistant: app and integration present, compatible, no Guard, host address known. The HA app opens a provisioning session.
 2. Collect **everything** first: Guard Entry Key, Wi-Fi name and password. The Guard drops the link if a prompt waits for the user.
 3. BLE: connect, handshake, check fabric, create fabric, add network, enable, test.
-4. Hand node ID, fabric ID and Entry Key to the HA app over the websocket.
-5. HA app job: generate keys, start services, find the Guard on the LAN, enrol it.
+4. Send the node ID and fabric ID to the HA app. It generates its keys, starts its services, and returns the signed service configuration and a pairing token.
+5. BLE: register the Guard with our service. The Guard then connects to the HA app by itself.
 6. Create the owner and PIN, sync the fabric secret, push the first settings. The Guard is ready.
 
-**Enrolment stays over the LAN (step 5)**, because that path is proven on the real Guard. It could also be done over BLE, and upstream's Python tool has the option, but the HA app would still need the Guard's address for other operations.
+**Enrolment moves to BLE (step 5).** The [Guard address design](2026-12-24-guard-discovery-design.md) decided against a LAN scan and expected the phone to help. App 0.5.3 now learns the Guard's address from its own connection. Registering over BLE completes that: nobody types an address, nothing is scanned, and the Entry Key never leaves the phone.
 
-**Finding the Guard without typing an IP.** Upstream's setup tool sweeps the local /24 with an unsecured Weave identify and gets back node and fabric IDs. We reuse it and match on node ID. Reading the ARP table will not work from the app's bridged container network. After enrolment, the address comes from the Guard's own connection.
+Upstream's Python tool has this step (`--register-service`), but it has not been run on our Guard (I2). The keys can only be made once the fabric ID is known, so the Guard has to wait or the phone has to reconnect. The fallback is today's LAN enrolment, which is proven. It would need the scan that design rejected, limited to a Guard whose node ID the phone has already confirmed.
 
 ### 4.4 Changes to upstream's Swift BLE code
 
@@ -120,13 +121,14 @@ Upstream's app skips this rejection: if a fabric exists it carries on and change
 | Reject a provisioned Guard | Section 4.2 |
 | Check acknowledgement and fragment handling against our Python fixes | The real Guard was stricter than upstream expected |
 | Split protocol from CoreBluetooth | So the exchange can be replayed in tests without a radio |
+| Add service registration | Section 4.3, step 5 |
 | Record a redacted trace | Field failures are otherwise impossible to diagnose |
 
 Upstream's code only joins WPA2-Personal networks with a password of 8 to 63 characters. Open, enterprise, WPA3-only and hidden networks are out of scope for the first version, and the app must say so before it starts.
 
 ### 4.5 Interrupted provisioning
 
-The dangerous gap is after the Guard has a fabric and before the HA app knows about it. The phone therefore saves the node ID and fabric ID as soon as it reads them, and retries the hand-off on next launch. The Entry Key is not saved; the user scans or types it again. If the phone is lost at that point, the HA app can still find the Guard on the LAN and adopt it with the Entry Key.
+The dangerous gap is after the Guard has a fabric and before the HA app knows about it. The phone therefore saves the node ID and fabric ID as soon as it reads them, and retries the hand-off on next launch. The Entry Key is not saved; the user scans or types it again. If the phone is lost at that point, another phone can take over with the Entry Key, if *adopt* works (I4).
 
 If joining Wi-Fi fails, the app removes the network and lets the user retry. The Guard then has a fabric but no Wi-Fi, which the check in 4.2 would reject. The retry must be allowed when the fabric ID matches the one this phone just saved.
 
@@ -153,7 +155,8 @@ If joining Wi-Fi fails, the app removes the network and lets the user retry. The
 | Arm state, alarms, sensor state, battery | Guard, live | Display copy, marked stale when disconnected |
 | Paired Detects | Guard's reported list, reconciled with the HA app's records | Display copy |
 | Detect name, room, placement, chime, Quiet Open, sensitivity | HA app, pushed to the device | Nothing |
-| Guard users, PINs, Tags, delays | HA app, pushed to the Guard | Nothing |
+| People and PINs | HA app, pushed to the Guard and chosen locks | Nothing |
+| Tags, delays | HA app, pushed to the Guard | Nothing |
 | Setup progress | HA app | Cache |
 | Interrupted hand-off | Phone, until acknowledged | Node ID, fabric ID |
 | Home Assistant URL and tokens | Phone Keychain | Yes |
@@ -174,7 +177,35 @@ What to build:
 - Separate delivery to each Detect, with its own status, since they sleep and connect on their own schedule.
 - Removing a user or PIN goes first, and the UI says it is not finished until the Guard confirms.
 
-### 6.3 Two clients at once
+### 6.3 People and PINs
+
+The goal is one person, one PIN, everywhere. This is the "next project" named by the [lock link design](2026-12-23-lock-link-design.md). It is bigger than the iOS app, so it gets its own design, but the app's API must be shaped for it from the start.
+
+**The record.** A person has a name, one PIN of 4 to 8 digits, an optional link to a Home Assistant user, a schedule, Tags, and the places the PIN goes: the Guard and any chosen locks. The link is optional because a cleaner or a child may need a PIN without a Home Assistant login. The HA app stores it. The Guard's user list becomes a copy.
+
+**The base for locks: [Lock Code Manager](https://github.com/raman325/lock_code_manager).** Neither the repository nor our notes name the project found in the lock-link research, so I compared the two main candidates.
+
+| | Lock Code Manager | Keymaster |
+|---|---|---|
+| Organised by | User; slots are hidden | Slot |
+| Managed from outside | Actions to add, delete, enable and disable users and set PINs | Actions to set and clear PINs |
+| Codes already on the lock | Never overwrites them | Not checked |
+| Duplicate PINs | Refused before writing | No check found |
+| Who used a code | Event with the user's name | Event with slot and name |
+
+Both are MIT licensed and active. Neither links a PIN to a Home Assistant user, so that part is ours. Lock Code Manager 10 requires Home Assistant 2026.12.
+
+**How it fits.** Our app owns the people and calls Lock Code Manager's actions; it handles the locks. It cannot treat the Guard as a lock, because its list of lock types is fixed in its own code. So we use it beside our Guard push and do not fork it. It stays optional: without it, PINs go to the Guard only. Its "code used" event would also give lock link the person's name.
+
+**Consequences**
+
+- The outbox tracks the Guard and each lock separately. "PIN removed" is shown only when every target confirms.
+- Changes flow one way. An edit made in Lock Code Manager is reported as a difference and not copied back.
+- Our app must reject duplicate PINs, since the Guard API does not.
+- Lock Code Manager keeps each PIN in a Home Assistant entity, which its own code says non-admin users can read. A PIN pushed to a lock this way is therefore visible to other users of the house's Home Assistant. That needs an explicit decision in the people design.
+- PINs already on a lock without an owner stay untouched until the user assigns them.
+
+### 6.4 Two clients at once
 
 Every settings document carries a revision. A write names the revision it started from and gets a conflict error if it is out of date. Long operations are jobs with an ID; a second client that starts the same job is attached to the running one. Only one hardware job runs at a time, because upstream has a single command slot and one Guard session.
 
@@ -184,7 +215,10 @@ Every settings document carries a revision. A write names the revision it starte
 
 - Find Home Assistant by Bonjour (`_home-assistant._tcp`), or type the URL.
 - Sign in with Home Assistant's OAuth flow in a system browser sheet. Tokens go in the Keychain.
-- Home Assistant requires a third-party app's client ID to be a web page that lists the app's redirect address. Home Assistant fetches that page during sign-in. So **we must host one small static page, and the HA host needs internet access when a phone signs in**. A long-lived token is the developer fallback.
+- **Home Assistant itself hosts the sign-in return page.** Home Assistant accepts any return address on the same host as the app's client ID, without fetching anything. So the client ID is the Home Assistant URL, and our integration serves a small page there that passes the result to the app. No GitHub Pages, and no internet needed.
+- The app checks that page before opening the sign-in sheet. If it is missing, the integration is not installed, and the app can say exactly that.
+- The client ID is a label saved with the tokens. It must stay as it was at sign-in, even if the app later uses another URL, or refreshing the session fails.
+- Home Assistant's sign-in has no PKCE, contrary to the original design. The app relies on the `state` check and the system sign-in sheet, which returns the result only to the app that opened it.
 - Store internal and external URLs from the start, even though only the LAN is in scope. Adding Nabu Casa then means choosing a URL, not changing the protocol. Provisioning is the exception: the phone has to be next to the Guard anyway.
 
 ### 7.2 Websocket commands
@@ -197,7 +231,7 @@ The integration has none today. Proposed set, under `secure_alarm_companion/`:
 | `subscribe` | Any user | Snapshot, then changes: status, jobs, settings status |
 | `arm`, `disarm`, `panic` | Any user allowed to control the panel | Operation |
 | `setup/*` | Admin | Provisioning session, enrol, forget Guard |
-| `detects/*`, `tags/*`, `users/*`, `options/*` | Admin | Setup and Configuration |
+| `detects/*`, `tags/*`, `people/*`, `options/*` | Admin | Setup and Configuration |
 | `test/*` | Admin | Placement, open/close and motion tests |
 | `jobs/*` | Admin | Status and cancel |
 
@@ -226,11 +260,25 @@ Detect pairing blocks a request for up to 85 seconds. It becomes a job with prog
 | Pair a Detect | Scan QR or type Entry Key | Type Entry Key |
 | Choose door, window or wall; room; name | Yes | Yes |
 | Remove a Detect | Yes | Yes |
-| Add a Tag | NFC | No (section 3) |
+| Add a Tag | Depends on the tests below; NFC as the fallback | Depends on the tests below |
 | Assign, rename, remove a Tag | Yes | Yes |
-| Users and PINs | Yes | Yes |
+| People and PINs | Yes | Yes |
 
-- A Tag must belong to a Guard user, so users are part of Setup even though the brief does not mention them.
+**Tag tests, cheapest first**
+
+| Test | How | If it works |
+|---|---|---|
+| T1. Read the label | Scan a Tag's QR code with any scanner. Look for a device ID (`E:`) or something long enough to be a key | A key in the code would make scanning enough, on both front ends |
+| T2. Tap an unknown Tag | With the alarm off, hold a new Tag to the Guard. Arm and disarm once, so the Guard uploads its logs, then download them from the app page | If the logs show the Tag's ID or key, *tap it on the Guard* could work on both front ends |
+| T3. Send a Tag without a key | Push the ID alone, then tap the Tag | If the Guard accepts it and reads the key itself, the ID is enough |
+
+T2 is the user's suggestion and the best outcome: no phone hardware, and the same steps everywhere. The gateway does not subscribe to any Tag trait today, so the Guard's own logs are where to look. T3 needs a test build and an ID from T1 or T2.
+
+If all three fail, Tags are added with the iPhone's NFC (I5), and the HA app manages them but cannot add them.
+
+**Other rules**
+
+- A Tag must belong to a person, so people are part of Setup even though the brief does not mention them.
 - Pairing and removal are blocked while the Guard is armed. Upstream already refuses removal.
 - Pairing ends with choosing the placement and running the open/close test, because placement decides how the Detect behaves.
 - The HA app's page becomes a staged wizard that hides finished steps, using the same setup API.
@@ -256,16 +304,9 @@ All of them depend on 6.2. Limits and choices come from the HA app, so the two f
 - An accepted command is not a state change. The dial shows *in progress* until the Guard reports the new state. The real Guard has completed an arm request after we reported a timeout, so a timeout must read as "not confirmed" and never as "failed".
 - When the connection drops, the last state is shown as old, with its time. Arm state is never guessed.
 
-**Who disarmed (D8).** Upstream requires a PIN to disarm and records the action under that PIN's owner.
+**Who disarmed (D8, agreed).** Upstream requires a PIN to disarm and records the action under its owner. Our app instead uses the person linked to the signed-in Home Assistant user (6.3). No PIN is typed or stored on the phone, and access is revoked in one place.
 
-| Option | For | Against |
-|---|---|---|
-| Type the PIN every time | Simple, matches the keypad | Slow |
-| Use the integration's service user | Exists today | Every action says "Home Assistant" |
-| Store the PIN on the phone behind Face ID | Correct name | Copies a keypad secret onto phones |
-| **Link HA users to Guard users in the HA app** | Correct name, no PIN on the phone, revoked in one place | Needs an API patch |
-
-The patch looks small: the command sent to the Guard carries a user ID, not a PIN. The integration would pass the linked user, taken from the authenticated websocket and never from the phone's message. Users without a link type a PIN. Face ID can be offered as a confirmation, but it is a convenience; Home Assistant's login is the actual control.
+This needs an API patch. The command sent to the Guard carries a user ID and not a PIN, so it looks small. The integration takes the user from the authenticated websocket, never from the phone's message. A person whose PIN is disabled or outside its schedule cannot disarm this way either. Users without a link type a PIN. Face ID can be offered as a confirmation, but Home Assistant's login is the actual control.
 
 ### 8.4 Alerts
 
@@ -291,18 +332,18 @@ Numbered I1 to I9 so they are not confused with S1 to S7 in the original design.
 | # | Question | Decides | Needs |
 |---|---|---|---|
 | I1 | What does the Guard advertise before and after provisioning? Does the pairing byte change? | 4.2 | Guard, existing Python script |
-| I2 | Does the ported Swift code provision our firmware? | D2. If not, the relay returns | iPhone, Mac, reset Guard |
+| I2 | Does the ported Swift code provision our firmware, and does registration over BLE work? | D2 and 4.3. If the first fails, the relay returns; if the second fails, LAN enrolment stays | iPhone, Mac, reset Guard |
 | I3 | Does Detect pairing work end to end, and does a Detect keep its settings between connections? | 6.2, 7.4 | Detect, Guard |
 | I4 | Can we adopt an enrolled Guard with its Entry Key? Can the service address be updated in place? | Section 5 | Guard |
-| I5 | Does iOS accept the Tag's NFC identifier, which starts with `FF`? | Whether iOS can add Tags at all | iPhone, Tag, paid developer account |
+| I5 | Does iOS accept the Tag's NFC identifier, which starts with `FF`? | Whether the NFC fallback exists | iPhone, Tag, paid developer account |
 | I6 | What is in the QR codes on the Guard, Detect and Tag? | 3, 8.1 | Any QR scanner |
-| I7 | Does Home Assistant sign-in work with our hosted page and an app redirect? | 7.1 | HA, iPhone |
+| I7 | Does sign-in work with the return page served by our integration? | 7.1 | HA, iPhone |
 | I8 | Does the Guard accept a push of only the changed traits? | 6.2 | Guard |
 | I9 | Which settings can be read back from the Guard and Detects? | 6.1 | Guard, Detect |
 
 I6 takes minutes and needs no code. If a label contains an Entry Key, share the format and not the key.
 
-If I5 fails, Tags have to be enrolled with an Android phone or a USB reader.
+The Tag tests T1 to T3 are in 8.1; T1 is part of I6. If they and I5 all fail, Tags need an Android phone or a USB reader.
 
 ## 11. Phases
 
@@ -310,8 +351,9 @@ If I5 fails, Tags have to be enrolled with an Android phone or a USB reader.
 |---|---|---|
 | 0. Spikes | Section 10 answered, this document updated | Hardware access |
 | 1. HA foundations | Websocket commands, contract and versioning, shared management API, jobs, settings outbox | I8 for the outbox |
-| 2. iOS shell and Operation | Sign-in, home screen, arm and disarm, activity, demo backend | Phase 1 contract |
-| 3. Provisioning | BLE flow, Guard discovery, hand-off, forget Guard, adopt | I1, I2, I4; phase 1 |
+| 1b. People and PINs | Its own design: people list, Guard and lock targets, Lock Code Manager | Phase 1 outbox; agreed with the lock-link stream |
+| 2. iOS shell and Operation | Sign-in, home screen, arm and disarm, activity, demo backend | Phase 1 contract, and the person link from 1b |
+| 3. Provisioning | BLE flow, registration, hand-off, forget Guard, adopt | I1, I2, I4; phase 1 |
 | 4. Setup | Detects, Tags, users on iOS, and the HA app wizard | I3, I5, I6; phase 1 |
 | 5. Configuration | All settings and test modes on both front ends | Outbox, phase 4 |
 | 6. Release | Recovery tests, accessibility, documentation, TestFlight | All |
@@ -330,19 +372,25 @@ Phase 1 is useful without the phone: it fixes removed PINs that keep working, an
 | 5.6 BLE relay through the HA app | Dropped, kept as the fallback if I2 fails |
 | 6.7 `ble_relay` and generic `request` commands | Replaced by named commands (7.2) |
 | 7.1 iOS 18 minimum | iOS 27 |
+| 7.1 OAuth with PKCE | OAuth without it, return page served by the integration |
+| 6.3 and 6.4 Guard users linked to HA people | One people list in the HA app is the master |
 | 7.1 `BLERelay` module | Replaced by `GuardBLE` |
 | Roadmap plan 5, provisioning engine before iOS | Split between phases 1 and 3 |
 
 The earlier direction was for the iOS app to own Detect pairing, with the HA app mainly acting as a bridge. The brief now asks for parity in Setup, and this plan follows the brief.
 
-## 13. Decisions needed
+## 13. Decisions
 
-1. **Sign in to Home Assistant before provisioning?** Recommended: yes.
-2. **Tags are added on iPhone only?** Recommended: yes, with everything else about Tags on both.
-3. **Disarm by linking HA users to Guard users?** Recommended: yes, with a PIN for unlinked users.
-4. **Distribution: TestFlight only, or the App Store?** Recommended: TestFlight first. The App Store brings review of the name, artwork and a demo mode.
-5. **May we host the sign-in page on GitHub Pages for this repository?** Its address becomes the app's permanent client ID, so changing it later signs everyone out.
-6. **Is "No Rush" the arming countdown?** If not, which behaviour do you mean?
+| # | Question | Answer (2026-12-26) |
+|---|---|---|
+| 1 | Sign in to Home Assistant before provisioning? | Yes. The app is tightly coupled to Home Assistant and relies on it for authentication |
+| 2 | Add Tags on iPhone only? | **Open.** Test the label and a tap on the Guard first (8.1) |
+| 3 | Disarm through a link between HA users and Guard users? | Yes, as part of one list of people and PINs for the Guard and door locks (6.3) |
+| 4 | Distribution | TestFlight now, App Store eventually. Name, artwork and demo mode are built to App Store rules from the start |
+| 5 | Where the sign-in page lives | In Home Assistant, served by our integration (7.1) |
+| 6 | "No Rush" | The arming countdown |
+
+Still to decide, in the people design: whether PINs may be readable through Lock Code Manager's entities.
 
 ## 14. Assumptions
 
@@ -365,6 +413,9 @@ The earlier direction was for the iOS app to own Detect pairing, with the HA app
 - **[UNVERIFIED]** Detects need a reset after the Guard is reset (I4).
 - **[UNVERIFIED]** iOS accepts an NFC identifier starting with `FF` (I5).
 - **[UNVERIFIED]** The Detect QR code contains the Entry Key (I6).
+- **[UNVERIFIED]** The Guard can report or learn an unknown Tag, or a Tag's label is enough to enrol it (T1 to T3).
+- **[UNVERIFIED]** The Guard accepts registration over BLE (I2).
+- **[UNVERIFIED]** Lock Code Manager works with the household's lock. Its documentation lists Z-Wave.
 - **[UNVERIFIED]** The Guard accepts commands under a linked user when no PIN was entered. The message format suggests it. Related to S7 in the original design; test it with the first patched build.
 - **[UNVERIFIED]** iOS allows plain HTTP to a local Home Assistant address with the local-networking exception, including when the address is an IP.
 - **[UNVERIFIED]** Third-party sign-in and websockets behave the same through Nabu Casa. Home Assistant's code has one sign-in path, but this has not been tried.
@@ -385,5 +436,7 @@ The earlier direction was for the iOS app to own Detect pairing, with the HA app
 - [Apple: iOS 27 release](https://developer.apple.com/news/releases/release-20260914a/) and [SDK requirement from April 2027](https://www.macobserver.com/news/april-2027-sdk-requirement-five-platforms/)
 - [Home Assistant: instance discovery](https://developers.home-assistant.io/docs/api/instance_discovery), [extending the websocket API](https://developers.home-assistant.io/docs/frontend/extending/websocket-api)
 - Home Assistant sign-in rules: `homeassistant/components/auth/indieauth.py`, read in release 2026.2.3, which is older than the version we target. I7 confirms them
+- Original Tag setup: [Support.com guide](https://www.techsolutions.support.com/how-to/how-to-add-a-nest-tag-to-a-nest-secure-11899), [How-To Geek](https://www.howtogeek.com/334086/how-to-install-and-set-up-the-nest-secure-security-system/), and a [Nest Community thread](https://www.googlenestcommunity.com/t5/Nest-Aware/Nest-tag-cannot-be-assigned-to-one-of-my-home-members/m-p/324508). Read as search extracts, not in full
+- PIN managers: [Lock Code Manager](https://github.com/raman325/lock_code_manager) and its [architecture notes](https://github.com/raman325/lock_code_manager/wiki/Architecture), [Keymaster](https://github.com/FutureTense/keymaster)
 - Upstream: `ios/Packages/NestGuardCore`, `ios/NestSecureResurrection/Data/GuardBLEProvisioner.swift`, `server/enrollment/detect_enroll.py`, `server/enrollment/guard_alarm.py`, `server/owner-service/wyse_guard_api.py`, `server/owner-service/wyse_owner_service_v2.cpp`
 - OpenWeave: `src/ble/WeaveBleServiceData.h`, `src/lib/profiles/device-description/DeviceDescription.cpp`, `src/lib/profiles/service-provisioning/ServiceProvisioning.h`

@@ -278,7 +278,7 @@ def test_send_is_partial_when_an_optional_group_is_refused(world):
     world.answer = lambda s, t: ("refused", "Guard answered x") if t == traits("motion") else ("accepted", "")
     state, detail, checks = finish(world)
     assert state == "partial"
-    assert detail == "motion: Guard answered x. The app keeps trying; see Settings on the Guard"
+    assert detail == "motion: Guard answered x. The app keeps trying"
     assert checks["pincodes_configured"] is True and checks["settings_accepted"] is False
 
 

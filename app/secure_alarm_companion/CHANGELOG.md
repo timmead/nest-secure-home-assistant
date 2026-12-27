@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+
+- **The app's page is now an app of its own.** It opens on the alarm: what the Guard is doing, its sensors, and buttons for *Off*, *Home* and *Away*. *People and PINs*, *Rooms*, *Alarm options* and *Locks* each have a screen under *Settings*, as in the iOS app.
+- **Setup is one step at a time.** A step that is done disappears, and the next one is shown.
+- The colours and symbols follow the Guard: a light ring that is blue when armed, green while arming, yellow when it is time to disarm and red in an alarm. During a countdown the ring runs down.
+- *Alarm options* are saved as soon as you change them.
+- *Settings on the Guard* is gone. If a change does not reach the Guard, the screen it belongs to says so and lets you try again. *Send the settings again* is under *Support*.
+- The page has a dark mode, and works at the width of a phone.
+
 ## 0.10.0
 
 - **The Guard's room is now its area in Home Assistant,** and the same goes for each Detect. Set it on the device's page in Home Assistant, on the app's page under *Rooms*, or in the iOS app: it is the same setting everywhere. This needs integration 0.4.0. *The Guard's room* is gone from *Guard options*.

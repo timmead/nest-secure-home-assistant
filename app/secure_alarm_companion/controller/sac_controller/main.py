@@ -27,6 +27,7 @@ from .finish_setup import FinishSetup, _read_json, ready_target
 from .guard_api import GuardApi, fetch_timezone
 from .guard_options import GuardOptions
 from .ha_client import HaClient, call_service, open_websocket
+from .home import Home
 from .init_data import read_token
 from .jobs import Hardware, Jobs
 from .lock_links import LinkStore, LockLink
@@ -168,7 +169,8 @@ def main() -> int:
         options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None),
         people=people, rooms=rooms,
         alarm=Alarm(GuardApi(GUARD_API_URL, token), people,
-                    read_settings=partial(_read_json, layout.settings_file)))
+                    read_settings=partial(_read_json, layout.settings_file)),
+        home=Home(GuardApi(GUARD_API_URL, token, timeout=5.0), rooms))
     try:
         lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
     except Exception as err:  # the rest of the app works without it

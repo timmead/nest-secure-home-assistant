@@ -92,6 +92,7 @@ class AppSimulator:
         from sac_controller.finish_setup import FinishSetup, _read_json, ready_target
         from sac_controller.guard_api import GuardApi
         from sac_controller.guard_options import GuardOptions
+        from sac_controller.home import Home
         from sac_controller.jobs import Hardware, Jobs
         from sac_controller.options import Options
         from sac_controller.outbox import Outbox, make_gate
@@ -137,7 +138,8 @@ class AppSimulator:
             setup=FinishSetup(layout, api, jobs, hardware, timezone=lambda: "UTC", outbox=outbox, sleep=quick),
             options=GuardOptions(api, ready=lambda: ready_target(layout) is not None),
             people=self._people, rooms=rooms,
-            alarm=Alarm(api, self._people, read_settings=partial(_read_json, layout.settings_file)))
+            alarm=Alarm(api, self._people, read_settings=partial(_read_json, layout.settings_file)),
+            home=Home(api, rooms))
         self._server = make_server(
             self._controller, host="127.0.0.1", port=self._ports[1], token_reader=lambda: self.token,
             commands=commands, outbox=outbox,

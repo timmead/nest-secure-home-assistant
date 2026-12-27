@@ -2,6 +2,10 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.4.1
+
+- The repair issues name the new screens of the app's page, which version 0.11.0 of the app brings.
+
 ## 0.4.0
 
 - **The area of the Guard's device is now the Guard's room,** and the same goes for each Detect. Change the area on the device's page and the Guard is told; change the room in the app or in the iOS app and the area follows. Needs version 0.10.0 of the app.

@@ -83,7 +83,9 @@ public actor HomeAssistantAlarm: AlarmService {
             return try await withTaskCancellationHandler {
                 async let reading: Void = socket.read()
                 do {
-                    stream.yield(.connected(try await firstInfo(socket)))
+                    let info = try await firstInfo(socket)
+                    if let id = info?.instanceID { keep { $0.instanceID = id } }
+                    stream.yield(.connected(info))
                     try await socket.subscribe("\(domain)/subscribe", as: Event.self) { stream.yield(.event($0)) }
                 } catch {
                     await socket.close()
@@ -152,9 +154,13 @@ public actor HomeAssistantAlarm: AlarmService {
         struct Config: Decodable, Sendable { var external_url: String? }
         guard let config = try? await socket.call("get_config", params: nil as Never?, as: Config.self) else { return }
         let external = config.external_url.flatMap { InstanceAddress($0) }
-        guard external != session.externalAddress else { return }
-        session.externalAddress = external
-        onChange(session)
+        keep { $0.externalAddress = external }
+    }
+
+    private func keep(_ change: (inout Session) -> Void) {
+        let before = session
+        change(&session)
+        if session != before { onChange(session) }
     }
 
     private static func info(_ socket: HASocket) async throws -> Info {

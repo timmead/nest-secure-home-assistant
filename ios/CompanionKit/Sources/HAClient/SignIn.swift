@@ -58,7 +58,7 @@ public struct SignIn: Sendable {
         }
     }
 
-    /// The page to open in the system's sign-in sheet.
+    /// Home Assistant's sign-in page.
     public var page: URL {
         let query = formEncoded([
             ("response_type", "code"), ("client_id", clientID), ("redirect_uri", address.origin + Self.returnPath),
@@ -66,6 +66,9 @@ public struct SignIn: Sendable {
         ])
         return address.url("/auth/authorize?" + String(decoding: query, as: UTF8.self))
     }
+
+    /// Whether a page wants to go back to this app.
+    public static func isReturn(_ url: URL) -> Bool { url.scheme?.lowercased() == scheme }
 
     /// Exchange what the sheet returned for a session.
     public func finish(_ callback: URL, http: any HTTP) async throws(SignInError) -> Session {

@@ -45,11 +45,26 @@ jobs:
             [.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')"
           echo "device=$device" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$device" -b
+      # A new simulator goes on setting itself up long after it says it has started, with a load of
+      # over 200. Tests that start in that rush have stalled the whole runner.
+      - name: Wait until the machine has settled
+        run: |
+          for i in $(seq 40); do
+            load="$(sysctl -n vm.loadavg | awk '{print int($2)}')"
+            if [ $((i % 4)) = 1 ] || [ "$load" -lt 8 ]; then
+              echo "$(date +%T) load $(sysctl -n vm.loadavg) $(sysctl -n vm.swapusage)"
+              ps -Aceo pcpu,rss,comm -r | head -6
+            fi
+            if [ "$load" -lt 8 ]; then break; fi
+            sleep 15
+          done
       - name: Walk through the demo
         # Ends before the job does: GitHub keeps no log of a job that ran out of time.
         timeout-minutes: 25
         run: |
           uptime
+          # GitHub cannot stop a step on a stalled machine, and then keeps no log. Without the simulator it recovers.
+          (sleep 1200; pkill -9 -f launchd_sim || true; pkill -9 xcodebuild) > /dev/null 2>&1 &
           xcodebuild test-without-building -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
             -destination "id=$device" -derivedDataPath ios/build/derived -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \

@@ -9,6 +9,8 @@ struct SignInScreen: View {
     @State private var discovery = Discovery()
     @State private var typed = ""
     @State private var busy: InstanceAddress?
+    /// The sign-in page of an address without HTTPS.
+    @State private var local: LocalSignIn?
     @State private var problem: LocalizedStringResource?
 
     var body: some View {
@@ -76,6 +78,7 @@ struct SignInScreen: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .task { await discovery.run() }
+        .sheet(item: $local) { page in LocalSignInSheet(signIn: page).onDisappear { page.close() } }
         .alert("Could not sign in", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
             Button("OK") {}
         } message: {
@@ -91,6 +94,18 @@ struct SignInScreen: View {
         signIn(address, id: discovery.instances.first { $0.address == address }?.id)
     }
 
+    /// Nil: the user closed the page.
+    private func callback(_ attempt: SignIn) async throws -> URL? {
+        if attempt.address.isSecure {
+            return try await webSignIn.authenticate(
+                using: attempt.page, callbackURLScheme: SignIn.scheme, preferredBrowserSession: .ephemeral)
+        }
+        let page = LocalSignIn(attempt)
+        local = page
+        defer { local = nil }
+        return try await page.callback()
+    }
+
     private func signIn(_ address: InstanceAddress, id: String?) {
         guard busy == nil else { return }
         busy = address
@@ -100,13 +115,14 @@ struct SignInScreen: View {
             do {
                 try await SignIn.check(address, http: http)
                 let attempt = SignIn(address: address)
-                let callback = try await webSignIn.authenticate(
-                    using: attempt.page, callbackURLScheme: SignIn.scheme, preferredBrowserSession: .ephemeral)
+                guard let callback = try await callback(attempt) else { return }
                 var session = try await attempt.finish(callback, http: http)
                 session.instanceID = id
                 try model.start(session)
             } catch let error as SignInError {
                 problem = Wording.problem(error)
+            } catch is LocalSignIn.Failure {
+                problem = Wording.problem(SignInError.interrupted(.unreachable))
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 // The user closed the page, and knows it.
             } catch {

@@ -160,6 +160,8 @@ public struct Info: Decodable, Equatable, Sendable {
     }
 
     public var contract: ContractRange
+    /// What this Home Assistant calls itself on the network. Nil: the integration is older than 0.3.2.
+    public var instanceID: String?
     public var capabilities: [String]
     public var versions: Versions
     public var app: AppState
@@ -167,6 +169,11 @@ public struct Info: Decodable, Equatable, Sendable {
     public var disarm: Right?
 
     public var rights: Rights { Rights(may: may, disarm: disarm) }
+
+    enum CodingKeys: String, CodingKey {
+        case contract, capabilities, versions, app, may, disarm
+        case instanceID = "instance_id"
+    }
 
     public init(contract: ContractRange = ContractRange(version: contractVersion, oldest: contractVersion),
                 capabilities: [String] = ["alarm"], versions: Versions, app: AppState = AppState(),

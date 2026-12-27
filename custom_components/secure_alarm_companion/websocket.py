@@ -16,6 +16,7 @@ from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers import instance_id
 from homeassistant.loader import async_get_integration
 
 from . import activity
@@ -67,6 +68,7 @@ async def _info(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict)
     integration = await async_get_integration(hass, DOMAIN)
     document = runtime.app_state.document if runtime.app_state else None
     return {
+        "instance_id": await instance_id.async_get(hass),
         "contract": {"version": CONTRACT_VERSION, "oldest": CONTRACT_OLDEST},
         "capabilities": ["alarm", "activity", *(("setup", "options", "settings") if document else ()),
                          *(("people",) if document and "people" in document else ())],

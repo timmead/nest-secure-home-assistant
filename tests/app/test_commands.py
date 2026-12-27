@@ -1,5 +1,4 @@
 import pytest
-import yaml
 
 from sac_controller.commands import Commands, NotFound, UnknownCommand
 from sac_controller.controller import InvalidRequest
@@ -120,4 +119,4 @@ def test_unknown(commands):
 
 def test_the_version_is_the_apps():
     from sac_controller import __version__
-    assert yaml.safe_load((ROOT / "app/secure_alarm_companion/config.yaml").read_text())["version"] == __version__
+    assert f'version: "{__version__}"' in (ROOT / "app/secure_alarm_companion/config.yaml").read_text().splitlines()

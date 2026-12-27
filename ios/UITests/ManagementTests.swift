@@ -2,18 +2,27 @@ import XCTest
 
 /// Manages people and options with the demo alarm.
 final class ManagementTests: XCTestCase {
-    private let audits: XCUIAccessibilityAuditType = [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait]
-
-    @MainActor private func open(_ screen: String) -> XCUIApplication {
+    @MainActor private func open(_ screen: String, textSize: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "disarmed", "-confirmDisarm", "NO"]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         app.buttons["Settings"].tap()
         let link = app.buttons[screen]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
         return app
+    }
+
+    /// Names everything that is wrong, and not only the first.
+    @MainActor private func audit(_ app: XCUIApplication) throws {
+        var found: [String] = []
+        try app.performAccessibilityAudit(for: [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait]) {
+            found.append("\($0.compactDescription): \($0.element?.label ?? "?")")
+            return true
+        }
+        XCTAssertEqual(found, [])
     }
 
     @MainActor private func keepPicture(_ app: XCUIApplication, _ name: String) {
@@ -29,7 +38,7 @@ final class ManagementTests: XCTestCase {
         XCTAssertTrue(tablet.waitForExistence(timeout: 5))
         XCTAssertTrue(tablet.label.contains("No PIN"), tablet.label)
         keepPicture(app, "people")
-        try app.performAccessibilityAudit(for: audits)
+        try audit(app)
 
         tablet.tap()
         let save = app.buttons["Save"], field = app.textFields["newPIN"]
@@ -60,7 +69,7 @@ final class ManagementTests: XCTestCase {
         XCTAssertTrue(shown.waitForExistence(timeout: 5))
         XCTAssertTrue(shown.label.contains("24680"), shown.label)
         keepPicture(app, "person")
-        try app.performAccessibilityAudit(for: audits)
+        try audit(app)
         app.switches["Only at certain times"].switches.firstMatch.tap()
         app.buttons["Save"].tap()
         let always = NSPredicate(format: "NOT label CONTAINS '9:00'")
@@ -72,10 +81,30 @@ final class ManagementTests: XCTestCase {
         let glass = app.switches["option.away_glass_break_enabled"]
         for _ in 0..<4 where !(glass.exists && glass.isHittable) { app.swipeUp() }
         keepPicture(app, "options")
-        try app.performAccessibilityAudit(for: audits)
+        try audit(app)
         XCTAssertTrue(glass.isEnabled)
         app.switches["option.microphone_enabled"].switches.firstMatch.tap()
         let off = NSPredicate(format: "isEnabled == false AND value == '0'")
         wait(for: [expectation(for: off, evaluatedWith: glass)], timeout: 5)
+    }
+
+    /// For looking at: does everything still fit?
+    @MainActor func testTheLargestText() {
+        let size = "UICTContentSizeCategoryAccessibilityXXXL"
+        var app = open("People and PINs", textSize: size)
+        let cleaner = app.buttons["person.Cleaner"]
+        XCTAssertTrue(cleaner.waitForExistence(timeout: 5))
+        keepPicture(app, "large-people")
+        app.swipeUp()
+        app.swipeUp()
+        keepPicture(app, "large-others")
+        for _ in 0..<4 where !cleaner.isHittable { app.swipeDown(velocity: .slow) }
+        cleaner.tap()
+        XCTAssertTrue(app.textFields["newPIN"].waitForExistence(timeout: 5))
+        app.swipeUp()
+        keepPicture(app, "large-person")
+        app = open("Alarm options", textSize: size)
+        XCTAssertTrue(app.buttons["option.exit_allowance_sec"].waitForExistence(timeout: 5))
+        keepPicture(app, "large-options")
     }
 }

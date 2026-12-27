@@ -15,11 +15,14 @@ final class ManagementTests: XCTestCase {
         return app
     }
 
-    /// Names everything that is wrong, and not only the first.
+    /// Names everything that is wrong, and not only the first. Leaves out the text size: these
+    /// screens scroll, and what growing text pushes off the screen would count as not growing.
+    /// `testTheLargestText` shows that instead.
     @MainActor private func audit(_ app: XCUIApplication) throws {
         var found: [String] = []
-        try app.performAccessibilityAudit(for: [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait]) {
-            found.append("\($0.compactDescription): \($0.element?.label ?? "?")")
+        try app.performAccessibilityAudit(for: [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]) {
+            let element = $0.element.map { "\($0.elementType.rawValue) \($0.identifier) \($0.label) \($0.frame)" }
+            found.append("\($0.compactDescription): \(element ?? "?")")
             return true
         }
         XCTAssertEqual(found, [])

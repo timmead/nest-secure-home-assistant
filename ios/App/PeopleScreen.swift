@@ -68,8 +68,7 @@ struct PeopleScreen: View {
                              remove: { Task { problem = await store.remove(other) } })
                 }
             } header: {
-                // Without a font of its own it stops growing before the largest text sizes.
-                Text("Not in Home Assistant").font(.headline)
+                Text("Not in Home Assistant")
             } footer: {
                 Text("These PINs work on the Guard, but belong to nobody in Home Assistant. Connect each to its person, or remove it.")
             }

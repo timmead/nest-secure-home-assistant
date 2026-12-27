@@ -90,10 +90,10 @@ final class ManagementTests: XCTestCase {
         let changed = NSPredicate(format: "label CONTAINS 'Bathroom'")
         wait(for: [expectation(for: changed, evaluatedWith: door)], timeout: 5)
         keepPicture(app, "rooms")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["BackButton"].tap()
         app.buttons["Done"].tap()
-        XCTAssertTrue(app.staticTexts["Ensuite"].waitForExistence(timeout: 5) || app.otherElements.matching(
-            NSPredicate(format: "label CONTAINS 'Ensuite'")).firstMatch.exists)
+        let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Front door, Ensuite'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
 
     @MainActor func testChangingAnOption() throws {

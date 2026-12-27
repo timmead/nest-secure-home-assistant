@@ -82,6 +82,7 @@ struct Dial: View {
             .frame(width: width, height: width)
             .background(Theme.surface(radius: width / 2), in: .circle)
             .overlay { LightRing(color: light, left: seconds.map { min(1, Double($0) / Double(whole)) } ?? 1, pulses: isAlarm) }
+            .compositingGroup()  // or the text would glow too
             .shadow(color: light?.opacity(0.45) ?? .black.opacity(0.12), radius: 14, y: light == nil ? 6 : 0)
             .animation(.smooth, value: guardian.phase)
         }

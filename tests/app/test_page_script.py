@@ -514,7 +514,7 @@ run(async () => {
   assert.strictEqual((await see({ detects: [detect("a")] }))[2], "Everything is closed");
   assert.strictEqual((await see({ detects: [detect("a", { open: true })] }))[2], "1 open");
   assert.deepStrictEqual(await see({ mode: "home", phase: "armed" }), ["dial armed", "Home", "Armed"]);
-  assert.deepStrictEqual(enabled(), ["disarmed"]);
+  assert.deepStrictEqual(enabled(), ["disarmed", "away"]);
 
   // the ring starts whole and runs down with the time that is left
   const ends = Date.now() + 60000;
@@ -527,6 +527,7 @@ run(async () => {
     ["dial entry_delay", "Disarm now", "The alarm is about to sound"]);
   assert.strictEqual(elements.dial.properties["--left"], "100.0%");
   assert.strictEqual(elements["mode-disarmed"].className, "urgent");
+  assert.deepStrictEqual(enabled(), ["disarmed"]);  // arming again could end the entry delay
   assert.deepStrictEqual(await see({ mode: "away", phase: "alarm" }), ["dial alarm", "Alarm", "The siren is sounding"]);
 
   // the worst sensors first; problems on their own

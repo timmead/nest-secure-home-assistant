@@ -662,7 +662,7 @@ function renderModes() {
   for (const mode of Object.keys(MODE_NAMES)) {
     const button = $(`mode-${mode}`);
     const urgent = mode === "disarmed" && on && ["entry_delay", "alarm"].includes(g.phase);
-    const possible = mode === "disarmed" ? on && g.phase !== "disarmed" : on && g.mode === "disarmed" && g.phase === "disarmed";
+    const possible = mode === "disarmed" ? on && g.phase !== "disarmed" : on && g.mode !== mode && ["disarmed", "armed"].includes(g.phase);
     button.disabled = !possible || acting !== null;
     button.className = [urgent && "urgent", acting === mode && "busy"].filter(Boolean).join(" ");
     button.setAttribute("aria-pressed", String(on && g.mode === mode));

@@ -203,6 +203,11 @@ $defs:
     type: object
     required: [contract, capabilities, versions, app, may, disarm]
     properties:
+      instance_id:
+        type: string
+        description: >-
+          What Home Assistant announces as uuid in _home-assistant._tcp. Finds it again after its
+          address has changed. Missing before integration 0.3.2.
       contract:
         type: object
         required: [version, oldest]

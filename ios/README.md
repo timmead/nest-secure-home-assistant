@@ -1,6 +1,6 @@
 # iOS app
 
-For Home Assistant with the Secure Alarm Companion integration 0.2.0 or later. iOS 27, iPhone only. The design is in [the plan](../docs/superpowers/specs/2026-12-26-ios-companion-app-design.md).
+For Home Assistant with the Secure Alarm Companion integration 0.3.1 or later. With 0.3.2 it also finds Home Assistant again after its address has changed. iOS 27, iPhone only. The design is in [the plan](../docs/superpowers/specs/2026-12-26-ios-companion-app-design.md).
 
 | Folder | Holds |
 |---|---|
@@ -8,7 +8,7 @@ For Home Assistant with the Secure Alarm Companion integration 0.2.0 or later. i
 | `CompanionKit/Sources/CompanionAPI` | The [contract](../contract/companion/README.md) in Swift |
 | `CompanionKit/Sources/HAClient` | Sign-in, websocket, and the session in the Keychain |
 | `CompanionKit/Sources/AlarmCore` | What the alarm screen shows and does, and the demo alarm |
-| `UITests/` | Walks through the app with the demo alarm |
+| `UITests/` | Walks through the app with the demo alarm, and signs in to a small fake Home Assistant |
 
 ## Build
 

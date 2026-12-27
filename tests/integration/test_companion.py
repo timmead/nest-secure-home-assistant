@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, instance_id
 
 from custom_components.secure_alarm_companion import companion, websocket
 from custom_components.secure_alarm_companion.api import (SacClient, SacCommandError, SacConnectionError,
@@ -137,6 +137,7 @@ async def test_an_app_without_commands(hass, app_sim, user_client):
         entry = await set_up(hass, app_sim)
         client = await user_client()
         info = await client.call("info")
+        assert info["instance_id"] == await instance_id.async_get(hass)
         assert info["capabilities"] == ["alarm", "activity"] and info["app"]["too_old"] and info["app"]["reachable"]
         assert info["app"]["state"] == "enrolled"
         assert (await client.call("options/get"))["code"] == "app_too_old"

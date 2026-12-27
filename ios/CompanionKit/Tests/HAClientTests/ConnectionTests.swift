@@ -92,6 +92,28 @@ func itSaysWhyThereIsNoAlarm(code: String, reason: Interruption) async {
     #expect(kept.withLock { $0 }?.externalAddress?.origin == "https://ha.example.com")
 }
 
+@Test(arguments: [nil, "found-on-the-network"])
+func homeAssistantsOwnIDIsKept(before: String?) async {
+    let answer = infoAnswer.replacingOccurrences(of: #"{"contract""#, with: #"{"instance_id": "own-id", "contract""#)
+    let connector = FakeConnector { _ in
+        FakeChannel(working { channel, type, id in
+            guard type == "secure_alarm_companion/info" else { return false }
+            channel.say(#"{"id": \#(id), "type": "result", "success": true, "result": \#(answer)}"#)
+            return true
+        })
+    }
+    var session = signedIn
+    session.instanceID = before
+    let kept = Mutex<Session?>(nil)
+    let open = HomeAssistantAlarm(session: session, http: goodTokens, connector: connector,
+                                  onChange: { new in kept.withLock { $0 = new } })
+    let updates = Task { for await _ in await open.updates() {} }
+    defer { updates.cancel() }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while kept.withLock({ $0 }) == nil, .now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    #expect(kept.withLock { $0 }?.instanceID == "own-id")
+}
+
 @Test func aProtectedAddressIsNeverReplaced() async {
     let connector = FakeConnector { _ in FakeChannel(working()) }
     let open = alarm(connector)

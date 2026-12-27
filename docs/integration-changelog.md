@@ -2,6 +2,10 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.3.2
+
+- Fixed: the iOS app can find Home Assistant again after its address has changed, also when its address was typed in to sign in. Nothing changes for your entities.
+
 ## 0.3.1
 
 - Changed: tells the coming iOS app at once when an administrator changes who may disarm. Nothing changes for your entities.

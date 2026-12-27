@@ -234,7 +234,9 @@ Every settings document carries a revision. A write names the revision it starte
 - **Home Assistant itself hosts the sign-in return page.** Home Assistant accepts any return address on the same host as the app's client ID, without fetching anything. So the client ID is the Home Assistant URL, and our integration serves a small page there that passes the result to the app. No GitHub Pages, and no internet needed.
 - The app checks that page before opening the sign-in sheet. If it is missing, the integration is not installed, or installed but not added, and the app says so.
 - The client ID is a label saved with the tokens. It must stay as it was at sign-in, even if the app later uses another URL, or refreshing the session fails.
-- The app uses PKCE, as the original design wanted. This plan first said that Home Assistant has none; that was true of the older release read for it. Release 2026.10.4 and its sign-in page support it, and the integration needs 2026.10. The app also checks `state` and uses the system sign-in sheet, which returns the result only to the app that opened it.
+- The app uses PKCE, as the original design wanted. This plan first said that Home Assistant has none; that was true of the older release read for it. Release 2026.10.4 and its sign-in page support it, and the integration needs 2026.10. The app also checks `state`.
+- With an HTTPS address, the app uses the system sign-in sheet, which returns the result only to the app that opened it, and where the app cannot see what is typed. With HTTP it shows the page in a web view of its own that keeps nothing: iOS 27 warns that the sheet will stop opening HTTP pages, and most Home Assistants have no HTTPS at home.
+- `info` says Home Assistant's own ID, the one it announces on the network. Comparing addresses would not do: a typed `homeassistant.local` is announced as an IP address.
 - Store internal and external URLs from the start, even though only the LAN is in scope. Adding Nabu Casa then means choosing a URL, not changing the protocol. Provisioning is the exception: the phone has to be next to the Guard anyway.
 
 ### 7.2 Websocket commands

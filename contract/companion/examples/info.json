@@ -20,6 +20,7 @@
       "version": 1
     },
     "disarm": "yes",
+    "instance_id": "0123456789abcdef0123456789abcdef",
     "may": {
       "control": true,
       "manage": true,

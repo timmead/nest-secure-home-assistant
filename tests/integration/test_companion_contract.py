@@ -26,7 +26,7 @@ SCHEMA = yaml.safe_load((CONTRACT / "schema.yaml").read_text())
 SPEC = yaml.safe_load((CONTRACT / "commands.yaml").read_text())
 PIN, WRONG_PIN, ENTRY_KEY = "482915", "90817263", "AB12CD"
 JO_PIN = "739104"
-_VOLATILE = re.compile(r"(_utc|_at|_time|_ends|_report|_motion)$|^(id|at|job|revision|integration|app|version)$")
+_VOLATILE = re.compile(r"(_utc|_at|_time|_ends|_report|_motion)$|^(id|at|instance_id|job|revision|integration|app|version)$")
 
 
 def validate(name, value):
@@ -45,7 +45,7 @@ def normalise(value, key=""):
     if key == "id":
         return value  # Guard, Detect and user ids are the simulator's fixed ones
     # Real-looking values, so that a client can decode the examples.
-    return {"revision": "0123456789abcdef"}.get(
+    return {"revision": "0123456789abcdef", "instance_id": "0123456789abcdef0123456789abcdef"}.get(
         key, 1_800_000_000_000 if isinstance(value, int) and value > 10_000
         else "2027-01-15T08:00:00Z" if isinstance(value, str) and "T" in value
         else "0.0.0" if isinstance(value, str) else value)

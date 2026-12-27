@@ -46,9 +46,19 @@ jobs:
           echo "device=$device" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$device" -b
       - name: Walk through the demo
+        # Ends before the job does: GitHub keeps no log of a job that ran out of time.
+        timeout-minutes: 25
         run: |
+          uptime
           xcodebuild test-without-building -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
-            -destination "id=$device" -derivedDataPath ios/build/derived -parallel-testing-enabled NO
+            -destination "id=$device" -derivedDataPath ios/build/derived -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 240 -collect-test-diagnostics never
+      - name: What the machine was doing
+        if: failure() || cancelled()
+        run: |
+          uptime
+          top -l 2 -n 15 -o cpu -stats pid,command,cpu,mem | tail -28
 
   client:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

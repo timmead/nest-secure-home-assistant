@@ -7,8 +7,10 @@ For Home Assistant with the Secure Alarm Companion integration 0.3.1 or later. W
 | `App/` | Screens, and what needs an iPhone: Face ID, the sign-in sheet, finding Home Assistant |
 | `CompanionKit/Sources/CompanionAPI` | The [contract](../contract/companion/README.md) in Swift |
 | `CompanionKit/Sources/HAClient` | Sign-in, websocket, and the session in the Keychain |
-| `CompanionKit/Sources/AlarmCore` | What the alarm screen shows and does, and the demo alarm |
+| `CompanionKit/Sources/AlarmCore` | What the screens show and do, and the demo alarm |
 | `UITests/` | Walks through the app with the demo alarm, and signs in to a small fake Home Assistant |
+
+Administrators find *People and PINs* and *Alarm options* under *Settings*. Both need version 0.9.0 or later of the Home Assistant app.
 
 ## Build
 

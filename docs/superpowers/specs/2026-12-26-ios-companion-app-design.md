@@ -379,6 +379,8 @@ I5 matters most for Tags, because NFC is the chosen method. If it fails, bring f
 
 **Phase 2 so far** (2026-12-26, see [ios/README.md](../../../ios/README.md)): sign-in, the alarm screen with arm, disarm and panic, the demo, finding Home Assistant again after its address has changed, and recent activity. Still missing: spike I7 on a real iPhone, and a look at which arming events the real Guard reports, because the simulator's are made up.
 
+**Phases 4 and 5 so far** (2026-12-27): the phone has people, PINs, the right to disarm and the Guard's options, as the HA app does. They came before phase 3 because that needs the spikes on a reset Guard. Still missing: Detects (I3), Tags (I5) and the HA app's wizard.
+
 Operation comes before Provisioning because it exercises sign-in, the proxy, the contract and versioning against a Guard that already works. Those are the parts everything else sits on. Phases 2 and 3 can overlap after phase 1.
 
 Phase 1 is useful without the phone: it fixes removed PINs that keep working, and gives the HA page the API its wizard needs.

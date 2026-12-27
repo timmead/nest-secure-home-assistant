@@ -220,15 +220,25 @@ private struct PersonScreen: View {
         } header: {
             Text("PIN for the keypad")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                if let warning = Wording.warning(person.pin?.state) { Text(warning) }
-                if person.pin != nil, !person.active { Text("This person is deactivated in Home Assistant, so the PIN is off.") }
-                if let viewed = person.pin?.viewed, let at = try? Date(viewed.at, strategy: .iso8601) {
-                    let time = at.formatted(date: .abbreviated, time: .shortened)
-                    if let by = viewed.by { Text("Last shown \(time) to \(by).") } else { Text("Last shown \(time).") }
+            // Empty, it would still take up room, and VoiceOver would stop at it.
+            if !pinRemarks.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(pinRemarks, id: \.self) { Text(verbatim: $0) }
                 }
             }
         }
+    }
+
+    private var pinRemarks: [String] {
+        guard let pin = person.pin else { return [] }
+        var remarks: [LocalizedStringResource] = []
+        if let warning = Wording.warning(pin.state) { remarks.append(warning) }
+        if !person.active { remarks.append("This person is deactivated in Home Assistant, so the PIN is off.") }
+        if let viewed = pin.viewed, let at = try? Date(viewed.at, strategy: .iso8601) {
+            let time = at.formatted(date: .abbreviated, time: .shortened)
+            remarks.append(viewed.by.map { "Last shown \(time) to \($0)." } ?? "Last shown \(time).")
+        }
+        return remarks.map { String(localized: $0) }
     }
 
     private var rightSection: some View {

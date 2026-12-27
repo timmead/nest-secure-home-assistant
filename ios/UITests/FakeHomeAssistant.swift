@@ -23,6 +23,25 @@ final class FakeHomeAssistant: Sendable {
         return listener.port!.rawValue
     }
 
+    /// This machine's IPv4 address on the network, not the loopback one.
+    static var networkAddress: String? {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return nil }
+        defer { freeifaddrs(first) }
+        var next = first
+        while let one = next?.pointee {
+            next = one.ifa_next
+            guard let address = one.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
+                  one.ifa_flags & UInt32(IFF_LOOPBACK | IFF_POINTOPOINT) == 0, one.ifa_flags & UInt32(IFF_UP) != 0
+            else { continue }
+            var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &text, socklen_t(text.count), nil, 0,
+                              NI_NUMERICHOST) == 0 else { continue }
+            return String(decoding: text.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        }
+        return nil
+    }
+
     func stop() { listener.cancel() }
 
     private func read(_ connection: NWConnection, _ before: Data) {

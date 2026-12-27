@@ -2,7 +2,7 @@ import XCTest
 
 /// Signs in over plain HTTP, as at home.
 final class SignInTests: XCTestCase {
-    @MainActor private func open(_ port: UInt16) -> XCUIApplication {
+    @MainActor private func open(_ address: String) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-signedOut", "YES"]
@@ -11,7 +11,7 @@ final class SignInTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         for _ in 0..<4 where !field.isHittable { app.swipeUp() }
         field.tap()
-        field.typeText("localhost:\(port)\n")
+        field.typeText("\(address)\n")
         XCTAssertTrue(app.webViews.buttons["Log in"].waitForExistence(timeout: 20))
         return app
     }
@@ -20,7 +20,7 @@ final class SignInTests: XCTestCase {
         let server = try FakeHomeAssistant()
         let port = await server.start()
         defer { server.stop() }
-        let app = open(port)
+        let app = open("localhost:\(port)")
         app.webViews.buttons["Log in"].tap()
         // Signed in. This Home Assistant has no websocket, so there is no alarm.
         let leave = app.buttons["Use another Home Assistant"]
@@ -34,7 +34,13 @@ final class SignInTests: XCTestCase {
         let server = try FakeHomeAssistant()
         let port = await server.start()
         defer { server.stop() }
-        let app = open(port)
+        // iOS has its own rules for plain HTTP to a bare IP address, which many homes use.
+        let ip = try XCTUnwrap(FakeHomeAssistant.networkAddress)
+        let app = open("\(ip):\(port)")
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "sign-in"
+        picture.lifetime = .keepAlways
+        add(picture)
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.textFields["Address of Home Assistant"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2))

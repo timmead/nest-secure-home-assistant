@@ -139,7 +139,8 @@ def clear_gateway_leftovers(layout: Layout) -> None:
 
 
 _LISTS = {"users": USER_KEYS, "nfc_tokens": TAG_KEYS}
-_BRACKETS = str.maketrans("[]{}", "()()")
+# What the gateway's parser would take for its own. It does not know escapes, so none may be needed.
+_MARKS = str.maketrans({**dict(zip("[]{}\"\\", "()()'/")), **{chr(c): " " for c in range(32)}})
 
 
 def _plain(value: Any) -> Any:
@@ -147,7 +148,7 @@ def _plain(value: Any) -> Any:
         return {k: _plain(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_plain(v) for v in value]
-    return value.translate(_BRACKETS) if isinstance(value, str) else value
+    return value.translate(_MARKS) if isinstance(value, str) else value
 
 
 def for_gateway(settings: dict) -> dict:
@@ -155,7 +156,8 @@ def for_gateway(settings: dict) -> dict:
 
     It ends a list at the first unpaired "]" and an entry at the first "}", also inside a
     text. A user named "Ann ]" cost everyone after her their PIN, and the Guard accepted the
-    shorter list. So names it has no use for are left out, and room names lose their brackets.
+    shorter list. So names it has no use for are left out, and room names lose their brackets
+    and quotes.
     """
     out = dict(settings)
     for name, keys in _LISTS.items():
@@ -171,7 +173,7 @@ def write_gateway_file(layout: Layout, settings: dict, traits: Optional[str], ve
     doc = {"version": int(version),
            **({"sac_push_traits": traits} if traits is not None else {}),
            **{k: v for k, v in for_gateway(settings).items() if k not in ("version", "sac_push_traits")}}
-    _write_atomic(layout.gateway_settings_file, json.dumps(doc))
+    _write_atomic(layout.gateway_settings_file, json.dumps(doc, ensure_ascii=False))
 
 
 class GatewayPush:

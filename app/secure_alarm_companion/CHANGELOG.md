@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+- **The Guard's room is now its area in Home Assistant,** and the same goes for each Detect. Set it on the device's page in Home Assistant, on the app's page under *Rooms*, or in the iOS app: it is the same setting everywhere. This needs integration 0.4.0. *The Guard's room* is gone from *Guard options*.
+- The Guard and the Detects can only say the room names Nest recorded. An area with a similar name gets the one that fits: *Entry* is spoken as "Entryway" and *Ensuite* as "Bathroom". To choose it yourself, add a Nest name, such as *Den*, to the area's aliases in Home Assistant. An area with no fitting name, such as *Laundry*, is sent as text and is not spoken. That last part is not yet tested with a real Guard.
+- If you had already chosen the Guard's room, it becomes the Guard's area once, if there is an area of that name and the Guard has none yet.
+- Fixed: a room name with letters such as "é" or with a quotation mark would have reached a Detect garbled.
+- Fixed: the page showed version 0.8.0 since that version.
+
 ## 0.9.1
 
 - Fixed: the Guard's history named "Owner" for anyone it did not know, such as a person who has been removed. It now says "Unknown user". Entries from before this update keep the name they have.

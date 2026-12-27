@@ -1,0 +1,39 @@
+{
+  "schema": "Rooms",
+  "value": {
+    "areas": [
+      {
+        "id": "ensuite",
+        "name": "Ensuite",
+        "spoken": "Bathroom"
+      },
+      {
+        "id": "entryway",
+        "name": "Entryway",
+        "spoken": "Entryway"
+      },
+      {
+        "id": "laundry",
+        "name": "Laundry",
+        "spoken": null
+      }
+    ],
+    "devices": [
+      {
+        "area": null,
+        "id": "18b4300000000001",
+        "kind": "guard",
+        "name": "Nest Guard",
+        "pending": false
+      },
+      {
+        "area": "entryway",
+        "id": "18b4300000000002",
+        "kind": "detect",
+        "name": "Door Sensor",
+        "pending": false
+      }
+    ],
+    "known": true
+  }
+}

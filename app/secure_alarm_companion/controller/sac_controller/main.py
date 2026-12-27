@@ -35,6 +35,7 @@ from .options import DEFAULT_OPTIONS_FILE, load_options
 from .outbox import Outbox, make_gate
 from .paths import Layout
 from .people import People
+from .rooms import Rooms
 from .server import make_server
 from .settings_push import GatewayPush, safe_cleanup
 
@@ -151,7 +152,9 @@ def main() -> int:
     token = partial(read_token, layout.token_file)
     push = GatewayPush(layout, read_state=partial(_read_json, layout.state_file))
     hardware, jobs = Hardware(), Jobs(layout)
-    outbox = Outbox(layout, push, read_settings=partial(_read_json, layout.settings_file),
+    read_settings = partial(_read_json, layout.settings_file)
+    rooms = Rooms(layout, read_settings=read_settings)
+    outbox = Outbox(layout, push, read_settings=lambda: rooms.applied(read_settings()),
                     target=partial(ready_target, layout), hardware=hardware,
                     gate=make_gate(layout, push, GuardApi(GUARD_API_URL, token, timeout=3.0), hardware))
     people = People(layout, GuardApi(GUARD_API_URL, token), outbox,
@@ -163,7 +166,7 @@ def main() -> int:
         setup=FinishSetup(layout, GuardApi(GUARD_API_URL, token), jobs, hardware,
                           timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox),
         options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None),
-        people=people,
+        people=people, rooms=rooms,
         alarm=Alarm(GuardApi(GUARD_API_URL, token), people,
                     read_settings=partial(_read_json, layout.settings_file)))
     try:

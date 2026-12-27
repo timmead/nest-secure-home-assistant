@@ -64,10 +64,10 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
 
     public static func house(_ scene: Scene) -> Guard {
         let soon = Int64((Date().timeIntervalSince1970 + 24) * 1000)
-        var house = Guard(id: "18b4300000000001", name: "Hallway", mode: .disarmed, phase: .disarmed, detects: [
+        var house = Guard(id: "18b4300000000001", name: "Nest Guard", room: "Hallway", mode: .disarmed, phase: .disarmed, detects: [
             Detect(id: "18b4300000000002", name: "Front door", room: "Hallway", placement: .door, open: false),
             Detect(id: "18b4300000000003", name: "Kitchen window", room: "Kitchen", placement: .window, open: false),
-            Detect(id: "18b4300000000004", name: "Patio door", room: "Living room", placement: .door, open: true),
+            Detect(id: "18b4300000000004", name: "Patio door", room: "Lounge", placement: .door, open: true),
             Detect(id: "18b4300000000005", name: "Landing", room: "Upstairs", placement: .wall, open: nil,
                    battery: "low"),
         ])
@@ -104,7 +104,7 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
     public func info() -> Info { answer() }
 
     private func answer() -> Info {
-        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options"]),
+        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options", "rooms"]),
              versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
              disarm: right)
     }
@@ -182,6 +182,16 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
     public func remove(_ other: People.Other) async throws -> People { try await manage { $0.remove(other) } }
     public func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options {
         try await manage { try $0.set(values, revision) }
+    }
+
+    public func rooms() -> Rooms { household.rooms }
+    public func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms {
+        let rooms = try await manage { try $0.setArea(area, device) }
+        let name = rooms.areas.first { $0.id == area }?.name
+        if device == state.id { state.room = name }
+        if let index = state.detects.firstIndex(where: { $0.id == device }) { state.detects[index].room = name }
+        report()
+        return rooms
     }
 
     private func report() { stream?.yield(.event(Event(serverTime: Self.time(), guardian: .set(state)))) }

@@ -1,0 +1,34 @@
+# Send the Guard the name of its room when the room is none of Nest's.
+#
+# Upstream sends DeviceLocatedSettingsTrait only with one of Nest's room IDs, so a
+# room such as "Laundry" was not sent at all. This patch also sends it with the
+# name alone (tag 5), without the ID (tag 2) and the spoken name (tag 6), as the
+# gateway already does for a Detect. How the real Guard takes that is not yet known.
+diff --git a/owner-service/wyse_owner_service_v2.cpp b/owner-service/wyse_owner_service_v2.cpp
+index b4e28dd..39db0e4 100644
+--- a/owner-service/wyse_owner_service_v2.cpp
++++ b/owner-service/wyse_owner_service_v2.cpp
+@@ -2587,7 +2587,8 @@ static WEAVE_ERROR BuildServiceSettingsNotification(PacketBuffer *buf, uint64_t
+         traitCountOut++;
+     }
+ 
+-    if (cfg.whereAnnotationId >= 0 && PushTraitAllowed(cfg, 0x235a2103U))
++    // Without one of Nest's rooms, the name alone: the Guard then has no spoken name for it.
++    if ((cfg.whereAnnotationId >= 0 || !cfg.guardRoom.empty()) && PushTraitAllowed(cfg, 0x235a2103U))
+     {
+         // 0x235a2103 DeviceLocatedSettingsTrait
+         TLVType elContainer = kTLVType_NotSpecified;
+@@ -2597,8 +2598,11 @@ static WEAVE_ERROR BuildServiceSettingsNotification(PacketBuffer *buf, uint64_t
+         LittleEndian::Put64(whereRid + 2, static_cast<uint64_t>(cfg.whereAnnotationId));
+         err = BeginServiceDataElement(writer, 0x235a2103U, guardNodeId, dataVer, elContainer, dataContainer);
+         SuccessOrExit(err);
+-        err = writer.PutBytes(ContextTag(2), whereRid, sizeof(whereRid));
+-        SuccessOrExit(err);
++        if (cfg.whereAnnotationId >= 0)
++        {
++            err = writer.PutBytes(ContextTag(2), whereRid, sizeof(whereRid));
++            SuccessOrExit(err);
++        }
+         if (!cfg.guardRoom.empty())
+         {
+             err = writer.PutString(ContextTag(5), cfg.guardRoom.c_str());

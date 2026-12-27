@@ -43,6 +43,7 @@ final class Reporter {
             if case .setup(let step) = store.screen { state["screen"] = "setup(\(step))" }
             state["mode"] = store.guardian?.mode?.rawValue
             state["phase"] = store.guardian?.phase?.rawValue
+            state["rooms"] = store.guardian.map { "\($0.room ?? "-"), \($0.detects.map { $0.room ?? "-" })" }
             state["notice"] = store.notice.map { "\($0)" }
             state["pin"] = store.pinRequest.map { $0.problem?.rawValue ?? "asked" }
             state["pending"] = store.pending.map { "\($0)" }
@@ -59,6 +60,7 @@ let alarm = HomeAssistantAlarm(session: session, http: http)
 let store = AlarmStore(service: alarm)
 let people = PeopleStore(service: alarm)
 let options = OptionsStore(service: alarm)
+let rooms = RoomsStore(service: alarm)
 let reporter = Reporter(store: store)
 Task { await store.run() }
 Task { await reporter.watch() }
@@ -104,6 +106,12 @@ for await line in commands {
         await options.load()
         let problem = await options.set(words[1], .number(Int(words[2])!))
         say("option", ["problem": problem.map { "\($0)" } ?? "none", "value": "\(options.value(words[1])!)"])
+    case "room":  // room <number of the device> <area or ->
+        await rooms.load()
+        guard let device = rooms.rooms?.devices[Int(words[1])!] else { break }
+        let problem = await rooms.set(words[2] == "-" ? nil : words[2], of: device)
+        say("room", ["problem": problem.map { "\($0)" } ?? "none",
+                     "spoken": rooms.rooms.flatMap { rooms.area(of: $0.devices[Int(words[1])!])?.spoken } ?? "none"])
     case "revoke": await revoke(session, http: http)
     default: say("unknown_command")
     }

@@ -79,6 +79,23 @@ final class ManagementTests: XCTestCase {
         wait(for: [expectation(for: always, evaluatedWith: cleaner)], timeout: 5)
     }
 
+    @MainActor func testChangingARoom() throws {
+        let app = open("Rooms")
+        let door = app.buttons["room.Front door"]
+        XCTAssertTrue(door.waitForExistence(timeout: 5))
+        XCTAssertTrue(door.label.contains("Hallway") || "\(door.value ?? "")".contains("Hallway"), door.debugDescription)
+        try audit(app)
+        door.tap()
+        app.buttons["Ensuite"].tap()
+        let changed = NSPredicate(format: "label CONTAINS 'Bathroom'")
+        wait(for: [expectation(for: changed, evaluatedWith: door)], timeout: 5)
+        keepPicture(app, "rooms")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["Ensuite"].waitForExistence(timeout: 5) || app.otherElements.matching(
+            NSPredicate(format: "label CONTAINS 'Ensuite'")).firstMatch.exists)
+    }
+
     @MainActor func testChangingAnOption() throws {
         let app = open("Alarm options")
         let glass = app.switches["option.away_glass_break_enabled"]
@@ -109,5 +126,8 @@ final class ManagementTests: XCTestCase {
         app = open("Alarm options", textSize: size)
         XCTAssertTrue(app.buttons["option.exit_allowance_sec"].waitForExistence(timeout: 5))
         keepPicture(app, "large-options")
+        app = open("Rooms", textSize: size)
+        XCTAssertTrue(app.buttons["room.Front door"].waitForExistence(timeout: 5))
+        keepPicture(app, "large-rooms")
     }
 }

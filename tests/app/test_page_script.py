@@ -628,10 +628,10 @@ def test_the_options_panel(tmp_path):
 const fields = { exit_allowance_sec: { type: "choice", choices: [0, 30, 60] },
   microphone_enabled: { type: "boolean" },
   home_glass_break_enabled: { type: "boolean", requires: "microphone_enabled" },
-  where_id: { type: "choice", choices: [0, 1], labels: { 0: "Entryway", 1: "Basement" } },
+  prealarm_home_sec: { type: "choice", choices: [0, 15] },
   from_a_newer_app: { type: "boolean" } };
 const options = (revision, values) => ({ revision, fields, values: { exit_allowance_sec: 60,
-  microphone_enabled: true, home_glass_break_enabled: true, where_id: null, from_a_newer_app: true, ...values } });
+  microphone_enabled: true, home_glass_break_enabled: true, prealarm_home_sec: null, from_a_newer_app: true, ...values } });
 const input = (name) => optionInputs.get(name);
 run(async () => {
   server.answers["options/get"] = { error: { code: "not_ready", message: "Finish setup first" } };
@@ -641,7 +641,7 @@ run(async () => {
   await loadOptions();
   assert.strictEqual(elements.options.hidden, false);
   assert.deepStrictEqual(input("exit_allowance_sec").children.map((o) => o.textContent), ["none", "30 seconds", "1 min"]);
-  assert.strictEqual(input("where_id").value, "");
+  assert.strictEqual(input("prealarm_home_sec").value, "");
   await saveOptions();
   assert.strictEqual(text("optionresult"), "Nothing was changed.");
   // switching the microphone off takes the glass sensing with it
@@ -657,10 +657,52 @@ run(async () => {
     values: { microphone_enabled: false, home_glass_break_enabled: false } }]]);
   assert.strictEqual(text("optionresult"), "Changed in the meantime");
   assert.strictEqual(input("exit_allowance_sec").value, "30");  // now shows what is saved
-  input("where_id").value = "1";
+  input("prealarm_home_sec").value = "15";
   server.answers["options/set"] = ({ values }) => options("r3", { exit_allowance_sec: 30, ...values });
   await saveOptions();
-  assert.strictEqual(input("where_id").value, "1");
+  assert.strictEqual(input("prealarm_home_sec").value, "15");
   assert.strictEqual(elements.optionsave.disabled, false);
+});
+""")
+
+
+def test_the_rooms_panel(tmp_path):
+    in_stub_browser(tmp_path, PANELS + """
+const areas = [{ id: "ens", name: "Ensuite", spoken: "Bathroom" }, { id: "hall", name: "Hallway", spoken: "Hallway" },
+               { id: "util", name: "<b>Utility</b>", spoken: null }];
+const device = (id, area, pending = false) => ({ id, name: "Device " + id, kind: "detect", area, pending });
+const list = (...devices) => ({ known: true, areas, devices });
+const choice = (i) => elements.roomlist.children[i].children[0].children[1];
+const says = (i) => elements.roomlist.children[i].children[2].textContent;
+run(async () => {
+  server.answers["rooms/list"] = { known: false, areas: [], devices: [] };
+  await loadRooms();
+  assert.match(elements.roomlist.children[0].textContent, /needs version 0\\.4\\.0/);
+  server.answers["rooms/list"] = list(device("a", "ens"), device("b", "hall"), device("c", "util"), device("d", null));
+  await loadRooms();
+  assert.strictEqual(elements.rooms.hidden, false);
+  assert.deepStrictEqual([0, 1, 2, 3].map(says),
+    ['Spoken as "Bathroom".', "", "No Nest name fits, so this name is not spoken.", ""]);
+  assert.deepStrictEqual([0, 3].map((i) => choice(i).value), ["ens", ""]);
+  assert.deepStrictEqual(choice(0).children.map((o) => o.textContent), ["No area", "Ensuite", "Hallway", "<b>Utility</b>"]);
+  const before = elements.roomlist.children;
+  await loadRooms();
+  assert.strictEqual(elements.roomlist.children, before);
+
+  let sent;
+  server.answers["rooms/set"] = (params) => { sent = params; return list(device("a", "hall", true)); };
+  choice(0).value = "hall";
+  choice(0).listeners.change();
+  await settle();
+  assert.deepStrictEqual(sent, { device: "a", area: "hall" });
+  assert.strictEqual(says(0), "Waiting for Home Assistant.");
+
+  // a refusal shows what is saved
+  server.answers["rooms/set"] = { error: { code: "not_found", message: "There is no such area" } };
+  choice(0).value = "util";
+  choice(0).listeners.change();
+  await settle();
+  assert.strictEqual(text("roomresult"), "There is no such area");
+  assert.strictEqual(choice(0).value, "ens");
 });
 """)

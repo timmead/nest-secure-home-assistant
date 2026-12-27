@@ -96,6 +96,7 @@ class AppSimulator:
         from sac_controller.options import Options
         from sac_controller.outbox import Outbox, make_gate
         from sac_controller.people import People
+        from sac_controller.rooms import Rooms
         from sac_controller.server import make_server
         from sac_controller.settings_push import GatewayPush
 
@@ -122,7 +123,9 @@ class AppSimulator:
         hardware, jobs = Hardware(), Jobs(layout)
         quick = lambda seconds: time.sleep(min(seconds, 0.05))  # noqa: E731
         push = GatewayPush(layout, read_state=partial(_read_json, layout.state_file), sleep=quick)
-        outbox = Outbox(layout, push, read_settings=partial(_read_json, layout.settings_file),
+        read_settings = partial(_read_json, layout.settings_file)
+        rooms = Rooms(layout, read_settings=read_settings)
+        outbox = Outbox(layout, push, read_settings=lambda: rooms.applied(read_settings()),
                         target=partial(ready_target, layout), hardware=hardware,
                         mono=lambda: time.monotonic() * 20, sleep=quick,  # its waits, 20 times faster
                         gate=make_gate(layout, push, api, hardware))
@@ -133,7 +136,7 @@ class AppSimulator:
             enrolment=Enrolment(layout, jobs, hardware, run_child=self._enrol_child),
             setup=FinishSetup(layout, api, jobs, hardware, timezone=lambda: "UTC", outbox=outbox, sleep=quick),
             options=GuardOptions(api, ready=lambda: ready_target(layout) is not None),
-            people=self._people,
+            people=self._people, rooms=rooms,
             alarm=Alarm(api, self._people, read_settings=partial(_read_json, layout.settings_file)))
         self._server = make_server(
             self._controller, host="127.0.0.1", port=self._ports[1], token_reader=lambda: self.token,

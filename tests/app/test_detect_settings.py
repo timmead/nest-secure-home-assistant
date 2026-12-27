@@ -108,3 +108,4 @@ def test_brackets_in_names_do_not_cut_the_lists():
     assert "Ann" not in text and sent["users"] == [{"user_id": "a", "pin": "1"}]
     assert sent["detects"][0]["where_label"] == "Den (back) (1)"
     assert text.count("[") == text.count("]") == 2 and sent["guard_room"] == "x)"
+    assert for_gateway({"guard_room": 'Ann\'s "Den" \\ 5\n'}) == {"guard_room": "Ann's 'Den' / 5 "}

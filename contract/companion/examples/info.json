@@ -13,7 +13,8 @@
       "setup",
       "options",
       "settings",
-      "people"
+      "people",
+      "rooms"
     ],
     "contract": {
       "oldest": 1,

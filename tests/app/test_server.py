@@ -90,7 +90,7 @@ def provisioner(controller):
             return None
 
     return Commands(controller=controller, enrolment=Rest(), setup=Rest(), jobs=NoJobs(), outbox=Rest(),
-                    options=Rest(), people=mock.Mock(), alarm=mock.Mock())
+                    options=Rest(), people=mock.Mock(), rooms=mock.Mock(), alarm=mock.Mock())
 
 
 PROVISION = "/controller/v2/commands/setup/provision"
@@ -252,11 +252,12 @@ def test_a_command_knows_who_asks(serve):
         assert fake.caller == caller
 
 
-def test_only_the_list_of_people_may_be_long(serve):
-    base = serve(ingress=True, commands=FakeCommands()) + "/controller/v2/commands/people/"
+def test_only_lists_from_the_integration_may_be_long(serve):
+    base = serve(ingress=True, commands=FakeCommands()) + "/controller/v2/commands/"
     long = b'{"x": "' + b"x" * 50_000 + b'"}'
-    assert call(base + "sync", "POST", raw=long)[0] == 200
-    assert call(base + "set", "POST", raw=long)[0] == 413
+    for part in ("people", "rooms"):
+        assert call(f"{base}{part}/sync", "POST", raw=long)[0] == 200
+        assert call(f"{base}{part}/set", "POST", raw=long)[0] == 413
 
 
 @pytest.mark.parametrize("path", ["provision", "enrol", "setup", "settings", "settings/retry"])

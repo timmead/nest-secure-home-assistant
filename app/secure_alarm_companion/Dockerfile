@@ -64,7 +64,9 @@ RUN cd /build && git apply /build/sac-patches/0001-listen-address.patch \
 # 3f. Record the Guard's LAN address (peer of its tunnel) to $SAC_GUARD_ADDR_FILE on TunOpen.
     && git apply /build/sac-patches/0006-guard-address.patch \
 # 3g. Settings for Detects from a file of their own ($SAC_DETECT_SETTINGS_PATH), with the outcome per Detect.
-    && git apply /build/sac-patches/0007-detect-settings.patch
+    && git apply /build/sac-patches/0007-detect-settings.patch \
+# 3h. A room for the Guard without one of Nest's IDs: its name only.
+    && git apply /build/sac-patches/0008-guard-room-name.patch
 
 # 4. Configure and build.
 RUN mkdir -p /build/openweave-build && cd /build/openweave-build \

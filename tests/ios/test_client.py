@@ -14,6 +14,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import ensure_auth_manager_loaded
 
 from homeassistant import auth
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from tests.integration.conftest import make_entry
@@ -215,6 +216,31 @@ async def test_managing_people_and_options(hass, entry, web):
 
         assert await ask("option exit_allowance_sec 30", "option") == {
             "what": "option", "problem": "none", "value": "number(30)"}
+
+
+async def test_a_room(hass, entry, web):
+    await user(hass, admin=True)
+    areas, devices = ar.async_get(hass), dr.async_get(hass)
+    areas.async_create("Ensuite")
+    areas.async_create("Laundry")
+    async with signed_in(web) as client:
+        await client.until(connection="live")
+
+        async def ask(line: str) -> dict:
+            await client.write(line)
+            return await client.saying("room")
+
+        async with asyncio.timeout(20):  # until the integration has sent the areas
+            while (answer := await ask("room 0 ensuite"))["problem"] != "none":
+                await asyncio.sleep(0.05)
+        assert answer["spoken"] == "Bathroom"
+        await client.until(rooms='Ensuite, ["Entryway"]')
+        guard = next(d for d in dr.async_entries_for_config_entry(devices, entry.entry_id) if d.name == "Nest Guard")
+        assert guard.area_id == "ensuite"
+        assert (await ask("room 1 laundry"))["spoken"] == "none"
+        await client.until(rooms='Ensuite, ["Laundry"]')
+        devices.async_update_device(guard.id, area_id=None)  # as on its page in Home Assistant
+        await client.until(rooms='-, ["Laundry"]')
 
 
 async def test_a_lost_app_is_not_a_current_state(hass, entry, web, app_sim):  # noqa: F811

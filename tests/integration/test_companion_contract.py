@@ -17,6 +17,7 @@ import yaml
 
 from custom_components.secure_alarm_companion.websocket import ADMIN, COMMANDS, FORWARDED
 from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
+from homeassistant.helpers import area_registry as ar
 
 from .conftest import OWNER_PIN, make_entry
 
@@ -127,7 +128,7 @@ def test_the_commands_are_the_same_everywhere():
     class Anything:
         def __getattr__(self, name):
             return None
-    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "alarm")}
+    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "alarm")}
     table = {name: c for name, c in Commands(**parts).table.items() if not c.internal}
     assert set(table) == set(FORWARDED)
     for name, command in table.items():
@@ -263,6 +264,28 @@ async def test_people(hass, hass_admin_user, client, app_sim, caplog):
     assert len((await client.call("people/suggest_pin"))["pin"]) == 6
     await hass.auth.async_remove_user(jo)
     await until_people(client, lambda p: "Jo" not in str(p))
+    examples.check()
+
+
+async def test_rooms(hass, client, app_sim):
+    areas = ar.async_get(hass)
+    areas.async_create("Ensuite")
+    areas.async_create("Laundry")
+    await client.call("subscribe")
+    for _ in range(100):
+        listed = await client.call("rooms/list")
+        if listed["known"] and len(listed["devices"]) == 2 and len(listed["areas"]) >= 2:
+            break
+        await asyncio.sleep(0.1)
+    examples = Examples()
+    examples.take("rooms", "Rooms", listed)
+    guard = listed["devices"][0]
+    assert guard["kind"] == "guard"
+    changed = await client.call("rooms/set", {"device": guard["id"], "area": "ensuite"})
+    assert changed["devices"][0]["area"] == "ensuite"
+    await client.until(lambda s: s["guard"] and s["guard"]["room"] == "Ensuite")
+    assert (await client.call("rooms/set", {"device": guard["id"], "area": "nowhere"}))["code"] == "not_found"
+    assert (await client.call("rooms/sync", {}))["code"] == "unknown_command"
     examples.check()
 
 

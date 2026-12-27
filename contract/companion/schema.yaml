@@ -147,6 +147,42 @@ $defs:
     description: >-
       active and off are confirmed by the Guard. changing: the old PIN may still work.
       not_yet_active: the new one does not work yet.
+  RoomParams:
+    type: object
+    required: [device, area]
+    additionalProperties: false
+    properties:
+      device: {type: string}
+      area: {type: string, description: The id of an area. Empty takes the device out of any.}
+  Rooms:
+    description: >-
+      Home Assistant's areas, and the one each device is in. Add and rename them there. rooms/set
+      changes the device in Home Assistant itself.
+    type: object
+    required: [known, areas, devices]
+    properties:
+      known: {type: boolean, description: "False until the integration has sent the first list."}
+      areas:
+        type: array
+        items:
+          type: object
+          required: [id, name, spoken]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            spoken: {type: [string, "null"], description: "What the Guard and the Detects say for it. Null: nothing."}
+      devices:
+        type: array
+        description: The Guard first.
+        items:
+          type: object
+          required: [id, name, kind, area, pending]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            kind: {enum: [guard, detect]}
+            area: {type: [string, "null"], description: The id of an area.}
+            pending: {type: boolean, description: "True: asked for, and not yet so in Home Assistant."}
   People:
     type: object
     required: [known, people, others, removing]
@@ -215,7 +251,7 @@ $defs:
       capabilities:
         type: array
         items: {type: string}
-        description: "What can be done now: alarm, activity, setup, options, settings, people. Ask this, not the versions."
+        description: "What can be done now: alarm, activity, setup, options, settings, people, rooms. Ask this, not the versions."
       versions:
         type: object
         required: [integration, app]
@@ -262,6 +298,7 @@ $defs:
     properties:
       id: {type: string}
       name: {type: string}
+      room: {type: [string, "null"], description: The area of its device in Home Assistant. Missing before integration 0.4.0.}
       online: {type: boolean}
       stale: {type: boolean, description: "True: Home Assistant has lost the app, so this may be out of date."}
       last_report: {type: [string, "null"]}
@@ -289,7 +326,7 @@ $defs:
     properties:
       id: {type: string}
       name: {type: string}
-      room: {type: [string, "null"]}
+      room: {type: [string, "null"], description: The area of its device in Home Assistant.}
       placement: {enum: [door, window, wall, object, null]}
       online: {type: boolean}
       open: {type: [boolean, "null"], description: Null on a wall or when not known.}

@@ -44,14 +44,14 @@ class Provisioning:
     advertise_host: str
 
 
-def write_private_json(path: Path, data: dict) -> None:
+def write_private_json(path: Path, data: dict, *, ensure_ascii: bool = True) -> None:
     """Atomically write JSON readable only by the owner."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.unlink(missing_ok=True)  # a stale file would keep its old mode
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
+        json.dump(data, fh, indent=2, ensure_ascii=ensure_ascii)
         fh.write("\n")
         fh.flush()
         os.fsync(fh.fileno())

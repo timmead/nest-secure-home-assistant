@@ -19,7 +19,7 @@ private final class FakeManagement: AlarmManagement {
     private func answer<Answer: Sendable>(_ name: String, _ body: @Sendable (inout DemoHousehold) throws -> Answer) async throws -> Answer {
         let result: Result<Answer, any Error> = state.withLock { state in
             state.log.append(name)
-            if name != "people", name != "options", let failure = state.failure { return .failure(failure) }
+            if !["people", "options", "rooms"].contains(name), let failure = state.failure { return .failure(failure) }
             return Result { try body(&state.household) }
         }
         if let gate = state.withLock({ $0.gates[name] }) { for await _ in gate { break } }
@@ -41,6 +41,10 @@ private final class FakeManagement: AlarmManagement {
     func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options {
         let names = values.keys.sorted().joined(separator: ",")
         return try await answer("set \(names)") { try $0.set(values, revision) }
+    }
+    func rooms() async throws -> Rooms { try await answer("rooms") { $0.rooms } }
+    func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms {
+        try await answer("room") { try $0.setArea(area, device) }
     }
     func retryDelivery() async throws { try await answer("retry") { _ in } }
 }
@@ -197,6 +201,49 @@ extension PeopleStore {
         #expect(store.value("away_glass_break_enabled") == .flag(false))
     }
 
+    @Test func aRoomLooksSavedAtOnceAndGoesBackIfItIsNot() async throws {
+        let service = FakeManagement()
+        let store = RoomsStore(service: service)
+        await store.load()
+        let door = try #require(store.rooms?.devices.first { $0.name == "Front door" })
+        #expect(store.area(of: door)?.name == "Hallway")
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        service.state.withLock { $0.gates["room"] = gate; $0.failure = CommandError(code: .init(rawValue: "failed")) }
+        let saving = Task { await store.set("ensuite", of: door) }
+        while !store.isBusy { await Task.yield() }
+        #expect(store.area(of: door)?.spoken == "Bathroom")
+        open.yield()
+        #expect(await saving.value == .refused(.init(rawValue: "failed")))
+        #expect(store.area(of: door)?.name == "Hallway")
+
+        service.state.withLock { $0.failure = nil; $0.gates = [:] }
+        #expect(await store.set(nil, of: door) == nil)
+        #expect(store.rooms?.devices.first { $0.id == door.id }?.area == nil)
+    }
+
+    @Test func aRoomThatIsGoneIsReadAgain() async throws {
+        let service = FakeManagement()
+        let store = RoomsStore(service: service)
+        await store.load()
+        let door = try #require(store.rooms?.devices.first)
+        #expect(await store.set("cellar", of: door) == .refused(.notFound))
+        #expect(service.log == ["rooms", "room", "rooms"])
+    }
+
+    @Test func theDemoShowsTheNewRoomOfASensor() async throws {
+        let demo = DemoAlarm(answersAfter: .zero)
+        let before = DemoAlarm.house(.disarmed)
+        for await update in await demo.updates() {
+            guard case .event(let event) = update, case .set(let house?) = event.guardian else { continue }
+            if house.detects[0].room == before.detects[0].room {
+                _ = try await demo.setArea("ensuite", of: before.detects[0].id)
+            } else {
+                #expect(house.detects[0].room == "Ensuite")
+                break
+            }
+        }
+    }
+
     @Test func deliveryIsOnlyMentionedWhenItNeedsAttention() {
         func delivery(_ name: String, _ state: Delivery.State, _ reason: Delivery.Reason? = nil,
                       pins: Delivery.Pins = .init()) -> Delivery {
@@ -208,6 +255,9 @@ extension PeopleStore {
         #expect(delivery("motion", .refused).optionsConcern == .refused)
         #expect(delivery("motion", .refused).peopleConcern == nil)
         #expect(delivery("detects", .refused).optionsConcern == nil)
+        #expect(delivery("location", .refused).optionsConcern == nil)
+        #expect(delivery("location", .refused).roomsConcern == .refused)
+        #expect(delivery("location", .sending).roomsConcern == nil)
         #expect(delivery("passcodes", .pending, .guardOffline).peopleConcern == .guardOffline)
         #expect(delivery("passcodes", .pending, pins: .init(overdue: true)).peopleConcern == .late)
     }

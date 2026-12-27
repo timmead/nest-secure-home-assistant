@@ -120,7 +120,7 @@ enum Wording {
             switch code {
             case .pinNotUnique: "This PIN cannot be used. Choose another one."
             case .conflict: "This was changed somewhere else in the meantime. Check it and change it again."
-            case .notFound: "This person or PIN no longer exists."
+            case .notFound: "This no longer exists in Home Assistant."
             case .notAllowed, .unauthorized: "Only an administrator of Home Assistant can do this."
             case .appUnreachable: "Home Assistant cannot reach the Secure Alarm Companion app."
             case .appTooOld: "Update the Secure Alarm Companion app in Home Assistant."
@@ -146,6 +146,12 @@ enum Wording {
         case .guardOffline: "The Guard is offline. Changes reach it when it is back."
         case .armed: "Changes reach the Guard once the alarm is off."
         }
+    }
+
+    /// What the Guard calls a room, where that is not its name.
+    static func spoken(_ area: Rooms.Area?) -> LocalizedStringResource? {
+        guard let area, area.spoken != area.name else { return nil }
+        return area.spoken.map { "Spoken as “\($0)”" } ?? "Not spoken"
     }
 
     /// Nothing when all is well.

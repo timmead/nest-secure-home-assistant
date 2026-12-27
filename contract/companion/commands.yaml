@@ -29,3 +29,5 @@ people/view_pin:     {who: manage, from: app, since: 1, params: PersonIdParams, 
 people/suggest_pin:  {who: manage, from: app, since: 1, params: NoParams, result: Pin}
 people/connect:      {who: manage, from: app, since: 1, params: ConnectParams, result: People}
 people/remove_other: {who: manage, from: app, since: 1, params: GuardUserParams, result: People}
+rooms/list:          {who: manage, from: app, since: 1, params: NoParams, result: Rooms}
+rooms/set:           {who: manage, from: app, since: 1, params: RoomParams, result: Rooms}

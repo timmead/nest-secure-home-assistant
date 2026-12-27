@@ -37,9 +37,15 @@ extension Delivery {
         return waiting(groups.filter { $0.name == "passcodes" })
     }
 
+    /// The Guard's and the Detects' rooms go to the Guard together.
+    public var roomsConcern: DeliveryConcern? {
+        let own = groups.filter { $0.name == "location" }
+        return own.contains { $0.state == .refused } ? .refused : waiting(own)
+    }
+
     /// Only for the groups that hold the Guard's own options: Detects have their own settings.
     public var optionsConcern: DeliveryConcern? {
-        let own = groups.filter { ["arm_settings", "alarm_settings", "motion", "intrusion", "security_030c", "location"].contains($0.name) }
+        let own = groups.filter { ["arm_settings", "alarm_settings", "motion", "intrusion", "security_030c"].contains($0.name) }
         return own.contains { $0.state == .refused } ? .refused : waiting(own)
     }
 }
@@ -227,6 +233,63 @@ public final class OptionsStore {
         defer { saving = [:] }
         do {
             self.options = try await service.setOptions(values, revision: options.revision)
+            return nil
+        } catch {
+            let problem = ManagementProblem(error)
+            if problem.isOutOfDate { await read() }
+            return problem
+        }
+    }
+
+    public func retryDelivery() async -> ManagementProblem? {
+        do { try await service.retryDelivery() } catch { return ManagementProblem(error) }
+        return nil
+    }
+}
+
+/// Which room the Guard and the Detects are in. Each change is saved at once.
+@MainActor @Observable
+public final class RoomsStore {
+    public private(set) var rooms: Rooms?
+    /// Only while there is nothing to show.
+    public private(set) var problem: ManagementProblem?
+    /// On its way to Home Assistant, and shown as if it were saved.
+    private var saving: Rooms.Device?
+
+    @ObservationIgnored private let service: any AlarmManagement
+
+    public init(service: any AlarmManagement) { self.service = service }
+
+    public var isBusy: Bool { saving != nil }
+
+    public func load() async {
+        guard !isBusy else { return }
+        await read()
+    }
+
+    private func read() async {
+        do {
+            let before = rooms
+            let new = try await service.rooms()
+            guard before == rooms else { return }  // saved in the meantime
+            (rooms, problem) = (new, nil)
+        } catch {
+            if rooms == nil, !Task.isCancelled { problem = ManagementProblem(error) }
+        }
+    }
+
+    public func area(of device: Rooms.Device) -> Rooms.Area? {
+        let id = saving?.id == device.id ? saving?.area : device.area
+        return rooms?.areas.first { $0.id == id }
+    }
+
+    /// Why it was not saved, or nil.
+    public func set(_ area: Rooms.Area.ID?, of device: Rooms.Device) async -> ManagementProblem? {
+        guard !isBusy, area != device.area else { return nil }
+        saving = Rooms.Device(id: device.id, name: device.name, area: area)
+        defer { saving = nil }
+        do {
+            rooms = try await service.setArea(area, of: device.id)
             return nil
         } catch {
             let problem = ManagementProblem(error)

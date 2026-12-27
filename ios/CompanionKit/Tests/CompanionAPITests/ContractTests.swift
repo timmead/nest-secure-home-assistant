@@ -30,6 +30,7 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
         case "Activity": _ = try example(name, as: Activity.self)
         case "People": _ = try example(name, as: People.self)
         case "Options": _ = try example(name, as: Options.self)
+        case "Rooms": _ = try example(name, as: Rooms.self)
         case "Settings": _ = try example(name, as: Delivery.self)
         case "Outcome": _ = try example(name, as: Outcome.self)
         case "Error": _ = try example(name, as: CommandError.self)
@@ -69,11 +70,17 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
     let options: Options = try example("options.json")
     #expect(options.values["exit_allowance_sec"] == .number(60))
     #expect(options.values["microphone_enabled"] == .flag(true))
-    #expect(options.values["where_id"] == .notChosen)
     #expect(options.fields["exit_allowance_sec"]?.choices?.prefix(2) == [.number(0), .number(10)])
-    #expect(options.fields["where_id"]?.labels?["10"] == "Kitchen")
     #expect(options.fields["home_glass_break_enabled"]?.requires == "microphone_enabled")
+    #expect(try decode(#"{"a": null}"#, as: [String: OptionValue].self) == ["a": .notChosen])
     #expect(try decode(#"{"a": "text", "b": [1]}"#, as: [String: OptionValue].self) == ["a": .other, "b": .other])
+}
+
+@Test func roomsAreReadCompletely() throws {
+    let rooms: Rooms = try example("rooms.json")
+    #expect(rooms.known && rooms.devices.map(\.name) == ["Nest Guard", "Door Sensor"])
+    #expect(rooms.devices.map(\.area) == [nil, "entryway"])
+    #expect(rooms.areas.map(\.spoken) == ["Bathroom", "Entryway", nil])
 }
 
 @Test func onlyWhatChangesIsSent() throws {
@@ -110,4 +117,13 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
     #expect(ContractRange(version: 3, oldest: 1).fit == .fits)
     #expect(ContractRange(version: 3, oldest: 2).fit == .thisAppTooOld)
     #expect(ContractRange(version: 0, oldest: 0).fit == .integrationTooOld)
+}
+
+@Test func theGuardsRoomIsRead() throws {
+    func room(_ json: String) throws -> String? {
+        let house: Guard = try decode(#"{"id": "1", "name": "Guard", \#(json) "online": true, "stale": false, "pin_to_arm": false, "tampered": false, "power": {"mains": true}, "problems": [], "detects": []}"#)
+        return house.room
+    }
+    #expect(try room(#""room": "Ensuite","#) == "Ensuite")
+    #expect(try room("") == nil)  // before integration 0.4.0
 }

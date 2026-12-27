@@ -3,7 +3,7 @@ import Foundation
 
 /// An alarm without a Home Assistant, for previews, screenshots and trying the app out.
 /// Its PIN is 1234.
-public actor DemoAlarm: AlarmService {
+public actor DemoAlarm: AlarmService, AlarmManagement {
     public static let pin = "1234"
 
     public enum Scene: String, CaseIterable, Sendable {
@@ -21,6 +21,7 @@ public actor DemoAlarm: AlarmService {
     private let answersAfter: Duration
     private let scene: Scene
     private var state: Guard
+    private var household = DemoHousehold()
     private var past: [ActivityEntry]
     private var stream: AsyncStream<ServiceUpdate>.Continuation?
     private var countdown: Task<Void, Never>?
@@ -92,7 +93,8 @@ public actor DemoAlarm: AlarmService {
         self.stream = stream
         stream.yield(.connected(answer()))
         stream.yield(.event(Event(serverTime: Self.time(), guardian: .set(scene == .setup ? nil : state),
-                                  app: .set(AppState(setupStep: scene == .setup ? .provision : .done)))))
+                                  app: .set(AppState(setupStep: scene == .setup ? .provision : .done)),
+                                  delivery: .set(household.delivery))))
         if scene == .lost { stream.yield(.interrupted(.unreachable)) }
         return updates
     }
@@ -102,7 +104,8 @@ public actor DemoAlarm: AlarmService {
     public func info() -> Info { answer() }
 
     private func answer() -> Info {
-        Info(capabilities: ["alarm", "activity"], versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
+        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options"]),
+             versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
              disarm: right)
     }
 
@@ -142,6 +145,43 @@ public actor DemoAlarm: AlarmService {
         note(.panic)
         report()
         return Outcome(.confirmed)
+    }
+
+    // MARK: Management
+
+    private func manage<Answer>(_ body: (inout DemoHousehold) throws -> Answer) async throws -> Answer {
+        try? await Task.sleep(for: answersAfter)
+        let answer = try body(&household)
+        reportDelivery()
+        if !household.isDelivered {
+            Task {
+                try? await Task.sleep(for: answersAfter * 5)
+                household.deliver()
+                reportDelivery()
+            }
+        }
+        return answer
+    }
+
+    private func reportDelivery() {
+        stream?.yield(.event(Event(serverTime: Self.time(), delivery: .set(household.delivery))))
+    }
+
+    public func people() -> People { household.people }
+    public func options() -> Options { household.options }
+    public func suggestPIN() -> String { household.suggest() }
+    public func retryDelivery() {}
+    public func viewPIN(of person: Person) async throws -> String { try await manage { try $0.view(person) } }
+    public func change(_ person: Person, _ change: PersonChange) async throws -> People {
+        try await manage { try $0.change(person, change) }
+    }
+    public func removePIN(of person: Person) async throws -> People { try await manage { try $0.removePIN(person) } }
+    public func connect(_ other: People.Other, to person: Person) async throws -> People {
+        try await manage { try $0.connect(other, person) }
+    }
+    public func remove(_ other: People.Other) async throws -> People { try await manage { $0.remove(other) } }
+    public func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options {
+        try await manage { try $0.set(values, revision) }
     }
 
     private func report() { stream?.yield(.event(Event(serverTime: Self.time(), guardian: .set(state)))) }

@@ -48,6 +48,8 @@ public final class AlarmStore {
     public private(set) var app: AppState?
     public private(set) var info: Info?
     public private(set) var rights: Rights?
+    /// Nil for everyone but administrators.
+    public private(set) var delivery: Delivery?
     /// When Home Assistant last said anything, by this phone's clock.
     public private(set) var lastHeard: Date?
     /// Newest first. Nil until it has been loaded.
@@ -102,6 +104,11 @@ public final class AlarmStore {
     }
 
     public var openDetects: [Detect] { guardian?.detects.filter { $0.open == true } ?? [] }
+
+    /// Whether this user can manage it now, such as `people`.
+    public func canManage(_ what: String) -> Bool {
+        rights?.may.manage == true && info?.capabilities.contains(what) == true
+    }
 
     public var mayControl: Bool { rights?.may.control ?? true }
 
@@ -250,6 +257,7 @@ public final class AlarmStore {
         event.guardian.apply(to: &guardian)
         event.app.apply(to: &app)
         event.me.apply(to: &rights)
+        event.delivery.apply(to: &delivery)
         lastHeard = now()
         clockOffset = Double(event.serverTime) / 1000 - now().timeIntervalSince1970
         guard app != nil else {
@@ -272,6 +280,7 @@ public final class AlarmStore {
         activity = nil
         info = nil
         rights = nil
+        delivery = nil
         pinRequest = nil
         notice = nil
     }

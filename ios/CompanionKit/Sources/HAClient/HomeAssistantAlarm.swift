@@ -193,3 +193,50 @@ public actor HomeAssistantAlarm: AlarmService {
         try await connected().call("\(domain)/panic", params: nil as Never?, as: Outcome.self)
     }
 }
+
+extension HomeAssistantAlarm: AlarmManagement {
+    private struct ID: Encodable { var id: String }
+
+    private func manage<Answer: Decodable & Sendable>(_ command: String, _ params: (some Encodable & Sendable)?,
+                                                      as: Answer.Type = Answer.self) async throws -> Answer {
+        try await connected().call("\(domain)/\(command)", params: params, as: Answer.self)
+    }
+
+    private struct PIN: Decodable { var pin: String }
+
+    public func people() async throws -> People { try await manage("people/list", nil as Never?) }
+
+    public func change(_ person: Person, _ change: PersonChange) async throws -> People {
+        struct Params: Encodable { var id: String; var revision: String; var values: PersonChange }
+        return try await manage("people/set", Params(id: person.id, revision: person.revision, values: change))
+    }
+
+    public func removePIN(of person: Person) async throws -> People { try await manage("people/clear", ID(id: person.id)) }
+
+    public func viewPIN(of person: Person) async throws -> String {
+        try await manage("people/view_pin", ID(id: person.id), as: PIN.self).pin
+    }
+
+    public func suggestPIN() async throws -> String {
+        try await manage("people/suggest_pin", nil as Never?, as: PIN.self).pin
+    }
+
+    public func connect(_ other: People.Other, to person: Person) async throws -> People {
+        try await manage("people/connect", ["id": person.id, "guard_user": other.id])
+    }
+
+    public func remove(_ other: People.Other) async throws -> People {
+        try await manage("people/remove_other", ["guard_user": other.id])
+    }
+
+    public func options() async throws -> Options { try await manage("options/get", nil as Never?) }
+
+    public func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options {
+        struct Params: Encodable { var revision: String; var values: [String: OptionValue] }
+        return try await manage("options/set", Params(revision: revision, values: values))
+    }
+
+    public func retryDelivery() async throws {
+        _ = try await manage("settings/retry", nil as Never?, as: Delivery.self)
+    }
+}

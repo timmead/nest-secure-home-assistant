@@ -107,4 +107,90 @@ enum Wording {
     static func pinProblem(_ code: CommandError.Code) -> LocalizedStringResource {
         code == .pinInvalid ? "That PIN is not right." : "A PIN is needed."
     }
+
+    // MARK: Management
+
+    static func problem(_ problem: ManagementProblem, loading: Bool = false) -> LocalizedStringResource {
+        switch problem {
+        case .notSent: "There is no connection to Home Assistant."
+        case .noAnswer:
+            loading ? "Home Assistant did not answer."
+                : "Home Assistant did not answer, so the change may or may not have been saved. Check it before you try again."
+        case .refused(let code):
+            switch code {
+            case .pinNotUnique: "This PIN cannot be used. Choose another one."
+            case .conflict: "This was changed somewhere else in the meantime. Check it and change it again."
+            case .notFound: "This person or PIN no longer exists."
+            case .notAllowed, .unauthorized: "Only an administrator of Home Assistant can do this."
+            case .appUnreachable: "Home Assistant cannot reach the Secure Alarm Companion app."
+            case .appTooOld: "Update the Secure Alarm Companion app in Home Assistant."
+            case .notReady: "Finish the setup in the Secure Alarm Companion app in Home Assistant first."
+            case .busy: "Something else is being saved. Try again in a moment."
+            default: "That did not work. Try again."
+            }
+        }
+    }
+
+    static func people(_ concern: DeliveryConcern) -> LocalizedStringResource {
+        switch concern {
+        case .refused: "The Guard did not accept the last change to the PINs. Old PINs may still work."
+        case .late: "The Guard has not confirmed the last change to the PINs. Old PINs may still work."
+        case .guardOffline: "The Guard is offline. Changes to PINs reach it when it is back."
+        case .armed: "Changes to PINs reach the Guard once the alarm is off."
+        }
+    }
+
+    static func options(_ concern: DeliveryConcern) -> LocalizedStringResource {
+        switch concern {
+        case .refused, .late: "The Guard did not accept the last change."
+        case .guardOffline: "The Guard is offline. Changes reach it when it is back."
+        case .armed: "Changes reach the Guard once the alarm is off."
+        }
+    }
+
+    /// Nothing when all is well.
+    static func warning(_ state: PinState?) -> LocalizedStringResource? {
+        switch state {
+        case .changing: "The old PIN may still work"
+        case .notYetActive: "The PIN does not work yet"
+        case .active, .off, .unknown, nil: nil
+        }
+    }
+
+    static func notes(_ person: Person) -> [String] {
+        var notes: [LocalizedStringResource] = []
+        if person.owner { notes.append("Owner") }
+        if let pin = person.pin {
+            if !pin.enabled || !person.active {
+                notes.append("PIN is off")
+            } else if let schedule = pin.schedule {
+                notes.append("PIN \(days(schedule.days)) \(times(schedule))")
+            }
+        } else {
+            notes.append("No PIN")
+        }
+        if person.disarm == .no { notes.append("May not disarm in the app") }
+        return notes.map { String(localized: $0) }
+    }
+
+    /// 1 is Monday. In the order this iPhone uses.
+    static var week: [Int] {
+        let first = (Calendar.current.firstWeekday + 5) % 7  // 0 is Monday
+        return (0..<7).map { (first + $0) % 7 + 1 }
+    }
+
+    static func days(_ days: [Int]) -> String {
+        if days.count == 7 { return String(localized: "every day") }
+        let names = Calendar.current.shortWeekdaySymbols
+        return week.filter(days.contains).map { names[$0 % 7] }.formatted(.list(type: .and, width: .narrow))
+    }
+
+    private static func times(_ schedule: Schedule) -> String {
+        func time(_ minute: Int) -> String {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened)
+            style.timeZone = .gmt
+            return Date(timeIntervalSinceReferenceDate: Double(minute % 1440) * 60).formatted(style)
+        }
+        return "\(time(schedule.startMinute))–\(time(schedule.endMinute))"
+    }
 }

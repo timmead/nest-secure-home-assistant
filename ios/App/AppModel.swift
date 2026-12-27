@@ -11,12 +11,17 @@ final class AppModel {
     @MainActor
     final class Home {
         let store: AlarmStore
+        let people: PeopleStore
+        let options: OptionsStore
         /// Nil in the demo.
         let alarm: HomeAssistantAlarm?
         let address: String?
 
-        init(store: AlarmStore, alarm: HomeAssistantAlarm? = nil, address: String? = nil) {
-            self.store = store
+        init(service: some AlarmService & AlarmManagement, alarm: HomeAssistantAlarm? = nil, address: String? = nil,
+             confirmView: @escaping () async -> Bool = confirmShowingPIN) {
+            store = AlarmStore(service: service, confirmDisarm: confirmDisarm)
+            people = PeopleStore(service: service, confirmView: confirmView)
+            options = OptionsStore(service: service)
             self.alarm = alarm
             self.address = address
         }
@@ -38,7 +43,8 @@ final class AppModel {
     }
 
     func startDemo(_ scene: DemoAlarm.Scene = .disarmed, right: Right = .yes) {
-        home = Home(store: AlarmStore(service: DemoAlarm(scene: scene, right: right), confirmDisarm: confirmDisarm))
+        // Its PINs are made up.
+        home = Home(service: DemoAlarm(scene: scene, right: right), confirmView: { true })
     }
 
     func start(_ session: Session) throws {
@@ -50,8 +56,7 @@ final class AppModel {
         let sessions = sessions
         // The session changes when Home Assistant's address does. The app works on without saving it.
         let alarm = HomeAssistantAlarm(session: session, onChange: { try? sessions.save($0) })
-        home = Home(store: AlarmStore(service: alarm, confirmDisarm: confirmDisarm), alarm: alarm,
-                    address: session.address.origin)
+        home = Home(service: alarm, alarm: alarm, address: session.address.origin)
     }
 
     func signOut() async {

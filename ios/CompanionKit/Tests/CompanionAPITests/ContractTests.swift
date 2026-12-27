@@ -17,7 +17,7 @@ private func decode<Value: Decodable>(_ json: String, as: Value.Type = Value.sel
 }
 
 /// Not needed by the screens there are so far. A schema that is in neither list fails the test.
-private let notReadYet = ["Job", "StartedJob", "Options", "People", "Settings", "SetupAndJob"]
+private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
 
 @Test func everyRecordedAnswerCanBeRead() throws {
     let names = try FileManager.default.contentsOfDirectory(atPath: examples.path).filter { $0.hasSuffix(".json") }
@@ -28,6 +28,9 @@ private let notReadYet = ["Job", "StartedJob", "Options", "People", "Settings", 
         case "Info": _ = try example(name, as: Info.self)
         case "Event": _ = try example(name, as: Event.self)
         case "Activity": _ = try example(name, as: Activity.self)
+        case "People": _ = try example(name, as: People.self)
+        case "Options": _ = try example(name, as: Options.self)
+        case "Settings": _ = try example(name, as: Delivery.self)
         case "Outcome": _ = try example(name, as: Outcome.self)
         case "Error": _ = try example(name, as: CommandError.self)
         default: #expect(notReadYet.contains(kind), "\(name) has the new schema \(kind)")
@@ -50,6 +53,40 @@ private let notReadYet = ["Job", "StartedJob", "Options", "People", "Settings", 
     #expect(activity.entries.map(\.kind) == [.disarmed, .armedAway])
     #expect(activity.entries.first == ActivityEntry(id: activity.entries[0].id, at: 1_800_000_000_000, kind: .disarmed,
                                                     who: "Owner", how: .app))
+}
+
+@Test func peopleAreReadCompletely() throws {
+    let people: People = try example("people.json")
+    #expect(people.known && people.others.isEmpty && people.removing.isEmpty)
+    #expect(people.people.map(\.name) == ["Mock User", "Jo"])
+    #expect(people.people[0].owner && people.people[0].disarm == .yes)
+    #expect(people.people[0].pin == .init(state: .active, guardOwner: true))
+    #expect(people.people[1].pin?.schedule == Schedule(days: [1, 3], startMinute: 540, endMinute: 1020,
+                                                       startDate: "2099-01-01"))
+}
+
+@Test func optionsAreReadCompletely() throws {
+    let options: Options = try example("options.json")
+    #expect(options.values["exit_allowance_sec"] == .number(60))
+    #expect(options.values["microphone_enabled"] == .flag(true))
+    #expect(options.values["where_id"] == .notChosen)
+    #expect(options.fields["exit_allowance_sec"]?.choices?.prefix(2) == [.number(0), .number(10)])
+    #expect(options.fields["where_id"]?.labels?["10"] == "Kitchen")
+    #expect(options.fields["home_glass_break_enabled"]?.requires == "microphone_enabled")
+    #expect(try decode(#"{"a": "text", "b": [1]}"#, as: [String: OptionValue].self) == ["a": .other, "b": .other])
+}
+
+@Test func onlyWhatChangesIsSent() throws {
+    func sent(_ change: PersonChange) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(change), as: UTF8.self)
+    }
+    #expect(try sent(PersonChange(disarm: .pin)) == #"{"disarm":"pin"}"#)
+    // "Always" is said with null. Leaving it out would keep the old times.
+    #expect(try sent(PersonChange(enabled: true, times: .always)) == #"{"enabled":true,"schedule":null}"#)
+    #expect(try sent(PersonChange(pin: "0123", times: .only(Schedule(days: [1], startMinute: 0, endMinute: 1440))))
+            == #"{"pin":"0123","schedule":{"days":[1],"end_min":1440,"start_min":0}}"#)
 }
 
 @Test func aMissingSectionIsNotAnEmptyOne() throws {

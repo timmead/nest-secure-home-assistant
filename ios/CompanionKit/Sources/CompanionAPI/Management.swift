@@ -1,0 +1,277 @@
+import Foundation
+
+public enum PinState: String, ContractEnum {
+    case active, off
+    /// The old PIN may still work.
+    case changing
+    case notYetActive = "not_yet_active"
+    case unknown
+}
+
+/// When a PIN works, in the time zone of Home Assistant.
+public struct Schedule: Codable, Equatable, Sendable {
+    /// 1 is Monday.
+    public var days: [Int]
+    /// Minutes after midnight. An end before the start runs past midnight.
+    public var startMinute: Int
+    public var endMinute: Int
+    /// YYYY-MM-DD, the first and the last day.
+    public var startDate: String?
+    public var endDate: String?
+
+    public init(days: [Int], startMinute: Int, endMinute: Int, startDate: String? = nil, endDate: String? = nil) {
+        self.days = days
+        self.startMinute = startMinute
+        self.endMinute = endMinute
+        self.startDate = startDate
+        self.endDate = endDate
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case days, startMinute = "start_min", endMinute = "end_min", startDate = "start_date", endDate = "end_date"
+    }
+}
+
+/// Someone in Home Assistant, who may have a PIN. The PIN itself is never in here.
+public struct Person: Decodable, Equatable, Identifiable, Sendable {
+    public struct Pin: Decodable, Equatable, Sendable {
+        public struct Viewed: Decodable, Equatable, Sendable {
+            public var at: String
+            public var by: String?
+            public init(at: String, by: String?) {
+                self.at = at
+                self.by = by
+            }
+        }
+
+        public var state: PinState
+        /// What an administrator chose.
+        public var enabled: Bool
+        /// It can be changed, but not removed or limited.
+        public var guardOwner: Bool
+        public var schedule: Schedule?
+        public var viewed: Viewed?
+
+        public init(state: PinState, enabled: Bool = true, guardOwner: Bool = false, schedule: Schedule? = nil,
+                    viewed: Viewed? = nil) {
+            self.state = state
+            self.enabled = enabled
+            self.guardOwner = guardOwner
+            self.schedule = schedule
+            self.viewed = viewed
+        }
+
+        enum CodingKeys: String, CodingKey { case state, enabled, guardOwner = "guard_owner", schedule, viewed }
+    }
+
+    public var id: String
+    public var name: String
+    public var owner: Bool
+    /// False: deactivated in Home Assistant, so the PIN is off.
+    public var active: Bool
+    public var revision: String
+    /// Nil: has no login.
+    public var disarm: Right?
+    public var pin: Pin?
+
+    public init(id: String, name: String, owner: Bool = false, active: Bool = true, revision: String = "1",
+                disarm: Right?, pin: Pin? = nil) {
+        self.id = id
+        self.name = name
+        self.owner = owner
+        self.active = active
+        self.revision = revision
+        self.disarm = disarm
+        self.pin = pin
+    }
+}
+
+public struct People: Decodable, Equatable, Sendable {
+    /// A user of the Guard who belongs to nobody in Home Assistant. The PIN works.
+    public struct Other: Decodable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        public var guardOwner: Bool
+        public var state: PinState
+
+        public init(id: String, name: String, guardOwner: Bool = false, state: PinState = .active) {
+            self.id = id
+            self.name = name
+            self.guardOwner = guardOwner
+            self.state = state
+        }
+
+        enum CodingKeys: String, CodingKey { case id, name, guardOwner = "guard_owner", state }
+    }
+
+    public struct Removed: Decodable, Equatable, Sendable {
+        public var name: String
+        public init(name: String) { self.name = name }
+    }
+
+    /// False until the integration has sent the first list.
+    public var known: Bool
+    public var people: [Person]
+    public var others: [Other]
+    /// Removed, but the PIN may still work until the Guard confirms it.
+    public var removing: [Removed]
+
+    public init(known: Bool = true, people: [Person], others: [Other] = [], removing: [Removed] = []) {
+        self.known = known
+        self.people = people
+        self.others = others
+        self.removing = removing
+    }
+}
+
+/// What to change about a person. Nil leaves it as it is.
+public struct PersonChange: Encodable, Equatable, Sendable {
+    public enum Times: Equatable, Sendable { case always, only(Schedule) }
+
+    public var pin: String?
+    public var enabled: Bool?
+    public var times: Times?
+    public var disarm: Right?
+
+    public init(pin: String? = nil, enabled: Bool? = nil, times: Times? = nil, disarm: Right? = nil) {
+        self.pin = pin
+        self.enabled = enabled
+        self.times = times
+        self.disarm = disarm
+    }
+
+    public var isEmpty: Bool { self == PersonChange() }
+
+    enum CodingKeys: String, CodingKey { case pin, enabled, times = "schedule", disarm }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(pin, forKey: .pin)
+        try values.encodeIfPresent(enabled, forKey: .enabled)
+        switch times {
+        case .always: try values.encodeNil(forKey: .times)
+        case .only(let schedule): try values.encode(schedule, forKey: .times)
+        case nil: break
+        }
+        try values.encodeIfPresent(disarm?.rawValue, forKey: .disarm)
+    }
+}
+
+public enum OptionValue: Codable, Hashable, Sendable {
+    case flag(Bool)
+    case number(Int)
+    case notChosen
+    /// Of a kind this app does not know.
+    case other
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() {
+            self = .notChosen
+        } else if let flag = try? value.decode(Bool.self) {
+            self = .flag(flag)
+        } else if let number = try? value.decode(Int.self) {
+            self = .number(number)
+        } else {
+            self = .other
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .flag(let flag): try value.encode(flag)
+        case .number(let number): try value.encode(number)
+        case .notChosen, .other: try value.encodeNil()
+        }
+    }
+}
+
+/// Settings of the Guard. Home Assistant says which there are, and what each can be.
+public struct Options: Decodable, Equatable, Sendable {
+    public struct Field: Decodable, Equatable, Sendable {
+        public var choices: [OptionValue]?
+        public var labels: [String: String]?
+        /// The option that must be on for this one to be on.
+        public var requires: String?
+
+        public init(choices: [OptionValue]? = nil, labels: [String: String]? = nil, requires: String? = nil) {
+            self.choices = choices
+            self.labels = labels
+            self.requires = requires
+        }
+    }
+
+    public var revision: String
+    public var values: [String: OptionValue]
+    public var fields: [String: Field]
+
+    public init(revision: String, values: [String: OptionValue], fields: [String: Field]) {
+        self.revision = revision
+        self.values = values
+        self.fields = fields
+    }
+}
+
+/// How far saved changes have got on their way to the Guard. `Settings` in the contract.
+public struct Delivery: Decodable, Equatable, Sendable {
+    public enum State: String, ContractEnum { case pending, sending, refused, delivered, unknown }
+    public enum Reason: String, ContractEnum { case guardOffline = "guard_offline", armed, unknown }
+
+    public struct Group: Decodable, Equatable, Sendable {
+        public var name: String
+        public var state: State
+        public var reason: Reason?
+        public init(name: String, state: State, reason: Reason? = nil) {
+            self.name = name
+            self.state = state
+            self.reason = reason
+        }
+    }
+
+    public struct User: Decodable, Equatable, Sendable {
+        public var id: String
+        public var state: String
+        public init(id: String, state: String) {
+            self.id = id
+            self.state = state
+        }
+    }
+
+    public struct Pins: Decodable, Equatable, Sendable {
+        public var refused: Bool
+        public var overdue: Bool
+        public init(refused: Bool = false, overdue: Bool = false) {
+            self.refused = refused
+            self.overdue = overdue
+        }
+    }
+
+    public var groups: [Group]
+    public var users: [User]
+    public var pins: Pins?
+
+    public init(groups: [Group] = [], users: [User] = [], pins: Pins? = Pins()) {
+        self.groups = groups
+        self.users = users
+        self.pins = pins
+    }
+}
+
+/// What administrators can do, by way of Home Assistant. Throws `CommandError` or `Undelivered`.
+/// Every change answers with the new list.
+public protocol AlarmManagement: Sendable {
+    func people() async throws -> People
+    func change(_ person: Person, _ change: PersonChange) async throws -> People
+    /// Takes the PIN away. The person stays in Home Assistant.
+    func removePIN(of person: Person) async throws -> People
+    /// Home Assistant writes down who looked and when.
+    func viewPIN(of person: Person) async throws -> String
+    func suggestPIN() async throws -> String
+    func connect(_ other: People.Other, to person: Person) async throws -> People
+    func remove(_ other: People.Other) async throws -> People
+    func options() async throws -> Options
+    func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options
+    /// Send again what the Guard refused or has not confirmed.
+    func retryDelivery() async throws
+}

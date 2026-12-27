@@ -14,6 +14,17 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
+                let managesPeople = home.store.canManage("people"), managesOptions = home.store.canManage("options")
+                if managesPeople || managesOptions {
+                    Section("Alarm") {
+                        if managesPeople {
+                            NavigationLink("People and PINs") { PeopleScreen(alarm: home.store, store: home.people) }
+                        }
+                        if managesOptions {
+                            NavigationLink("Alarm options") { OptionsScreen(alarm: home.store, store: home.options) }
+                        }
+                    }
+                }
                 Section {
                     Toggle("Ask for Face ID to disarm", isOn: $confirms)
                 } footer: {

@@ -36,7 +36,7 @@ struct DemoHousehold {
         .init(id: "kitchen", name: "Kitchen", spoken: "Kitchen"), .init(id: "laundry", name: "Laundry"),
         .init(id: "lounge", name: "Lounge", spoken: "Living Room"), .init(id: "upstairs", name: "Upstairs", spoken: "Upstairs"),
     ], devices: [
-        .init(id: "18b4300000000001", name: "Nest Guard", area: "hall"),
+        .init(id: "18b4300000000001", name: "Guard", area: "hall"),
         .init(id: "18b4300000000002", name: "Front door", area: "hall"),
         .init(id: "18b4300000000003", name: "Kitchen window", area: "kitchen"),
         .init(id: "18b4300000000004", name: "Patio door", area: "lounge"),

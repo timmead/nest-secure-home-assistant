@@ -7,7 +7,7 @@ from custom_components.secure_alarm_companion.mapping import panel_state
 
 from .conftest import OWNER_PIN, make_entry, wait_for
 
-ENTITY = "alarm_control_panel.nest_guard"
+ENTITY = "alarm_control_panel.guard"
 
 
 @pytest.mark.parametrize(("status", "expected"), [

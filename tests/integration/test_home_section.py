@@ -24,7 +24,7 @@ def home():
 
 def status(**more):
     return {"online": True, "arm_mode": "DISARMED", "arm_state": "DISARMED", "combined_alarm_state": "NOT_ALARMING",
-            "device": {"node_id": "g", "guard_label": "Hall"}, "power": {"ac_present": True, "battery_pct": 80,
+            "device": {"node_id": "g", "guard_label": "Nest Guard"}, "power": {"ac_present": True, "battery_pct": 80,
             "battery_health": "OK"}, "detects": [], **more}
 
 
@@ -36,7 +36,7 @@ STATUSES += [status(arm_mode=mode, arm_state=state, combined_alarm_state=alarm, 
                  ("NOT_ALARMING", "PREALARMING", "ALARMING", None))]
 STATUSES += [status(arm_mode="AWAY_AND_GUARDING", arm_state="ARMING", expected_arm_time_ms=t) for t in (None, 0, True, "1")]
 STATUSES += [status(power=power, blocking_issues=issues) for power in (None, {}, {"ac_present": False, "battery_health": "LOW"})
-             for issues in (None, [], [{"code": 7, "label": "Odd", "more": 1}])]
+             for issues in (None, [], [{"code": 7, "label": "Odd", "more": 1}, {"code": 8, "label": "Nest Guard was moved"}])]
 STATUSES += [status(guard_options={"arming_requires_auth": True},
                     subscription={"last_notify_utc": "2027-01-01T00:00:00Z", "last_keepalive_utc": "2027-01-02T00:00:00Z"},
                     detects=[{"node_id": "g"}, {"node_id": None}, {"node_id": "a"},
@@ -53,3 +53,10 @@ def test_the_same_section(home, given):
     assert ours == guard_section(given, stale=False)
     if ours and ours["phase"]:
         validate("Guard", ours)
+
+
+def test_the_makers_name_is_left_out(home):
+    seen = home.guard(status(blocking_issues=[{"code": 8, "label": "Nest Guard was moved"}],
+                             detects=[{"node_id": "a", "fixture_label": "Nest Detect"}, {"node_id": "b", "fixture_label": "Nest box"}]))
+    assert (seen["name"], seen["problems"][0]["label"]) == ("Guard", "Guard was moved")
+    assert [d["name"] for d in seen["detects"]] == ["Detect", "Nest box"]

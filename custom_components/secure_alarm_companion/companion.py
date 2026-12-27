@@ -15,7 +15,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from .const import ARM_AWAY, ARM_HOME, DOMAIN, LOGGER
 from .entity import guard_node_id
-from .mapping import mains, panel_state, problems
+from .mapping import mains, panel_state, plain, problems
 
 MODES = {"DISARMED": "disarmed", ARM_HOME: "home", ARM_AWAY: "away"}
 PHASES = {AlarmControlPanelState.DISARMED: "disarmed", AlarmControlPanelState.ARMING: "arming",
@@ -40,7 +40,7 @@ def _detect(d: dict[str, Any]) -> dict[str, Any]:
     placement = str(d.get("placement") or "").lower() or None
     return {
         "id": d["node_id"],
-        "name": d.get("fixture_label") or d.get("where_label") or "Nest Detect",
+        "name": plain(d.get("fixture_label")) or d.get("where_label") or "Detect",
         "room": d.get("where_label") or None,
         "placement": placement,
         "online": bool(d.get("online")),
@@ -61,7 +61,7 @@ def guard_section(status: dict[str, Any] | None, *, stale: bool) -> dict[str, An
     heard = status.get("subscription") or {}
     return {
         "id": node,
-        "name": device.get("guard_label") or "Nest Guard",
+        "name": plain(device.get("guard_label")) or "Guard",
         "online": bool(status.get("online")),
         "stale": stale,  # Home Assistant has lost the app, so all of this may be out of date
         "last_report": max(filter(None, (heard.get("last_notify_utc"), heard.get("last_keepalive_utc"))),

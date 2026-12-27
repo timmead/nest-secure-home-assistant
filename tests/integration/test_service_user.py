@@ -13,7 +13,7 @@ from custom_components.secure_alarm_companion.service_user import entry_lock
 
 from .conftest import make_entry, wait_for
 
-ENTITY = "alarm_control_panel.nest_guard"
+ENTITY = "alarm_control_panel.guard"
 
 
 async def users(sim):

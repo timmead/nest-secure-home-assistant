@@ -5,6 +5,7 @@ Release notes for the Home Assistant integration (`custom_components/secure_alar
 ## 0.4.1
 
 - The repair issues name the new screens of the app's page, which version 0.11.0 of the app brings.
+- The devices are now called *Guard* and *Detect*, without the maker's name. The entity IDs you have stay as they are; a new installation gets `alarm_control_panel.guard`. A name you gave a device yourself stays too.
 
 ## 0.4.0
 

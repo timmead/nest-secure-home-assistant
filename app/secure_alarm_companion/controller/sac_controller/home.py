@@ -4,6 +4,7 @@ The integration builds the same section for the iOS app (companion.py). A test c
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable, Optional
 
@@ -32,9 +33,14 @@ def _lower(value: Any) -> Optional[str]:
     return str(value or "").lower() or None
 
 
+def plain(text: Any) -> str:
+    """Upstream puts the maker's trademark before the names of the devices. We only say "Guard"."""
+    return re.sub(r"\bNest (?=(Guard|Detect|Tag)\b)", "", str(text or ""))
+
+
 def _detect(d: dict) -> dict:
     placement = _lower(d.get("placement"))
-    return {"id": d["node_id"], "name": d.get("fixture_label") or d.get("where_label") or "Nest Detect",
+    return {"id": d["node_id"], "name": plain(d.get("fixture_label")) or d.get("where_label") or "Detect",
             "room": d.get("where_label") or None, "placement": placement, "online": bool(d.get("online")),
             # On a wall it senses motion only.
             "open": None if placement == "wall" else {"OPEN": True, "CLOSED": False}.get(d.get("open_close_state")),
@@ -49,9 +55,9 @@ def guard(status: dict) -> Optional[dict]:
         return None
     phase, power, heard = _phase(status), status.get("power") or {}, status.get("subscription") or {}
     mains = bool(power.get("ac_present"))
-    problems = [{"code": p.get("code"), "label": p.get("label")} for p in status.get("blocking_issues") or []]
+    problems = [{"code": p.get("code"), "label": plain(p.get("label")) or None} for p in status.get("blocking_issues") or []]
     return {
-        "id": node, "name": device.get("guard_label") or "Nest Guard", "online": bool(status.get("online")),
+        "id": node, "name": plain(device.get("guard_label")) or "Guard", "online": bool(status.get("online")),
         "stale": False,
         "last_report": max(filter(None, (heard.get("last_notify_utc"), heard.get("last_keepalive_utc"))), default=None),
         "mode": MODES.get(status.get("arm_mode")), "phase": phase,

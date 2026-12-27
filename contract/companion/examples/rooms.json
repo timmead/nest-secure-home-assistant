@@ -23,7 +23,7 @@
         "area": null,
         "id": "18b4300000000001",
         "kind": "guard",
-        "name": "Nest Guard",
+        "name": "Guard",
         "pending": false
       },
       {

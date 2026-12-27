@@ -55,7 +55,7 @@ enum Wording {
     static func how(_ how: ActivityEntry.How) -> LocalizedStringResource? {
         switch how {
         case .keypad: "Keypad"
-        case .tag: "Nest Tag"
+        case .tag: "Tag"
         case .app: "Home Assistant"
         case .unknown: nil
         }

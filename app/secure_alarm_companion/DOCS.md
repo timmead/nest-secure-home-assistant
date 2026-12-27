@@ -43,7 +43,7 @@ Arming and disarming on the page follow the same rules as a dashboard: *Off* ask
    It asks for your Wi-Fi name and password and the Guard's Entry Key before it connects, and prints `NSR_GUARD_NODE_ID` and `NSR_FABRIC_ID` at the end. If the scan does not find the Guard, add `--scan-seconds 30`. A Guard that says "there was a problem setting up Wi-Fi" at the end may still have joined: check your router's device list.
 2. **IDs.** Enter both IDs on the app's page and press *Continue*. The app saves them once.
 3. **Enrol.** In the next step, enter the Guard's IP address (from your router) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include its contents in a bug report; they never contain the Entry Key.
-4. **Finish setup.** In the last step, enter the owner's name and a Master Passcode (4 to 8 digits) and press *Finish setup*. The app saves the Guard's settings with Home Assistant's time zone, copies the Guard's keypad secret, creates the owner, and waits for the settings to reach the Guard. The Guard then stops asking for the Nest app, and the Master Passcode works at its keypad. Test it at the Guard's keypad afterwards.
+4. **Finish setup.** In the last step, enter the owner's name and a Master Passcode (4 to 8 digits) and press *Finish setup*. The app saves the Guard's settings with Home Assistant's time zone, copies the Guard's keypad secret, creates the owner, and waits for the settings to reach the Guard. The Guard then stops asking for its original app, and the Master Passcode works at its keypad. Test it at the Guard's keypad afterwards.
 
    If the step gives up, because the Guard is not connected, is armed or refused something, the reason is shown and the app keeps trying by itself.
 
@@ -63,9 +63,9 @@ The options are on the app's page under *Settings*, *Alarm options*. Each change
 
 The room of the Guard and of each Detect is the area of its device in Home Assistant. You can set it on the device's page there, on the app's page under *Settings*, *Rooms*, or in the iOS app. Add or rename areas in Home Assistant, under *Settings*, *Areas*.
 
-The Guard and the Detects can only say the names Nest recorded: Attic, Basement, Bathroom, Bedroom, Den, Dining Room, Downstairs, Entryway, Family Room, Garage, Guest House, Guest Room, Hallway, Kids Room, Kitchen, Living Room, Master Bedroom, Office, Shed and Upstairs. For any other area, the app looks for one in this order:
+The Guard and the Detects can only say the names that were recorded for them: Attic, Basement, Bathroom, Bedroom, Den, Dining Room, Downstairs, Entryway, Family Room, Garage, Guest House, Guest Room, Hallway, Kids Room, Kitchen, Living Room, Master Bedroom, Office, Shed and Upstairs. For any other area, the app looks for one in this order:
 
-1. A Nest name among the area's aliases. Add one to decide for yourself.
+1. One of these names among the area's aliases. Add one to decide for yourself.
 2. A similar name from the app's list, such as *Lounge* for "Living Room", also with a number, an owner or another word in front: *Bedroom 2*, *Ann's Bedroom* and *Blue Bedroom* are "Bedroom".
 
 If nothing fits, the name is sent as text and is not spoken.

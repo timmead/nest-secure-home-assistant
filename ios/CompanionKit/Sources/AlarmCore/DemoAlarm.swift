@@ -64,7 +64,7 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
 
     public static func house(_ scene: Scene) -> Guard {
         let soon = Int64((Date().timeIntervalSince1970 + 24) * 1000)
-        var house = Guard(id: "18b4300000000001", name: "Nest Guard", room: "Hallway", mode: .disarmed, phase: .disarmed, detects: [
+        var house = Guard(id: "18b4300000000001", name: "Guard", room: "Hallway", mode: .disarmed, phase: .disarmed, detects: [
             Detect(id: "18b4300000000002", name: "Front door", room: "Hallway", placement: .door, open: false),
             Detect(id: "18b4300000000003", name: "Kitchen window", room: "Kitchen", placement: .window, open: false),
             Detect(id: "18b4300000000004", name: "Patio door", room: "Lounge", placement: .door, open: true),

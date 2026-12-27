@@ -6,6 +6,7 @@ from typing import Any
 
 from .api import SacClient
 from .companion import epoch_ms
+from .mapping import plain
 
 # Motion and doors are left out: they would bury the rest.
 CATEGORIES = ("security", "alarms")
@@ -35,8 +36,8 @@ def _entry(row: dict[str, Any]) -> dict[str, Any] | None:
         "kind": kind,
         "who": actor if by_someone and actor not in _NOBODY else None,
         "how": _HOW.get(detail.rpartition(" via ")[2]) if by_someone else None,
-        "cause": (detail or None) if kind in ("entry_delay", "alarm") else None,
-        "device": (row.get("device_name") or None) if kind in ("tampered", "glass_break", "moved") else None,
+        "cause": (plain(detail) or None) if kind in ("entry_delay", "alarm") else None,
+        "device": (plain(row.get("device_name")) or None) if kind in ("tampered", "glass_break", "moved") else None,
     }
 
 

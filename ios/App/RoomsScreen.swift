@@ -18,7 +18,7 @@ struct RoomsScreen: View {
                 Section {
                     ForEach(rooms.devices) { row($0, rooms.areas) }
                 } footer: {
-                    Text("These are Home Assistant's areas. Add or rename them there. The Guard and the Detects can only say the names that Nest recorded, so they use a similar one if there is one.")
+                    Text("These are Home Assistant's areas. Add or rename them there. The Guard and the Detects can only say certain names, so they use a similar one if there is one.")
                 }
             }
         }

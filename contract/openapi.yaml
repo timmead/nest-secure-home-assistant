@@ -29,6 +29,13 @@ paths:
         - {name: mode, in: query, required: false, schema: {enum: [full, monitor]}}
       responses:
         "200": {description: Event stream}
+  /api/v1/history:
+    get:
+      parameters:
+        - {name: category, in: query, required: false, schema: {type: string}}
+        - {name: limit, in: query, required: false, schema: {type: integer, maximum: 500}}
+      responses:
+        "200": {description: "Newest first, also without a Guard", content: {application/json: {schema: {$ref: "#/components/schemas/History"}}}}
   /api/v1/users:
     description: "The app accepts these without `auth_pin`; bare upstream requires the Master Passcode."
     get:
@@ -133,6 +140,22 @@ components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
   schemas:
+    History:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            type: object
+            required: [id, ts_ms, kind, subtitle, actor, device_name]
+            properties:
+              id: {type: integer}
+              ts_ms: {type: integer}
+              kind: {type: string}
+              subtitle: {type: string, description: "For a change of mode it ends in ' via ' and how it was done."}
+              actor: {type: string}
+              device_name: {type: string}
     Error:
       type: object
       required: [error]

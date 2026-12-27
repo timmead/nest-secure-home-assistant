@@ -2,6 +2,11 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.3.1
+
+- Changed: tells the coming iOS app at once when an administrator changes who may disarm. Nothing changes for your entities.
+- New: a command for the iOS app that lists what has happened to the alarm lately and who did it, to users who may see the alarm panel.
+
 ## 0.3.0
 
 - **Changes who can disarm.** With app 0.9.0, only administrators can disarm from a dashboard, a script or the phone, until you allow others in the app under *People*. After the update, Home Assistant lists under *Repairs* who can no longer disarm. Automations are not checked, and neither are Apple Home through Home Assistant's HomeKit bridge and Home Assistant's own accounts, such as add-ons and Nabu Casa's voice assistants.

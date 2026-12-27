@@ -1,0 +1,77 @@
+name: iOS app
+# Runs for every branch, because a Mac is needed to find out whether the app even compiles.
+on:
+  push:
+    paths: &paths
+      - ios/**
+      - tests/ios/**
+      - contract/companion/**
+      - custom_components/**
+      - scripts/test-ios-client.sh
+      - .github/workflows/ios.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    # A pull request from this repository has had its push tested already.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Package tests
+        run: swift test --package-path ios/CompanionKit
+      - run: command -v xcodegen || brew install xcodegen
+      - run: xcodegen --spec ios/project.yml
+      # One after the other: on a runner, a simulator that starts during the build is not ready for the first test.
+      - name: Build
+        run: |
+          xcodebuild build-for-testing -quiet -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath ios/build/derived ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+      - name: Start the simulator
+        timeout-minutes: 15
+        run: |
+          device="$(xcrun simctl list devices available --json | jq -er '
+            [.devices | to_entries[] | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')"
+          echo "device=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+      - name: Walk through the demo
+        # Ends before the job does: GitHub keeps no log of a job that ran out of time.
+        timeout-minutes: 25
+        run: |
+          uptime
+          xcodebuild test-without-building -project ios/SecureAlarmCompanion.xcodeproj -scheme SecureAlarmCompanion \
+            -destination "id=$device" -derivedDataPath ios/build/derived -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 240 -collect-test-diagnostics never
+      - name: What the machine was doing
+        if: failure() || cancelled()
+        run: |
+          uptime
+          top -l 2 -n 15 -o cpu -stats pid,command,cpu,mem | tail -28
+
+  client:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements-integration.txt
+      - run: scripts/fetch-upstream.sh
+      - name: The app's client against a real Home Assistant
+        run: scripts/test-ios-client.sh

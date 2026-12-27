@@ -1167,6 +1167,7 @@ def test_wrappers_install_once_in_order():
     lines = []
     api = types.SimpleNamespace(
         dispatch_guard_command=dispatch,
+        _format_event_record=lambda ev, users: None, _decode_user_id_from_blob=lambda blob: None,
         guard_alarm=types.SimpleNamespace(
             read_status=lambda *a, **k: {}, reconstruct_guard_state=lambda *a, **k: {},
             _apply_data_element=lambda *a: None))

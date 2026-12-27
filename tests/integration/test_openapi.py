@@ -44,4 +44,6 @@ async def test_live_responses_match(sim):
         client = SacClient(session, sim.host, sim.port, sim.token)
         validator("Status").validate(await client.get_status())
         validator("UsersResponse").validate({"users": await client.get_users()})
+        await client.arm("HOME_AND_GUARDING", None)
+        validator("History").validate({"events": await client.get_history("security", 5)})
         validator("User").validate(await client.create_user("Spec Check", "13572468", "Family"))

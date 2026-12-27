@@ -48,8 +48,9 @@ def user_client(hass, hass_ws_client, hass_admin_user, hass_access_token):
 async def test_a_user_who_may_only_look(entry, user_client):
     client = await user_client(GROUP_ID_READ_ONLY)
     assert (await client.call("info"))["may"] == {"view": True, "control": False, "manage": False}
+    assert (await client.call("activity"))["entries"] == []
     await client.call("subscribe")
-    assert set(await client.until(lambda s: s["guard"])) == {"guard", "app"}
+    assert set(await client.until(lambda s: s["guard"])) == {"guard", "app", "me"}
     for name, params in {**CONTROL, **{name: {} for name in websocket.FORWARDED}}.items():
         assert (await client.call(name, params))["code"] == "unauthorized", name
 
@@ -78,7 +79,7 @@ async def test_rights_taken_away_end_the_updates(hass, entry, user_client, hass_
     client = await user_client()
     await client.call("subscribe")
     seen = await client.until(lambda s: s["guard"] and s.get("setup"))
-    assert set(seen) == {"guard", "app", "setup", "settings", "job"}
+    assert set(seen) == {"guard", "app", "me", "setup", "settings", "job"}
     await hass.auth.async_update_user(hass_admin_user, group_ids=[GROUP_ID_USER])
     async_get_hub(hass).notify()
     seen = await client.until(lambda s: s["setup"] is None)
@@ -136,7 +137,7 @@ async def test_an_app_without_commands(hass, app_sim, user_client):
         entry = await set_up(hass, app_sim)
         client = await user_client()
         info = await client.call("info")
-        assert info["capabilities"] == ["alarm"] and info["app"]["too_old"] and info["app"]["reachable"]
+        assert info["capabilities"] == ["alarm", "activity"] and info["app"]["too_old"] and info["app"]["reachable"]
         assert info["app"]["state"] == "enrolled"
         assert (await client.call("options/get"))["code"] == "app_too_old"
         assert (await client.call("arm", {"mode": "home"}))["result"] == "confirmed"

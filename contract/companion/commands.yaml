@@ -11,6 +11,7 @@ subscribe:        {who: view,    from: integration, since: 1, params: NoParams, 
 arm:              {who: control, from: integration, since: 1, params: ArmParams, result: Outcome}
 disarm:           {who: control, from: integration, since: 1, params: DisarmParams, result: Outcome}
 panic:            {who: control, from: integration, since: 1, params: NoParams, result: Outcome}
+activity:         {who: view,    from: integration, since: 1, params: ActivityParams, result: Activity}
 setup/get:        {who: manage,  from: app, since: 1, params: NoParams, result: SetupAndJob}
 setup/provision:  {who: manage,  from: app, since: 1, params: ProvisionParams, result: SetupAndJob}
 setup/enrol:      {who: manage,  from: app, since: 1, params: EnrolParams, result: StartedJob}

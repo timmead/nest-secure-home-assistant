@@ -189,6 +189,34 @@ async def test_the_right_to_disarm(hass, entry, web):
         await client.until(phase="disarmed", pending=None)
 
 
+async def test_managing_people_and_options(hass, entry, web):
+    await user(hass, admin=True)
+    async with signed_in(web) as client:
+        await client.until(connection="live")
+
+        async def ask(line: str, answer: str) -> dict:
+            await client.write(line)
+            return await client.saying(answer)
+
+        async with asyncio.timeout(20):  # until the integration has sent the list
+            while "Tester" not in (people := await ask("people", "people")):
+                await asyncio.sleep(0.05)
+            assert people["Tester"] == "none yes []"
+            assert (await ask(f"edit Tester {PIN} pin 15", "edited"))["problem"] == "none"
+            assert (await ask("people", "people"))["Tester"].endswith(" pin [1, 5]")
+            assert (await ask("view Tester", "pin"))["pin"] == PIN
+            # Without times again, and the PIN and the right as they were.
+            assert (await ask("edit Tester - pin", "edited"))["problem"] == "none"
+            while (await ask("people", "people"))["Tester"] != "active pin []":
+                await asyncio.sleep(0.05)
+            assert "pin_not_unique" in (await ask(f"edit Owner {PIN} yes", "edited"))["problem"]
+            assert (await ask("clear Tester", "cleared"))["problem"] == "none"
+            assert (await ask("people", "people"))["Tester"] == "none pin []"
+
+        assert await ask("option exit_allowance_sec 30", "option") == {
+            "what": "option", "problem": "none", "value": "number(30)"}
+
+
 async def test_a_lost_app_is_not_a_current_state(hass, entry, web, app_sim):  # noqa: F811
     await user(hass, admin=True)
     async with signed_in(web) as client:

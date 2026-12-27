@@ -55,7 +55,10 @@ final class Reporter {
     }
 }
 
-let store = AlarmStore(service: HomeAssistantAlarm(session: session, http: http))
+let alarm = HomeAssistantAlarm(session: session, http: http)
+let store = AlarmStore(service: alarm)
+let people = PeopleStore(service: alarm)
+let options = OptionsStore(service: alarm)
 let reporter = Reporter(store: store)
 Task { await store.run() }
 Task { await reporter.watch() }
@@ -78,6 +81,29 @@ for await line in commands {
         await store.loadActivity()
         say("activity", ["entries": (store.activity ?? []).map { "\($0.kind.rawValue) \($0.who ?? "-") \($0.how?.rawValue ?? "-")" }
             .joined(separator: ", ")])
+    case "people":
+        await people.load()
+        say("people", Dictionary(uniqueKeysWithValues: (people.people?.people ?? []).map {
+            ($0.name, "\($0.pin?.state.rawValue ?? "none") \($0.disarm?.rawValue ?? "-") \($0.pin?.schedule?.days ?? [])")
+        }))
+    case "edit":  // edit <name> <PIN or -> <right> [days]
+        guard let person = people.people?.people.first(where: { $0.name == words[1] }) else { break }
+        var draft = PersonDraft(person)
+        if words[2] != "-" { draft.pin = words[2] }
+        draft.disarm = Right(rawValue: words[3])
+        draft.isLimited = words.count > 4
+        if draft.isLimited { draft.schedule.days = words[4].compactMap(\.wholeNumberValue) }
+        say("edited", ["problem": await people.save(draft).map { "\($0)" } ?? "none"])
+    case "view":
+        guard let person = people.people?.people.first(where: { $0.name == words[1] }) else { break }
+        say("pin", ["pin": (try? await people.viewPIN(of: person)) ?? "none"])
+    case "clear":
+        guard let person = people.people?.people.first(where: { $0.name == words[1] }) else { break }
+        say("cleared", ["problem": await people.removePIN(of: person).map { "\($0)" } ?? "none"])
+    case "option":  // option <name> <seconds>
+        await options.load()
+        let problem = await options.set(words[1], .number(Int(words[2])!))
+        say("option", ["problem": problem.map { "\($0)" } ?? "none", "value": "\(options.value(words[1])!)"])
     case "revoke": await revoke(session, http: http)
     default: say("unknown_command")
     }

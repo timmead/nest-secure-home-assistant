@@ -214,17 +214,20 @@ public struct Event: Decodable, Equatable, Sendable {
     public var guardian: Change<Guard>
     public var app: Change<AppState>
     public var me: Change<Rights>
+    /// Only for administrators.
+    public var delivery: Change<Delivery>
 
     public init(serverTime: Int64, guardian: Change<Guard> = .none, app: Change<AppState> = .none,
-                me: Change<Rights> = .none) {
+                me: Change<Rights> = .none, delivery: Change<Delivery> = .none) {
         self.serverTime = serverTime
         self.guardian = guardian
         self.app = app
         self.me = me
+        self.delivery = delivery
     }
 
     enum CodingKeys: String, CodingKey { case serverTime = "server_time", sections }
-    enum Section: String, CodingKey { case guardian = "guard", app, me }
+    enum Section: String, CodingKey { case guardian = "guard", app, me, delivery = "settings" }
 
     public init(from decoder: any Decoder) throws {
         let event = try decoder.container(keyedBy: CodingKeys.self)
@@ -236,6 +239,7 @@ public struct Event: Decodable, Equatable, Sendable {
         guardian = try change(.guardian)
         app = try change(.app)
         me = try change(.me)
+        delivery = try change(.delivery)
     }
 }
 

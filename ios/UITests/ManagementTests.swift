@@ -56,8 +56,9 @@ final class ManagementTests: XCTestCase {
         XCTAssertTrue(cleaner.label.contains("9:00"), cleaner.label)
         cleaner.tap()
         app.buttons["Show the PIN"].tap()
-        let shown = app.staticTexts["24680"]
+        let shown = app.descendants(matching: .any).matching(identifier: "shownPIN").firstMatch
         XCTAssertTrue(shown.waitForExistence(timeout: 5))
+        XCTAssertTrue(shown.label.contains("24680"), shown.label)
         keepPicture(app, "person")
         try app.performAccessibilityAudit(for: audits)
         app.switches["Only at certain times"].switches.firstMatch.tap()

@@ -68,7 +68,8 @@ struct PeopleScreen: View {
                              remove: { Task { problem = await store.remove(other) } })
                 }
             } header: {
-                Text("Not in Home Assistant")
+                // Without a font of its own it stops growing before the largest text sizes.
+                Text("Not in Home Assistant").font(.headline)
             } footer: {
                 Text("These PINs work on the Guard, but belong to nobody in Home Assistant. Connect each to its person, or remove it.")
             }
@@ -85,7 +86,7 @@ private struct PersonRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: name)
             if !notes.isEmpty {
-                Text(verbatim: notes.formatted(.list(type: .and, width: .narrow))).font(.subheadline).foregroundStyle(.secondary)
+                Text(verbatim: notes.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
             }
             if let warning {
                 Label { Text(warning) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
@@ -194,7 +195,8 @@ private struct PersonScreen: View {
         Section {
             if person.pin != nil {
                 if let shownPIN {
-                    LabeledContent("PIN") { Text(verbatim: shownPIN).font(.title3.monospacedDigit()).accessibilityIdentifier("shownPIN") }
+                    LabeledContent("PIN") { Text(verbatim: shownPIN).font(.title3.monospacedDigit()) }
+                        .accessibilityIdentifier("shownPIN")
                 } else {
                     Button("Show the PIN") {
                         Task {

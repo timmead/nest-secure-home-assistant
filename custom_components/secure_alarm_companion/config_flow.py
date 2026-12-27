@@ -14,7 +14,7 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, Tex
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .api import SacAuthError, SacClient, SacError
-from .const import (CONF_CODELESS, CONF_CONTROLLER_PORT, CONF_ROTATE, CONF_TOKEN, DEFAULT_PORT,
+from .const import (CONF_CODELESS, CONF_CONTROLLER_PORT, CONF_RIGHT_TOLD, CONF_ROTATE, CONF_TOKEN, DEFAULT_PORT,
                     DOMAIN, TITLE)
 
 # A password field, so a form shown again after an error does not display the token.
@@ -58,7 +58,7 @@ class SacConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 await self.async_set_unique_id(DOMAIN)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title=TITLE, data=dict(user_input))
+                return self.async_create_entry(title=TITLE, data={**user_input, CONF_RIGHT_TOLD: True})
         return self.async_show_form(
             step_id="user", data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
             errors=errors)
@@ -80,7 +80,7 @@ class SacConfigFlow(ConfigFlow, domain=DOMAIN):
             errors = await self._validate(d[CONF_HOST], d[CONF_PORT], d[CONF_TOKEN])
             if errors:
                 return self.async_abort(reason=errors["base"])
-            return self.async_create_entry(title=TITLE, data=d)
+            return self.async_create_entry(title=TITLE, data={**d, CONF_RIGHT_TOLD: True})
         return self.async_show_form(step_id="hassio_confirm")
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:

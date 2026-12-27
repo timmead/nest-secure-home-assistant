@@ -3,6 +3,7 @@
 The examples in contract/companion/examples are what a real run answered. After an intended
 change, write them again with SAC_RECORD=1 and review the difference.
 """
+import asyncio
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ CONTRACT = REPO / "contract/companion"
 SCHEMA = yaml.safe_load((CONTRACT / "schema.yaml").read_text())
 SPEC = yaml.safe_load((CONTRACT / "commands.yaml").read_text())
 PIN, WRONG_PIN, ENTRY_KEY = "482915", "90817263", "AB12CD"
+JO_PIN = "739104"
 _VOLATILE = re.compile(r"(_utc|_at|_time|_ends|_report|_motion)$|^(id|job|revision|integration|app|version)$")
 
 
@@ -125,8 +127,8 @@ def test_the_commands_are_the_same_everywhere():
     class Anything:
         def __getattr__(self, name):
             return None
-    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options")}
-    table = Commands(**parts).table
+    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "alarm")}
+    table = {name: c for name, c in Commands(**parts).table.items() if not c.internal}
     assert set(table) == set(FORWARDED)
     for name, command in table.items():
         params = SCHEMA["$defs"][SPEC[name]["params"]]
@@ -214,12 +216,62 @@ async def test_a_day_of_use(hass, client, app_sim, caplog):
     wrong = await client.call("disarm", {"pin": WRONG_PIN})
     examples.take("error_pin", "Error", wrong)
     assert wrong["code"] == "pin_invalid"
-    missing = await client.call("disarm")
-    assert (missing["code"], missing["field"]) == ("invalid", "pin")
     assert (await client.call("disarm", {"pin": OWNER_PIN}))["result"] == "confirmed"
     await client.until(lambda s: s["guard"]["phase"] == "disarmed")
     examples.check()
     no_secrets(client, caplog, app_sim, OWNER_PIN, WRONG_PIN)
+
+
+async def test_people(hass, hass_admin_user, client, app_sim, caplog):
+    examples = Examples()
+    hass_admin_user.is_owner = True
+    jo = await hass.auth.async_create_user("Jo", group_ids=["system-users"])
+    await client.call("subscribe")
+    listed = await until_people(client, lambda p: any(x["name"] == "Jo" for x in p["people"]))
+    key = f"user:{jo.id}"
+    person = next(p for p in listed["people"] if p["id"] == key)
+    assert person["pin"] is None
+    schedule = {"days": [1, 3], "start_min": 540, "end_min": 1020, "start_date": "2099-01-01", "end_date": None}
+    values = {"pin": JO_PIN, "schedule": schedule}
+    await client.call("people/set", {"id": key, "revision": person["revision"], "values": values})
+    owner = next(p for p in (await client.call("people/list"))["people"] if p["owner"])
+    examples.take("error_pin_not_unique", "Error", await client.call(
+        "people/set", {"id": owner["id"], "revision": owner["revision"], "values": {"pin": JO_PIN}}))
+    examples.take("error_owner_required", "Error", await client.call("people/clear", {"id": owner["id"]}))
+    listed = await until_people(client, lambda p: all(x["pin"]["state"] in ("active", "off") for x in p["people"]
+                                                      if x["pin"]))
+    examples.take("people", "People", with_fixed_ids(listed))
+    row = next(p for p in listed["people"] if p["owner"])
+    for right, code in (("no", "not_allowed"), ("pin", "pin_required")):
+        listed = await client.call("people/set", {"id": row["id"], "revision": row["revision"], "values": {"disarm": right}})
+        row = next(p for p in listed["people"] if p["owner"])
+        examples.take(f"error_{code}", "Error", await client.call("disarm"))
+        assert examples.taken[f"error_{code}"]["value"]["code"] == code
+    no_secrets(client, caplog, app_sim, JO_PIN, OWNER_PIN)
+
+    assert await client.call("people/view_pin", {"id": key}) == {"pin": JO_PIN}
+    viewed = next(p for p in (await client.call("people/list"))["people"] if p["id"] == key)["pin"]["viewed"]
+    assert viewed["by"] == owner["name"]
+    assert (await client.call("people/sync", {}))["code"] == "unknown_command"
+    assert len((await client.call("people/suggest_pin"))["pin"]) == 6
+    await hass.auth.async_remove_user(jo)
+    await until_people(client, lambda p: "Jo" not in str(p))
+    examples.check()
+
+
+async def until_people(client, predicate):
+    for _ in range(100):
+        listed = await client.call("people/list")
+        if predicate(listed):
+            return listed
+        await asyncio.sleep(0.1)
+    raise AssertionError(listed)
+
+
+def with_fixed_ids(listed):
+    """Home Assistant's ids and the test's own user names differ from run to run."""
+    people = [{**p, "id": f"user:{i:032x}", "revision": "0123456789abcdef"} for i, p in enumerate(listed["people"], 1)]
+    return {**listed, "people": people}
 
 
 async def test_misplaced_secrets_are_not_repeated(client, app_sim, caplog):

@@ -1,6 +1,9 @@
 """The Guard as a native alarm panel (spec §6.2, §6.3)."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
+from homeassistant.auth.models import User
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity, AlarmControlPanelEntityFeature, AlarmControlPanelState, CodeFormat)
 from homeassistant.core import HomeAssistant
@@ -8,13 +11,15 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SacConfigEntry
-from .api import SacCommandError, SacError
+from .api import SacCommandError, SacError, SacManageError, SacTooOldError
 from .const import ARM_AWAY, ARM_HOME, DOMAIN
 from .entity import GuardEntity, async_add_devices
 from .mapping import panel_state
 
 PIN_OUTCOMES = {"INVALID_PIN": "invalid_pin", "PASSCODE_DISABLED": "passcode_disabled",
                 "OUTSIDE_SCHEDULE": "outside_schedule", "PIN_LOCKED_OUT": "pin_locked_out"}
+# What the app answers when it decides about the person.
+REFUSALS = {"not_allowed": "disarm_not_allowed", "pin_required": "code_required_for_you"}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry,
@@ -52,20 +57,59 @@ class GuardAlarmPanel(GuardEntity, AlarmControlPanelEntity):
         await self._arm(ARM_AWAY, code)
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
-        if code:
-            await _run(self.coordinator.client.disarm(code))
+        client = self.coordinator.client
+        if await self._as_user(lambda user, pin: client.disarm_as(user.id, user.is_admin, pin), code):
             return
-        await self._without_code(self.coordinator.client.disarm, required=True)
+        if code:
+            await _run(client.disarm(code))
+            return
+        await self._without_code(client.disarm, required=True)
+
+    async def _as_user(self, send: Callable[[User, str | None], Awaitable[dict]], code: str | None) -> bool:
+        """Let the app decide for the user behind this action. False if there is none to decide about.
+
+        Automations have no user, and neither has the HomeKit bridge. Home Assistant's own accounts
+        (add-ons, the cloud's voice assistants) are nobody in particular.
+        """
+        context = self._context  # set just before this action, so read before anything is awaited
+        if context is None or context.user_id is None:
+            return False
+        user = await self.hass.auth.async_get_user(context.user_id)
+        if user is None or not user.is_active:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="disarm_not_allowed")
+        if user.system_generated:
+            return False
+        if code == self._alarm_control_panel_option_default_code:
+            code = None  # filled in by Home Assistant: nobody typed it
+        if code is None:
+            await self._entry.runtime_data.async_prepare()
+        try:
+            await send(user, code)
+        except SacTooOldError:
+            return False
+        except SacManageError as err:
+            if err.code in REFUSALS:
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key=REFUSALS[err.code]) from err
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="command_failed",
+                                     translation_placeholders={"message": str(err)}) from err
+        except SacCommandError as err:
+            raise _translate(err) from err
+        except SacError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="cannot_connect") from err
+        return True
 
     async def async_alarm_trigger(self, code: str | None = None) -> None:
         await _run(self.coordinator.client.panic())
 
     async def _arm(self, mode: str, code: str | None) -> None:
+        client = self.coordinator.client
+        if await self._as_user(lambda user, pin: client.arm_as(user.id, user.is_admin, mode, pin), code):
+            return
         if code:
-            await _run(self.coordinator.client.arm(mode, code))
+            await _run(client.arm(mode, code))
             return
         # Send the service PIN so history says "Home Assistant", not the first user (ruling 3).
-        await self._without_code(lambda pin: self.coordinator.client.arm(mode, pin), required=False)
+        await self._without_code(lambda pin: client.arm(mode, pin), required=False)
 
     async def _without_code(self, send, *, required: bool) -> None:
         """Send with the service user's PIN; replace the user once if upstream rejects it."""

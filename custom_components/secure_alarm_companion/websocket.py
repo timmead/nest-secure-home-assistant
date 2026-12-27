@@ -64,13 +64,15 @@ async def _info(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict)
     app = hub.sections(admin=False)["app"]
     state = runtime.app_state.data if runtime.app_state else None
     integration = await async_get_integration(hass, DOMAIN)
-    managed = runtime.app_state is not None and runtime.app_state.document is not None
+    document = runtime.app_state.document if runtime.app_state else None
     return {
         "contract": {"version": CONTRACT_VERSION, "oldest": CONTRACT_OLDEST},
-        "capabilities": ["alarm", *(("setup", "options", "settings") if managed else ())],
+        "capabilities": ["alarm", *(("setup", "options", "settings") if document else ()),
+                         *(("people",) if document and "people" in document else ())],
         "versions": {"integration": str(integration.version), "app": (state or {}).get("version")},
         "app": app,
         "may": hub.rights(user),
+        "disarm": hub.right_to_disarm(user),
     }
 
 
@@ -121,15 +123,22 @@ def _guard(runtime: Any) -> dict:
 
 
 async def _arm(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
+    # Who may do it is decided by the app, except by one from before it knew the users.
     _known(params, "mode", "pin")
     mode = params.get("mode")
     if not isinstance(mode, str) or mode not in _MODES:
         raise CommandFailed("invalid", "The mode must be home or away", field="mode")
     runtime = _runtime(hass, hub)
-    pin = _pin(params, required=_guard(runtime)["pin_to_arm"])
+    pin, needed = _pin(params, required=False), _guard(runtime)["pin_to_arm"]
     client, service = runtime.client, runtime.service_user
 
     async def send() -> dict:
+        if pin is None:
+            await runtime.async_prepare()
+        try:
+            return await client.arm_as(user.id, user.is_admin, _MODES[mode], pin)
+        except SacTooOldError:
+            _pin(params, required=needed)
         if pin is not None:
             return await client.arm(_MODES[mode], pin)
         # With Home Assistant's own PIN the Guard's history says "Home Assistant". Without any,
@@ -146,12 +155,21 @@ async def _arm(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) 
 
 
 async def _disarm(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
-    # No fallback to Home Assistant's own PIN: the record would not say who disarmed.
     _known(params, "pin")
-    pin = _pin(params, required=True)
+    pin = _pin(params, required=False)
     runtime = _runtime(hass, hub)
     _guard(runtime)
-    return await _act(runtime, lambda: runtime.client.disarm(pin), lambda g: g.get("phase") == "disarmed")
+
+    async def send() -> dict:
+        if pin is None:
+            await runtime.async_prepare()
+        try:
+            return await runtime.client.disarm_as(user.id, user.is_admin, pin)
+        except SacTooOldError:
+            # Without Home Assistant's own PIN: the app does not check who may use it.
+            return await runtime.client.disarm(_pin(params, required=True))
+
+    return await _act(runtime, send, lambda g: g.get("phase") == "disarmed")
 
 
 async def _panic(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
@@ -163,12 +181,13 @@ async def _panic(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict
 
 def _forward(name: str) -> Callable[..., Awaitable[dict]]:
     async def forward(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict) -> dict:
-        return await _runtime(hass, hub).client.command(name, params)
+        return await _runtime(hass, hub).client.command(name, params, user_id=user.id)
     return forward
 
 
 FORWARDED = ("setup/get", "setup/provision", "setup/enrol", "setup/finish", "options/get", "options/set",
-             "settings/get", "settings/retry", "settings/resend", "jobs/get")
+             "settings/get", "settings/retry", "settings/resend", "jobs/get", "people/list", "people/set",
+             "people/clear", "people/view_pin", "people/suggest_pin", "people/connect", "people/remove_other")
 # Every command and who may call it. Compared with contract/companion/commands.yaml by a test.
 COMMANDS: dict[str, tuple[str, Callable[..., Awaitable[dict]] | None]] = {
     "info": (POLICY_READ, _info),

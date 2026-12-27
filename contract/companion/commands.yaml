@@ -21,3 +21,10 @@ settings/get:     {who: manage,  from: app, since: 1, params: NoParams, result: 
 settings/retry:   {who: manage,  from: app, since: 1, params: NoParams, result: Settings}
 settings/resend:  {who: manage,  from: app, since: 1, params: NoParams, result: Settings}
 jobs/get:         {who: manage,  from: app, since: 1, params: JobParams, result: Job}
+people/list:         {who: manage, from: app, since: 1, params: NoParams, result: People}
+people/set:          {who: manage, from: app, since: 1, params: PersonParams, result: People}
+people/clear:        {who: manage, from: app, since: 1, params: PersonIdParams, result: People}
+people/view_pin:     {who: manage, from: app, since: 1, params: PersonIdParams, result: Pin}
+people/suggest_pin:  {who: manage, from: app, since: 1, params: NoParams, result: Pin}
+people/connect:      {who: manage, from: app, since: 1, params: ConnectParams, result: People}
+people/remove_other: {who: manage, from: app, since: 1, params: GuardUserParams, result: People}

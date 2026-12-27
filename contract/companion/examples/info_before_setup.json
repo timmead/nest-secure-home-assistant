@@ -11,12 +11,14 @@
       "alarm",
       "setup",
       "options",
-      "settings"
+      "settings",
+      "people"
     ],
     "contract": {
       "oldest": 1,
       "version": 1
     },
+    "disarm": "yes",
     "may": {
       "control": true,
       "manage": true,

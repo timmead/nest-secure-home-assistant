@@ -1,0 +1,8 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "pin_not_unique",
+    "field": "pin",
+    "message": "This PIN cannot be used. Choose another one."
+  }
+}

@@ -443,7 +443,7 @@ run(async () => {
   await delivery();
   assert.strictEqual(elements.delivery.hidden, true);
   const pending = { state: "pending", pins: {},
-    users: [{ id: "1", name: "<b>Ann</b>", state: "active" }, { id: "2", name: "Bob", state: "removing" }],
+    users: [],
     groups: [group("passcodes", "delivered"), group("motion", "pending", "armed"), group("chimes", "sending"),
              group("location", "refused", null, "Guard answered x"), group("detects", "pending"),
              group("new_one", "pending", "retrying", "No answer")],
@@ -453,8 +453,6 @@ run(async () => {
   server.answers["settings/get"] = server.answers["settings/retry"] = server.answers["settings/resend"] = pending;
   await delivery();
   assert.strictEqual(elements.delivery.hidden, false);
-  assert.deepStrictEqual(lines("deliveryusers"),
-    ["<b>Ann</b>: PIN works", "Bob: removed, but the PIN may still work"]);
   assert.deepStrictEqual(lines("deliverygroups"), ["PINs and keys: on the Guard",
     "Guard motion sensing: waiting until the alarm is off", "Chimes: sending",
     "Rooms and names: the Guard refused it (Guard answered x)", "List of Detects: about to be sent",
@@ -469,6 +467,105 @@ run(async () => {
   server.down = true;
   elements.deliveryretry.listeners.click(); await settle();
   assert.strictEqual(text("deliveryerror"), "Could not reach the app. Try again.");
+});
+""")
+
+
+PEOPLE = """
+const pin = (more = {}) => ({ state: "active", enabled: true, guard_owner: false, schedule: null,
+                              in_schedule: true, viewed: null, ...more });
+const who = (id, name, more = {}) => ({ id, name, owner: false, admin: false, active: true, disarm: "no",
+                                        can_sign_in: true, revision: "r-" + id, pin: null, ...more });
+const press = async (id) => { (elements[id].onclick || elements[id].listeners.click)(); await settle(); };
+const row = (i) => elements.peoplelist.children[i].children;
+"""
+
+
+def test_the_people_panel(tmp_path):
+    in_stub_browser(tmp_path, PANELS + PEOPLE + """
+run(async () => {
+  const schedule = { days: [1, 2], start_min: 540, end_min: 1440, start_date: null, end_date: "2027-02-01" };
+  const list = { known: true, removing: [{ name: "Old" }],
+    others: [{ id: "user_7", name: "<b>Guest</b>", guard_owner: false, state: "active" }],
+    people: [who("o", "Tina", { owner: true, disarm: "yes", pin: pin({ guard_owner: true }) }),
+             who("jo", "<b>Jo</b>", { active: false, pin: pin({ state: "changing", schedule }) }),
+             who("sam", "Sam"), who("cat", "Cat", { can_sign_in: false, disarm: null })] };
+  server.answers["people/list"] = list;
+  await loadPeople();
+  assert.strictEqual(elements.people.hidden, false);
+  assert.strictEqual(row(0)[0], "Tina (owner): PIN works; may disarm from Home Assistant ");
+  assert.strictEqual(row(1)[0], "<b>Jo</b>: the old PIN may still work; may not disarm from Home Assistant; deactivated in Home Assistant; "
+    + "Mon, Tue 09:00 to 00:00, until 2027-02-01 ");
+  assert.strictEqual(row(2)[0], "Sam: no PIN; may not disarm from Home Assistant ");
+  assert.strictEqual(row(3)[0], "Cat: no PIN ");
+  assert.match(elements.peoplelist.children[4].textContent, /^Old: removed, but the PIN may still work/);
+  const before = elements.peoplelist.children;
+  await loadPeople();
+  assert.strictEqual(elements.peoplelist.children, before);  // unchanged rows keep the focus
+
+  // the owner cannot be limited or removed
+  row(0)[1].listeners.click();
+  assert(elements.personlimits.hidden && elements.personclear.hidden && !elements.personview.hidden);
+
+  // an existing schedule comes back as it was
+  row(1)[1].listeners.click();
+  assert(!elements.personlimits.hidden && !elements.personschedule.hidden);
+  elements.personend.value = "18:30";
+  let sent;
+  server.answers["people/set"] = (params) => { sent = params; return list; };
+  await press("personsave");
+  assert.deepStrictEqual(sent, { id: "jo", revision: "r-jo", values: { enabled: true, schedule:
+    { days: [1, 2], start_min: 540, end_min: 1110, start_date: null, end_date: "2027-02-01" } } });
+  assert(elements.personedit.hidden);
+
+  // view, and hide again
+  server.answers["people/view_pin"] = { pin: "1234" };
+  row(1)[1].listeners.click();
+  await press("personview");
+  assert.strictEqual(text("personshown"), "1234");
+  row(2)[1].listeners.click();
+  assert.strictEqual(text("personshown"), "");
+
+  // a new PIN; a refusal keeps what was typed
+  assert(elements.personview.hidden && elements.personclear.hidden);
+  server.answers["people/suggest_pin"] = { pin: "482915" };
+  await press("personsuggest");
+  server.answers["people/set"] = { error: { code: "pin_not_unique", message: "Choose another one." } };
+  await press("personsave");
+  assert.strictEqual(text("peopleresult"), "Choose another one.");
+  assert.strictEqual(elements.personpin.value, "482915");
+  await press("personclose");
+  assert.strictEqual(elements.personpin.value, "");
+
+  // the right to disarm alone, for somebody without a PIN; nobody signs in as Cat
+  row(2)[1].listeners.click();
+  assert.strictEqual(elements.persondisarm.value, "no");
+  elements.persondisarm.value = "pin";
+  server.answers["people/set"] = (params) => { sent = params; return list; };
+  await press("personsave");
+  assert.deepStrictEqual(sent, { id: "sam", revision: "r-sam", values: { disarm: "pin" } });
+  row(3)[1].listeners.click();
+  assert.strictEqual(elements.personright.hidden, true);
+
+  // removing takes two presses
+  row(1)[1].listeners.click();
+  server.answers["people/clear"] = list;
+  await press("personclear");
+  assert.deepStrictEqual(calls("people/clear"), []);
+  await press("personclear");
+  assert.deepStrictEqual(calls("people/clear"), [["people/clear", { id: "jo" }]]);
+
+  // a user from before
+  const [, select, connect, remove] = elements.peopleothers.children[0].children;
+  assert.deepStrictEqual(select.children.map((o) => o.value), ["", "sam", "cat"]);
+  server.answers["people/connect"] = server.answers["people/remove_other"] = list;
+  connect.listeners.click(); await settle();
+  assert.deepStrictEqual(calls("people/connect"), []);
+  select.value = "sam";
+  connect.listeners.click(); await settle();
+  assert.deepStrictEqual(calls("people/connect"), [["people/connect", { id: "sam", guard_user: "user_7" }]]);
+  remove.onclick(); remove.onclick(); await settle();
+  assert.deepStrictEqual(calls("people/remove_other"), [["people/remove_other", { guard_user: "user_7" }]]);
 });
 """)
 

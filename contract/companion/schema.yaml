@@ -13,12 +13,11 @@ $defs:
     additionalProperties: false
     properties:
       mode: {enum: [home, away]}
-      pin: {type: string, description: "Required when guard.pin_to_arm is true."}
+      pin: {type: string, description: "Needed when guard.pin_to_arm is true and info.disarm is not yes."}
   DisarmParams:
     type: object
-    required: [pin]
     additionalProperties: false
-    properties: {pin: {type: string}}
+    properties: {pin: {type: string, description: Not needed when info.disarm is yes.}}
   Outcome:
     type: object
     required: [result]
@@ -60,9 +59,124 @@ $defs:
     additionalProperties: false
     properties: {id: {type: string}}
 
+  PersonIdParams:
+    type: object
+    required: [id]
+    additionalProperties: false
+    properties: {id: {type: string}}
+  PersonParams:
+    type: object
+    required: [id, revision, values]
+    additionalProperties: false
+    properties:
+      id: {type: string}
+      revision: {type: string, description: The person's revision from the last answer.}
+      values:
+        type: object
+        description: Only what to change. Without a PIN yet, only disarm can be changed alone.
+        additionalProperties: false
+        properties:
+          pin: {type: string, description: 4 to 8 digits.}
+          enabled: {type: boolean}
+          schedule: {$ref: "#/$defs/Schedule"}
+          disarm: {$ref: "#/$defs/Right"}
+  ConnectParams:
+    type: object
+    required: [id, guard_user]
+    additionalProperties: false
+    properties: {id: {type: string}, guard_user: {type: string, description: The id of one of others.}}
+  GuardUserParams:
+    type: object
+    required: [guard_user]
+    additionalProperties: false
+    properties: {guard_user: {type: string}}
+
+  Schedule:
+    description: >-
+      When the PIN works, in the time zone of Home Assistant; null means always. An end before the
+      start runs past midnight, and each day in the list then has its early hours and its evening:
+      Friday 22:00 to 06:00 is Friday until 6:00 and again from 22:00.
+    type: [object, "null"]
+    required: [days, start_min, end_min]
+    additionalProperties: false
+    properties:
+      days: {type: array, items: {type: integer, minimum: 1, maximum: 7}, minItems: 1, description: 1 is Monday.}
+      start_min: {type: integer, minimum: 0, maximum: 1439, description: Minutes after midnight.}
+      end_min: {type: integer, minimum: 0, maximum: 1440}
+      start_date: {type: [string, "null"], description: "YYYY-MM-DD, the first day."}
+      end_date: {type: [string, "null"], description: "YYYY-MM-DD, the last day."}
+
+  Pin:
+    type: object
+    required: [pin]
+    properties: {pin: {type: string, description: Hide it again when the app leaves the screen. Never save it.}}
+
+  Right:
+    enum: ["no", pin, "yes"]
+    description: >-
+      Whether this user may disarm from Home Assistant: never, with a PIN each time, or without one.
+      At first yes for administrators and no for everyone else. The keypad does not ask.
+
+  PinState:
+    enum: [active, "off", changing, not_yet_active]
+    description: >-
+      active and off are confirmed by the Guard. changing: the old PIN may still work.
+      not_yet_active: the new one does not work yet.
+  People:
+    type: object
+    required: [known, people, others, removing]
+    properties:
+      known: {type: boolean, description: "False until the integration has sent the first list."}
+      people:
+        type: array
+        description: Everyone in Home Assistant, the owner first. Add, rename and delete them there.
+        items:
+          type: object
+          required: [id, name, owner, admin, active, can_sign_in, revision, disarm, pin]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            owner: {type: boolean}
+            admin: {type: boolean}
+            active: {type: boolean, description: "False: deactivated in Home Assistant, so the PIN is off."}
+            can_sign_in: {type: boolean}
+            revision: {type: string}
+            disarm: {anyOf: [{$ref: "#/$defs/Right"}, {type: "null", description: Has no login.}]}
+            pin:
+              type: [object, "null"]
+              required: [state, enabled, guard_owner, schedule, in_schedule, viewed]
+              properties:
+                state: {$ref: "#/$defs/PinState"}
+                enabled: {type: boolean, description: What an administrator chose.}
+                guard_owner: {type: boolean, description: "True: it can be changed, but not removed or limited."}
+                schedule: {$ref: "#/$defs/Schedule"}
+                in_schedule: {type: boolean}
+                viewed:
+                  type: [object, "null"]
+                  required: [at, by]
+                  properties: {at: {type: string}, by: {type: [string, "null"]}}
+      others:
+        type: array
+        description: Users of the Guard who belong to nobody in Home Assistant. Their PINs work.
+        items:
+          type: object
+          required: [id, name, guard_owner, state]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            guard_owner: {type: boolean}
+            state: {$ref: "#/$defs/PinState"}
+      removing:
+        type: array
+        description: Removed, but the PIN may still work until the Guard confirms it.
+        items:
+          type: object
+          required: [name]
+          properties: {name: {type: string}}
+
   Info:
     type: object
-    required: [contract, capabilities, versions, app, may]
+    required: [contract, capabilities, versions, app, may, disarm]
     properties:
       contract:
         type: object
@@ -71,7 +185,7 @@ $defs:
       capabilities:
         type: array
         items: {type: string}
-        description: "What can be done now: alarm, setup, options, settings. Ask this, not the versions."
+        description: "What can be done now: alarm, setup, options, settings, people. Ask this, not the versions."
       versions:
         type: object
         required: [integration, app]
@@ -81,6 +195,11 @@ $defs:
         type: object
         required: [view, control, manage]
         properties: {view: {type: boolean}, control: {type: boolean}, manage: {type: boolean}}
+      disarm:
+        anyOf: [{$ref: "#/$defs/Right"}, {type: "null"}]
+        description: >-
+          What the user who asks may do. It can change at any time, so expect not_allowed and
+          pin_required. null: the app is too old to decide, so always send a PIN.
 
   Event:
     type: object
@@ -275,6 +394,10 @@ $defs:
           - pin_locked_out
           - pin_disabled
           - outside_schedule
+          - not_allowed         # an administrator has not given this user the right to disarm
+          - pin_required        # ask for a PIN, then send the command again with it
+          - pin_not_unique      # another PIN must be chosen; does not say whose it is
+          - owner_required      # the Guard cannot be without its owner
           - failed              # an error inside the app or the integration
           - unauthorized        # Home Assistant's own
           - unknown_command     # Home Assistant's own: the integration is older than the client

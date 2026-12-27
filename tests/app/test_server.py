@@ -5,6 +5,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from unittest import mock
 
 import pytest
 
@@ -89,7 +90,7 @@ def provisioner(controller):
             return None
 
     return Commands(controller=controller, enrolment=Rest(), setup=Rest(), jobs=NoJobs(), outbox=Rest(),
-                    options=Rest())
+                    options=Rest(), people=mock.Mock(), alarm=mock.Mock())
 
 
 PROVISION = "/controller/v2/commands/setup/provision"
@@ -205,7 +206,8 @@ class FakeCommands:
     def __init__(self, error=None):
         self.error, self.calls, self.number = error, [], 1
 
-    def run(self, name, params):
+    def run(self, name, params, caller=None):
+        self.caller = caller
         self.calls.append((name, params))
         if self.error:
             raise self.error
@@ -238,6 +240,23 @@ def test_command_errors(serve, caplog):
     status, _, body = call(url, "POST", {})
     assert status == 500 and json.loads(body)["error"]["code"] == "failed"
     assert "482915" not in body and "482915" not in caplog.text and "RuntimeError" in caplog.text
+
+
+def test_a_command_knows_who_asks(serve):
+    fake = FakeCommands()
+    url = serve(ingress=True, commands=fake) + "/controller/v2/commands/people/view_pin"
+    for headers, caller in (({}, None), ({"X-Remote-User-Id": "u1"}, "u1")):
+        req = urllib.request.Request(url, data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", **headers})
+        urllib.request.urlopen(req, timeout=10).close()
+        assert fake.caller == caller
+
+
+def test_only_the_list_of_people_may_be_long(serve):
+    base = serve(ingress=True, commands=FakeCommands()) + "/controller/v2/commands/people/"
+    long = b'{"x": "' + b"x" * 50_000 + b'"}'
+    assert call(base + "sync", "POST", raw=long)[0] == 200
+    assert call(base + "set", "POST", raw=long)[0] == 413
 
 
 @pytest.mark.parametrize("path", ["provision", "enrol", "setup", "settings", "settings/retry"])

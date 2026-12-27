@@ -351,5 +351,7 @@ class Outbox:
             else:
                 state = "changing" if others else "not_yet_active"
             out.append({"id": u["id"], "name": u["name"], "state": state})
-        gone = dict.fromkeys(who(h) for h in held if who(h) not in {who(u) for u in self._marks})
+        # The same fingerprint under another name is a renamed user, whose PIN should work.
+        gone = dict.fromkeys(who(h) for h in held if who(h) not in {who(u) for u in self._marks}
+                             and h["fp"] not in {u["fp"] for u in self._marks})
         return out + [{"id": i, "name": name, "state": "removing"} for i, name in gone]

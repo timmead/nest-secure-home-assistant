@@ -37,7 +37,7 @@
     "step": {
       "init": {
         "title": "Actions without a code",
-        "description": "Automations and dashboard buttons can arm and disarm without a code. Home Assistant then uses its own Guard user, \"Home Assistant\", whose random 8-digit passcode is stored in Home Assistant and never shown. That passcode also works on the Guard's keypad. Anyone who can call services in Home Assistant can disarm.",
+        "description": "Automations and dashboard buttons can arm and disarm without a code. Home Assistant then uses its own Guard user, \"Home Assistant\", whose random 8-digit passcode is stored in Home Assistant and never shown. That passcode also works on the Guard's keypad. Who may disarm from a dashboard is chosen in the Secure Alarm Companion app, under People. Automations, and Apple Home through the HomeKit bridge, are not checked.",
         "data": {
           "codeless_disarm": "Allow arming and disarming without a code",
           "rotate_service_passcode": "Change the Home Assistant user's passcode now"
@@ -56,6 +56,21 @@
     "guard_pins_not_updated": {
       "title": "A PIN change has not reached the Guard",
       "description": "The Guard still has the previous list of PINs, so a removed or changed PIN may still work at its keypad, and a new one may not work yet. Open the Secure Alarm Companion app and look under \"Settings on the Guard\" for the reason. This message goes away once the Guard confirms the change."
+    },
+    "disarm_right_new": {
+      "title": "Some people can no longer disarm from Home Assistant",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Some people can no longer disarm from Home Assistant",
+            "description": "You now choose who may disarm from a dashboard or the phone. At first only administrators may, so these people no longer can: {names}.\n\nTo allow someone, open the Secure Alarm Companion app and edit them under \"People\". PINs at the Guard's keypad and automations work as before.\n\nPress Submit to remove this message."
+          }
+        }
+      }
+    },
+    "people_unknown": {
+      "title": "Connect the Guard's users to people in Home Assistant again",
+      "description": "The app no longer knows which of the Guard's users belongs to whom. This happens after a new Home Assistant installation, or if the app's own record was damaged. No PIN was removed, and all of them still work at the keypad. Open the Secure Alarm Companion app and, under \"People\", connect each user or remove it."
     }
   },
   "exceptions": {
@@ -70,6 +85,12 @@
     },
     "outside_schedule": {
       "message": "This passcode is outside its scheduled hours."
+    },
+    "disarm_not_allowed": {
+      "message": "You may not disarm from Home Assistant. An administrator can allow it in the Secure Alarm Companion app, under People."
+    },
+    "code_required_for_you": {
+      "message": "Enter your passcode."
     },
     "code_required": {
       "message": "A passcode is required to disarm."

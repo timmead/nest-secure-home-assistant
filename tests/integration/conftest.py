@@ -93,6 +93,14 @@ def _start(tmp_path: Path, *, empty: bool, whole_app: bool = False) -> Sim:
                 if proc.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("simulator did not start:\n" + (tmp_path / "sim.log").read_text())
                 time.sleep(0.1)
+        while whole_app:  # this port opens last, once the simulated Guard is connected
+            try:
+                socket.create_connection(("127.0.0.1", controller_port), timeout=1).close()
+                break
+            except OSError:
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("simulator did not start:\n" + (tmp_path / "sim.log").read_text())
+                time.sleep(0.1)
         token = (workdir / ("owner-service-v2" if whole_app else "") / "accounts" / "api-token").read_text().strip()
     except BaseException:
         proc.kill()

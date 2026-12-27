@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import discovery, guard_logs, host_address, staging
+from .alarm import Alarm
 from .arm_history import ArmHistory
 from .commands import Commands
 from .controller import Controller
@@ -33,6 +34,7 @@ from .lock_notify import Notifier
 from .options import DEFAULT_OPTIONS_FILE, load_options
 from .outbox import Outbox, make_gate
 from .paths import Layout
+from .people import People
 from .server import make_server
 from .settings_push import GatewayPush, safe_cleanup
 
@@ -68,6 +70,13 @@ def refresh_once(controller: Controller) -> None:
         controller.refresh()
     except Exception:
         log.exception("refresh failed; the lifecycle loop continues")
+
+
+def tick_people(people: People) -> None:
+    try:
+        people.tick()
+    except Exception as err:  # never the message: users hold PINs
+        log.error("following Home Assistant's users failed: %s", type(err).__name__)
 
 
 def observe_arm_state(api: GuardApi, history: ArmHistory, links: LinkStore, *,
@@ -145,12 +154,18 @@ def main() -> int:
     outbox = Outbox(layout, push, read_settings=partial(_read_json, layout.settings_file),
                     target=partial(ready_target, layout), hardware=hardware,
                     gate=make_gate(layout, push, GuardApi(GUARD_API_URL, token, timeout=3.0), hardware))
+    people = People(layout, GuardApi(GUARD_API_URL, token), outbox,
+                    ready=lambda: ready_target(layout) is not None,
+                    read_settings=partial(_read_json, layout.settings_file))
     commands = Commands(
         controller=controller, jobs=jobs, outbox=outbox,
         enrolment=Enrolment(layout, jobs, hardware),
         setup=FinishSetup(layout, GuardApi(GUARD_API_URL, token), jobs, hardware,
                           timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox),
-        options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None))
+        options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None),
+        people=people,
+        alarm=Alarm(GuardApi(GUARD_API_URL, token), people,
+                    read_settings=partial(_read_json, layout.settings_file)))
     try:
         lock_link = start_lock_link(layout, supervisor_token, GuardApi(GUARD_API_URL, token))
     except Exception as err:  # the rest of the app works without it
@@ -178,6 +193,7 @@ def main() -> int:
     while True:
         safe_cleanup(layout, push.running)
         refresh_once(controller)
+        tick_people(people)
         time.sleep(5)
 
 

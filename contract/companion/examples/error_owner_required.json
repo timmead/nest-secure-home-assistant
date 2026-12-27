@@ -1,0 +1,7 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "owner_required",
+    "message": "The Guard needs its owner. Change the PIN instead."
+  }
+}

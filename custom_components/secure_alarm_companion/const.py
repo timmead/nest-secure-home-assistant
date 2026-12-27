@@ -12,6 +12,7 @@ LOGGER = logging.getLogger(__package__)
 CONF_TOKEN = "token"
 CONF_CONTROLLER_PORT = "controller_port"
 CONF_SERVICE_USER = "service_user"   # {"id": str, "pin": str} in entry.data
+CONF_RIGHT_TOLD = "disarm_right_told"  # nobody needs to hear that the right to disarm is new
 CONF_CODELESS = "codeless_disarm"    # option, default True
 CONF_ROTATE = "rotate_service_passcode"
 

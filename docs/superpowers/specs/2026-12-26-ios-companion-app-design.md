@@ -174,11 +174,26 @@ What to build:
 
 - An **outbox**: each change marks the affected traits as dirty, changes are merged, and only the core traits plus the dirty ones are sent.
 - A status per setting: *pending*, *applied*, *refused*. "Applied" means the device acknowledged it.
+- That status is for the system, not a list for the user. See "Showing delivery" below.
 - Automatic retry after the Guard reconnects or the app restarts.
 - Separate delivery to each Detect, with its own status, since they sleep and connect on their own schedule.
 - Removing a user or PIN goes first, and the UI says it is not finished until the Guard confirms.
 
+**Showing delivery** (user's direction, 2026-12-26). Neither front end lists the settings groups and their delivery states. A saved change simply looks saved. Something appears only when it needs attention, next to the item it concerns:
+
+| Situation | What the user sees |
+|---|---|
+| Delivered, or sent within the normal time | Nothing |
+| A removed or changed PIN that may still work | Always shown on that person, from the first moment |
+| A new PIN that does not work yet | Shown on that person |
+| Waiting: Guard offline, or alarm on | One line on the screen where the change was made |
+| Refused, or late | A warning on the item, with *Try again* |
+
+The full list stays available in diagnostics. The HA app's page shows it today as a development aid, and loses it when that page is redesigned as a wizard.
+
 ### 6.3 People and PINs
+
+> **Superseded in part by the [People and PINs design](2026-12-26-people-and-pins-design.md)** (2026-12-26). Home Assistant's users are the source of truth, and our app stores only a PIN and settings against them. An administrator decides who may disarm.
 
 The goal is one person, one PIN, everywhere. This is the "next project" named by the [lock link design](2026-12-23-lock-link-design.md). It is bigger than the iOS app, so it gets its own design, but the app's API must be shaped for it from the start.
 
@@ -301,7 +316,7 @@ All of them depend on 6.2. Limits and choices come from the HA app, so the two f
 ### 8.3 Operation
 
 - Home screen: mode dial for Off, Home and Away; countdowns; open sensors; alarm state; panic; recent activity.
-- Works with the integration alone. Alarmo is neither required nor called.
+- Works with the integration alone, without Alarmo: see [People and PINs, 4.1](2026-12-26-people-and-pins-design.md#41-alarmo-as-a-requirement).
 - An accepted command is not a state change. The dial shows *in progress* until the Guard reports the new state. The real Guard has completed an arm request after we reported a timeout, so a timeout must read as "not confirmed" and never as "failed".
 - When the connection drops, the last state is shown as old, with its time. Arm state is never guessed.
 

@@ -131,6 +131,16 @@ class CompanionHub:
         return {"view": self.may(user, POLICY_READ), "control": self.may(user, POLICY_CONTROL),
                 "manage": user.is_admin}
 
+    def right_to_disarm(self, user: User) -> str | None:
+        """no, pin or yes, as the app will decide. None: an older app, which wants a PIN."""
+        if not self.may(user, POLICY_CONTROL):
+            return "no"
+        app = self.entry.runtime_data.app_state if self.entry else None
+        rights = ((app.document if app else None) or {}).get("people", {}).get("rights")
+        if rights is None:
+            return None
+        return rights.get(user.id) or ("yes" if user.is_admin else "no")
+
     def sections(self, *, admin: bool, last_guard: dict[str, Any] | None = None) -> dict[str, Any]:
         runtime = self.entry.runtime_data if self.entry else None
         app = runtime.app_state if runtime else None

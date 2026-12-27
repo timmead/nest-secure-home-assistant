@@ -9,15 +9,22 @@ struct Dial: View {
 
     @ScaledMetric(relativeTo: .largeTitle) private var size = 232
 
-    private var color: Color {
-        guard store.isCurrent else { return .gray }
+    /// What the countdown began with, as far as this app has seen: the Guard only says when it ends.
+    @State private var whole = 1
+
+    /// Nil while the Guard's own ring would be dark, and when the state is not from now.
+    private var light: Color? {
+        guard store.isCurrent else { return nil }
         return switch guardian.phase {
-        case .alarm: .red
-        case .entryDelay: .orange
-        case .arming, .armed: guardian.mode == .home ? .teal : .indigo
-        case .disarmed, .unknown, nil: .gray
+        case .alarm: Theme.alarm
+        case .entryDelay: Theme.entry
+        case .arming: Theme.arming
+        case .armed: Theme.armed
+        case .disarmed, .unknown, nil: nil
         }
     }
+
+    private var isAlarm: Bool { store.isCurrent && guardian.phase == .alarm }
 
     private var symbol: String {
         switch guardian.phase {
@@ -52,16 +59,15 @@ struct Dial: View {
         }
     }
 
-    private var isFilled: Bool { store.isCurrent && [.alarm, .entryDelay, .armed].contains(guardian.phase) }
-
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { time in
             let seconds = store.secondsLeft(at: time.date)
+            let width = min(size, 320)
             VStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 44, weight: .semibold))
-                    .symbolEffect(.pulse, isActive: store.isCurrent && guardian.phase == .alarm)
-                Text(headline).font(.title.bold())
+                    .font(.system(size: 44, weight: .regular))
+                    .foregroundStyle(isAlarm ? AnyShapeStyle(.red) : guardian.phase == .armed && store.isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                Text(headline).font(.title.weight(.semibold)).foregroundStyle(isAlarm ? Color.red : .primary)
                 if let detail = detail(seconds) {
                     Text(detail)
                         .font(.subheadline)
@@ -72,15 +78,15 @@ struct Dial: View {
             }
             .multilineTextAlignment(.center)
             .minimumScaleFactor(0.6)
-            .padding(28)
-            .frame(width: min(size, 320), height: min(size, 320))
-            .foregroundStyle(isFilled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(isFilled ? AnyShapeStyle(color.gradient) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
-                        in: .circle)
-            .overlay { Circle().strokeBorder(color.opacity(isFilled ? 0 : 0.5), lineWidth: 6) }
+            .padding(32)
+            .frame(width: width, height: width)
+            .background(Theme.surface(radius: width / 2), in: .circle)
+            .overlay { LightRing(color: light, left: seconds.map { min(1, Double($0) / Double(whole)) } ?? 1, pulses: isAlarm) }
+            .shadow(color: light?.opacity(0.45) ?? .black.opacity(0.12), radius: 14, y: light == nil ? 6 : 0)
             .animation(.smooth, value: guardian.phase)
         }
-        .padding(.top, 8)
+        .onChange(of: guardian.countdownEnds, initial: true) { whole = max(1, store.secondsLeft(at: .now) ?? 1) }
+        .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("dial")
         .accessibilityAddTraits(.updatesFrequently)
@@ -90,10 +96,10 @@ struct Dial: View {
 struct ModeButtons: View {
     let store: AlarmStore
     let guardian: Guard
-    @ScaledMetric(relativeTo: .title2) private var iconHeight = 28
+    @ScaledMetric(relativeTo: .title2) private var size = 72
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 0) {
             button(.disarmed, isPending: store.pending == .disarm, isEnabled: store.canDisarm) { await store.disarm() }
             ForEach([Mode.home, .away], id: \.self) { mode in
                 button(mode, isPending: store.pending == .arm(mode), isEnabled: store.canArm(mode)) { await store.arm(mode) }
@@ -107,24 +113,24 @@ struct ModeButtons: View {
         // While it counts down or sounds, turning it off is the one thing that matters.
         let isUrgent = mode == .disarmed && isEnabled && [.entryDelay, .alarm].contains(guardian.phase)
         return Button { Task { await action() } } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 ZStack {
                     Image(systemName: Wording.symbol(mode)).opacity(isPending ? 0 : 1)
                     if isPending { ProgressView() }
                 }
                 .font(.title2)
-                .frame(height: iconHeight)
+                .foregroundStyle(isUrgent ? AnyShapeStyle(.white) : isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .frame(width: min(size, 96), height: min(size, 96))
+                .background(isUrgent ? AnyShapeStyle(Theme.urgent) : AnyShapeStyle(Theme.surface(radius: min(size, 96) / 2)), in: .circle)
+                .shadow(color: .black.opacity(0.18), radius: 2.5, y: 2)
+                .overlay { Circle().strokeBorder(Theme.armed, lineWidth: isSelected ? 2.5 : 0) }
                 Text(Wording.name(mode)).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isUrgent ? AnyShapeStyle(.red) : isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .foregroundStyle(isUrgent ? AnyShapeStyle(.white) : isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-            .background(isUrgent ? AnyShapeStyle(.red) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
-                        in: .rect(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.tint, lineWidth: isSelected ? 2 : 0) }
             .opacity(isEnabled || isSelected || isPending ? 1 : 0.45)
         }
-        .buttonStyle(TileStyle())
+        .buttonStyle(PressedStyle())
         .disabled(!isEnabled)
         .accessibilityLabel(mode == .disarmed ? Text("Disarm") : Text("Arm \(Text(Wording.name(mode)))"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -135,7 +141,7 @@ struct ModeButtons: View {
 
 /// Unlike `.plain`, it does not dim a disabled button: the mode that is on cannot be tapped, and
 /// must still stand out.
-private struct TileStyle: ButtonStyle {
+struct PressedStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(.rect)

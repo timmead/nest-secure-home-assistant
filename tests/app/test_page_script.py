@@ -572,7 +572,9 @@ run(async () => {
   assert.deepStrictEqual([elements.pinask.open, text("pindots"), text("notice")], [false, "", "That PIN is not right."]);
   assert.deepStrictEqual(calls("alarm/disarm").at(-1), ["alarm/disarm", { admin: true, pin: "1234" }]);
   const sent = calls("alarm/disarm").length;
-  await press("mode-disarmed"); await key("✕");
+  await press("mode-disarmed"); await key("7"); await key("✕");
+  assert.deepStrictEqual([elements.pinask.open, text("pindots")], [true, ""]);  // first it clears
+  await key("✕");
   assert.strictEqual(calls("alarm/disarm").length, sent + 1);  // only the first question
   assert.strictEqual(text("notice"), "");
   // a refusal is certain; no answer is not

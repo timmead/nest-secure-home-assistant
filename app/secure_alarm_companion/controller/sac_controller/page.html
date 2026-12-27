@@ -726,15 +726,16 @@ function askPin(title) {
     };
     const finish = (entered) => { pin = ""; say(); box.onclose = box.onkeydown = null; box.close(); done(entered); };
     const press = (key) => {
-      if (key === "✕") return finish(null);
+      if (key === "✕" && !pin) return finish(null);
       if (key === "✓") return pin.length >= 4 && finish(pin);
-      if (pin.length < 8) pin += key;
+      if (key === "✕") pin = "";
+      else if (pin.length < 8) pin += key;
       return say();
     };
     $("pinasktitle").textContent = title;
     $("pinkeys").replaceChildren(...KEYS.map((key) => {
       const button = element("button", { type: "button", textContent: key, className: "✕✓".includes(key) ? "mark" : "" });
-      button.setAttribute("aria-label", { "✕": "Cancel", "✓": "Done" }[key] || key);
+      button.setAttribute("aria-label", { "✕": "Clear or cancel", "✓": "Done" }[key] || key);
       button.addEventListener("click", () => press(key));
       return button;
     }));

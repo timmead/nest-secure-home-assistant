@@ -14,11 +14,12 @@ enum Wording {
         }
     }
 
+    /// The symbols on the Guard itself.
     static func symbol(_ mode: Mode?) -> String {
         switch mode {
         case .disarmed: "shield.slash"
-        case .home: "house.fill"
-        case .away: "lock.shield.fill"
+        case .home: "shield"
+        case .away: "shield.fill"
         case .unknown, nil: "questionmark"
         }
     }

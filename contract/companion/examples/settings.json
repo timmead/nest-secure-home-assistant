@@ -5,7 +5,7 @@
     "detects": [
       {
         "id": "18b4300000000002",
-        "name": "Entryway Door Sensor",
+        "name": "Door Sensor",
         "reason": null,
         "state": "delivered"
       }

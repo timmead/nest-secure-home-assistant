@@ -183,6 +183,64 @@ $defs:
             kind: {enum: [guard, detect]}
             area: {type: [string, "null"], description: The id of an area.}
             pending: {type: boolean, description: "True: asked for, and not yet so in Home Assistant."}
+  DetectIdParams:
+    type: object
+    required: [id]
+    additionalProperties: false
+    properties: {id: {type: string}}
+  DetectParams:
+    type: object
+    required: [id, revision, values]
+    additionalProperties: false
+    properties:
+      id: {type: string}
+      revision: {type: string, description: The Detect's revision from the last answer.}
+      values: {type: object, description: Only the settings to change.}
+  PairParams:
+    description: >-
+      Starts the job pair_detect. Its steps are connect, find, join, register and save. Its errors are
+      guard_unreachable, detect_not_found, detect_not_joined and not_saved. Refused while the alarm is on.
+    type: object
+    required: [entry_key, placement, name]
+    additionalProperties: false
+    properties:
+      entry_key: {type: string, description: 6 letters and digits on the back of the Detect. Never saved.}
+      placement: {type: string}
+      name: {type: string}
+      area: {type: string, description: The id of an area of rooms/list.}
+  Detects:
+    description: >-
+      The paired Detects and their settings. The room of each is in rooms/list. A setting without an
+      effect at a Detect's placement keeps its value; do not show it.
+    type: object
+    required: [detects, fields, quiet_open, pairing]
+    properties:
+      detects:
+        type: array
+        items:
+          type: object
+          required: [id, values, revision, online, battery, serial, version, settings]
+          properties:
+            id: {type: string}
+            values: {type: object}
+            revision: {type: string}
+            online: {type: boolean}
+            battery: {type: [string, "null"]}
+            serial: {type: [string, "null"]}
+            version: {type: [string, "null"]}
+            settings: {enum: [pending, refused, delivered], description: Whether it has accepted its settings.}
+      fields:
+        type: object
+        additionalProperties:
+          type: object
+          required: [type]
+          properties:
+            type: {enum: [boolean, choice, text]}
+            choices: {type: array}
+            max: {type: integer, description: The most characters of a text.}
+            placements: {type: array, description: Where it has an effect. Missing means everywhere.}
+      quiet_open: {type: boolean, description: "False: the Guard's option is off, so no Detect has Quiet open."}
+      pairing: {anyOf: [{$ref: "#/$defs/Job"}, {type: "null"}], description: The job that is running.}
   People:
     type: object
     required: [known, people, others, removing]
@@ -251,7 +309,7 @@ $defs:
       capabilities:
         type: array
         items: {type: string}
-        description: "What can be done now: alarm, activity, setup, options, settings, people, rooms. Ask this, not the versions."
+        description: "What can be done now: alarm, activity, setup, options, settings, people, rooms, detects. Ask this, not the versions."
       versions:
         type: object
         required: [integration, app]
@@ -420,6 +478,9 @@ $defs:
         type: [object, "null"]
         required: [code, message]
         properties: {code: {type: string}, message: {type: string}}
+      result:
+        type: [object, "null"]
+        properties: {detect: {type: string, description: The Detect that was paired.}}
       started_at: {type: string}
       finished_at: {type: [string, "null"]}
       log: {type: array, items: {type: string}, description: Only from the commands, not in events.}
@@ -460,6 +521,7 @@ $defs:
           - not_ready           # an earlier setup step is missing
           - already_done
           - invalid             # field names the parameter
+          - armed               # turn the alarm off first
           - conflict            # changed by someone else; read again
           - busy                # job names the running job
           - not_found

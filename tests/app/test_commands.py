@@ -58,7 +58,7 @@ def fake():
 @pytest.fixture
 def commands(layout, fake):
     return Commands(controller=fake, enrolment=fake, setup=fake, outbox=fake, options=fake, jobs=Jobs(layout),
-                    people=FakePeople(), rooms=FakePeople(), alarm=FakePeople(), home=FakePeople())
+                    people=FakePeople(), rooms=FakePeople(), detects=FakePeople(), alarm=FakePeople(), home=FakePeople())
 
 
 @pytest.mark.parametrize("state,checks,step", [
@@ -73,7 +73,7 @@ def test_setup_step(commands, fake, state, checks, step):
 
 def test_the_state_document(commands):
     state = commands.state()
-    assert set(state) == {"version", "setup", "settings", "job", "people", "rooms"} and state["job"] is None
+    assert set(state) == {"version", "setup", "settings", "job", "people", "rooms", "detects"} and state["job"] is None
 
 
 def test_commands_reach_their_part(commands, fake):

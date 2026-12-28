@@ -104,7 +104,7 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
     public func info() -> Info { answer() }
 
     private func answer() -> Info {
-        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options", "rooms"]),
+        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options", "rooms", "detects"]),
              versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
              disarm: right)
     }
@@ -192,6 +192,50 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
         if let index = state.detects.firstIndex(where: { $0.id == device }) { state.detects[index].room = name }
         report()
         return rooms
+    }
+
+    public func detects() -> Detects { household.detects }
+
+    private func mayChangeDetects() throws {
+        guard state.mode == .disarmed else { throw CommandError(code: .armed) }
+    }
+
+    public func setDetect(_ id: Detects.Item.ID, _ values: [String: OptionValue], revision: String) async throws -> Detects {
+        let detects = try await manage { try $0.setDetect(id, values, revision) }
+        reportDetects()
+        return detects
+    }
+
+    public func removeDetect(_ id: Detects.Item.ID) async throws -> Detects {
+        try mayChangeDetects()
+        let detects = try await manage { try $0.removeDetect(id) }
+        reportDetects()
+        return detects
+    }
+
+    public func pair(_ new: NewDetect) async throws -> Job {
+        try mayChangeDetects()
+        return try await manage { $0.pair(new) }
+    }
+
+    public func job(_ id: Job.ID) async throws -> Job {
+        let job = try household.ask(id)
+        if job.state == .succeeded { reportDetects() }
+        return job
+    }
+
+    /// The sensors on the home screen are those that are paired.
+    private func reportDetects() {
+        state.detects = household.detects.detects.map { item in
+            var detect = state.detects.first { $0.id == item.id }
+                ?? Detect(id: item.id, name: item.name, placement: item.placement, open: false)
+            let area = household.rooms.devices.first { $0.id == item.id }?.area
+            (detect.name, detect.placement) = (item.name, item.placement)
+            detect.room = household.rooms.areas.first { $0.id == area }?.name
+            detect.open = item.placement == .wall ? nil : detect.open ?? false
+            return detect
+        }
+        report()
     }
 
     private func report() { stream?.yield(.event(Event(serverTime: Self.time(), guardian: .set(state)))) }

@@ -59,6 +59,19 @@ The app keeps the Guard's settings the same as the saved ones. You never need to
 
 The options are on the app's page under *Settings*, *Alarm options*. Each change is saved at once. The Guard can only set off the alarm for breaking glass while *Guard listens for glass breaks* is on.
 
+### Detects
+
+Add a Detect on the app's page under *Settings*, *Detects*, or in the iOS app:
+
+1. Turn the alarm off.
+2. New Detect: pull out its battery tab. Used before: hold its button for about 15 seconds, until its light is yellow, then let go.
+3. Wait until its light pulses blue, and keep it close to the Guard.
+4. Enter the Entry Key, the 6 characters on its back, and choose its placement, name and room. The key is used once and never stored.
+
+Pairing takes up to a few minutes. If it fails, the page says at which step and what to try. The same screens change a Detect's settings and remove it. To pair a removed Detect again, reset it first, as in step 2.
+
+There is no open and close test yet. A Detect that has been reset may need one before it reports a door or window correctly.
+
 ### Rooms
 
 The room of the Guard and of each Detect is the area of its device in Home Assistant. You can set it on the device's page there, on the app's page under *Settings*, *Rooms*, or in the iOS app. Add or rename areas in Home Assistant, under *Settings*, *Areas*.

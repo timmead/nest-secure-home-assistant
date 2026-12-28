@@ -24,7 +24,7 @@ SAC_RECORD=1 python -m pytest -c tests/integration/pytest.ini tests/integration/
 python -u -m contract.simulator --controller-port 8099 --control-port 8098 --workdir /tmp/sac-sim --empty
 ```
 
-This runs the app before setup, and its page is at <http://127.0.0.1:8099/>. Enrolment accepts any Entry Key except `BADKEY`. To change how the Guard answers settings (`accept`, `refuse`, `silent`, `reconnect`):
+This runs the app before setup, and its page is at <http://127.0.0.1:8099/>. Enrolment and pairing a Detect accept any Entry Key except `BADKEY`. To change how the Guard answers settings (`accept`, `refuse`, `silent`, `reconnect`):
 
 ```bash
 curl --json '{"mode": "refuse"}' http://127.0.0.1:8098/sim/push

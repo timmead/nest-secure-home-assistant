@@ -43,7 +43,7 @@
   .error:not(:empty) { margin: 10px 16px 0; display: block; }
   button, .button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 18px; border: 0; border-radius: 22px;
            background: var(--raised); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
-  button.main { background: var(--accent); color: light-dark(#fff, #06222a); }
+  button.main, .button.main { background: var(--accent); color: light-dark(#fff, #06222a); }
   button.danger { color: var(--bad); }
   button:disabled { opacity: .5; cursor: default; }
   .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
@@ -62,7 +62,7 @@
   .banner { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 16px; border-radius: 16px; background: var(--card); border-inline-start: 0; }
   .banner .icon { color: var(--warn); }
   .code { font-family: ui-monospace, monospace; letter-spacing: .1em; }
-  #guardcode { text-transform: uppercase; }
+  #guardcode, #paircode { text-transform: uppercase; }
   pre { background: var(--ground); padding: 10px; overflow-x: auto; font-size: 12px; border-radius: 10px; }
 
   /* Home: the Guard seen from above. Its light ring says what it is doing. */
@@ -102,7 +102,8 @@
   .step strong { font-size: 22px; line-height: 1.2; } .step button { justify-self: start; }
   .step ul, .step ol { margin: 0; padding-inline-start: 20px; } #setupchecklist { list-style: none; padding: 0; }
   .field { display: grid; gap: 5px; } .field input { width: 100%; }
-  #enrolresult:empty, #result:empty, #setupsteps:empty { display: none; }
+  .step + .step { margin-top: 16px; }
+  #pairwhy:empty, #pairresult:empty, #enrolresult:empty, #result:empty, #setupsteps:empty { display: none; }
   #persondays { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
   #persondays label { display: grid; justify-items: center; gap: 4px; font-size: 13px; }
   #persondays input { width: 38px; height: 38px; border-radius: 50%; }
@@ -166,7 +167,7 @@
     <div>
       <div id="attention" class="card" style="margin-bottom:16px" hidden></div>
       <div id="sensors" class="card" hidden></div>
-      <p id="nosensors" class="note foot" hidden>No Detects yet. Pairing them is not possible with this version.</p>
+      <p id="nosensors" class="note foot" hidden>No Detects yet. <a href="#/pair">Add one</a></p>
     </div>
   </div>
 </section>
@@ -235,6 +236,7 @@
   <h2 id="alarmtitle">Alarm</h2>
   <nav id="alarmnav" class="card" aria-label="Alarm">
     <a class="row chevron" href="#/people"><svg class="icon"><use href="#i-people"/></svg><span class="grow">People and PINs</span></a>
+    <a class="row chevron" href="#/detects"><svg class="icon"><use href="#i-door"/></svg><span class="grow">Detects</span></a>
     <a class="row chevron" href="#/rooms"><svg class="icon"><use href="#i-house"/></svg><span class="grow">Rooms</span></a>
     <a class="row chevron" href="#/options"><svg class="icon"><use href="#i-settings"/></svg><span class="grow">Alarm options</span></a>
     <a id="lockslink" class="row chevron" hidden href="#/locks"><svg class="icon"><use href="#i-lock"/></svg><span class="grow">Locks</span></a>
@@ -302,6 +304,66 @@
       <button id="personclose" type="button">Cancel</button>
       <button id="personclear" type="button" class="danger">Remove the PIN</button>
     </div>
+  </div>
+</section>
+
+<section id="view-detects" hidden>
+  <div id="detectsconcern" class="banner" role="status" hidden></div>
+  <div id="detectlist" class="card" hidden></div>
+  <p id="nodetects" class="note foot" hidden>No Detects yet.</p>
+  <div class="buttons"><a class="button main" href="#/pair">Add a Detect</a></div>
+  <span id="detectsresult" class="error" role="alert"></span>
+</section>
+
+<section id="view-detect" hidden>
+  <div id="detectconcern" class="banner" role="status" hidden></div>
+  <span id="detectresult" class="error" role="alert"></span>
+  <div class="card">
+    <div class="row"><label for="detectname" class="grow">Name</label>
+      <input id="detectname" type="text" maxlength="40" autocomplete="off" autocorrect="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
+    <label class="row"><span class="grow">Room</span><select id="detectroom"></select></label>
+  </div>
+  <div id="detectsettings"></div>
+  <h2>About</h2>
+  <dl class="card">
+    <div><dt>State</dt><dd id="detectonline">–</dd></div>
+    <div><dt>Battery</dt><dd id="detectbattery">–</dd></div>
+    <div><dt>Serial number</dt><dd id="detectserial">–</dd></div>
+    <div><dt>Software version</dt><dd id="detectversion">–</dd></div>
+  </dl>
+  <div class="buttons"><button id="detectremove" type="button" class="danger">Remove this Detect</button></div>
+  <p class="note foot">Removes it from the alarm and from Home Assistant. To pair it again, reset it first.</p>
+</section>
+
+<section id="view-pair" hidden>
+  <div id="pairjob" class="step" hidden>
+    <strong id="pairtitle"></strong>
+    <p id="pairwhy" class="error" role="alert" style="margin:0"></p>
+    <ol id="pairsteps" class="note" role="status"></ol>
+    <a id="pairdone" class="button main" href="#/detects" hidden>Done</a>
+    <details id="pairdetails" hidden><summary>Details</summary><pre id="pairlog"></pre></details>
+  </div>
+  <div id="pairform" class="step" role="group" aria-labelledby="title">
+    <strong>Get the Detect ready</strong>
+    <ol class="note">
+      <li>New: pull out its battery tab. Used before: hold its button for about 15 seconds, until its light is yellow, then let go.</li>
+      <li>Wait until its light pulses blue.</li>
+      <li>Keep it close to the Guard until it is paired.</li>
+    </ol>
+    <div class="field"><label for="paircode">Entry Key</label>
+      <input id="paircode" type="text" class="code" maxlength="6" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+      <span class="note">6 characters, on the back of the Detect. It is used once and never stored.</span></div>
+    <div class="field"><label for="pairplacement">Mounted on</label><select id="pairplacement">
+      <option value="door">A door</option><option value="window">A window</option><option value="wall">A wall, to sense motion</option>
+    </select></div>
+    <div class="field"><label for="pairname">Name</label>
+      <input id="pairname" type="text" maxlength="40" placeholder="Front door" autocomplete="off" autocorrect="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
+    <div class="field"><label for="pairroom">Room</label><select id="pairroom"></select></div>
+    <button id="pairbutton" type="button" class="main">Pair</button>
+    <p id="pairresult" class="error" role="alert" style="margin:0"></p>
   </div>
 </section>
 
@@ -402,6 +464,7 @@ async function command(name, params = {}) {
 
 const SCREENS = { home: ["Secure Alarm"], setup: ["Set up the Guard"], settings: ["Settings", "home"],
   people: ["People and PINs", "settings"], person: ["Person", "people"], rooms: ["Rooms", "settings"],
+  detects: ["Detects", "settings"], detect: ["Detect", "detects"], pair: ["Add a Detect", "detects"],
   options: ["Alarm options", "settings"], locks: ["Locks", "settings"], support: ["Support", "settings"] };
 const ALWAYS = ["settings", "support"];   // the others need a Guard that is set up
 let screen = null;
@@ -414,7 +477,9 @@ function wantedScreen() {
     if (ALWAYS.includes(asked)) return asked;
     return step === null ? (known ? "support" : null) : "setup";
   }
-  if (!SCREENS[asked] || asked === "setup" || (asked === "person" && !editing)) return asked === "person" ? "people" : "home";
+  if (asked === "person" && !editing) return "people";
+  if (asked === "detect" && !openDetect) return "detects";
+  if (!SCREENS[asked] || asked === "setup") return "home";
   return asked === "locks" && $("lockslink").hidden ? "settings" : asked;
 }
 function showScreen() {
@@ -422,10 +487,11 @@ function showScreen() {
   if (now === null) return;
   const changed = now !== screen;
   if (changed && screen === "person") closePerson();
+  if (changed && screen === "pair") $("paircode").value = "";
   screen = now;
   for (const name of Object.keys(SCREENS)) $(`view-${name}`).hidden = name !== now;
   const [title, parent] = SCREENS[now];
-  $("title").textContent = now === "person" ? editing.name : title;
+  $("title").textContent = now === "person" ? editing.name : now === "detect" ? openDetect.values.name : title;
   $("back").hidden = !parent; $("noback").hidden = !!parent;
   if (parent) {
     const setup = parent === "home" && step !== "done";
@@ -437,7 +503,8 @@ function showScreen() {
   $("main").className = now === "home" ? "wide" : "";
   if (changed) { refreshScreen(); window.scrollTo?.(0, 0); }
 }
-const LOADERS = { home: () => loadHome(), people: () => loadPeople(), rooms: () => loadRooms(), options: () => loadOptions() };
+const LOADERS = { home: () => loadHome(), people: () => loadPeople(), rooms: () => loadRooms(), options: () => loadOptions(),
+  detects: () => loadDetects(), detect: () => loadDetects(), pair: () => loadPairing() };
 function refreshScreen() {
   LOADERS[screen]?.();
   if (screen !== "home") delivery();
@@ -539,7 +606,7 @@ function renderJob(setup, job) {
   const running = !!job && job.state === "running";
   if (running) refused.delete(job.kind);
   const said = job && attachedTo === job.id ? ` ${ATTACHED}` : "";
-  $("enrolbutton").disabled = $("setupbutton").disabled = running;
+  $("enrolbutton").disabled = $("setupbutton").disabled = $("pairbutton").disabled = running;
   if (job && job.kind === "enrol" && !refused.has("enrol")) {
     $("enrolresult").textContent = { running: "Enrolling… this can take two minutes.",
       succeeded: "Enrolled. The Guard should connect within a minute.",
@@ -547,17 +614,18 @@ function renderJob(setup, job) {
     renderLog(job);
   }
   renderSetup(setup.checklist, job && job.kind === "finish_setup" && !refused.has("finish_setup") ? job : null, said);
-  if (running) followJob(2000);
+  renderPairing(job && job.kind === "pair_detect" ? job : null, said);
+  if (running) followJob(job.kind === "pair_detect" ? 1000 : 2000);
 }
 let logOf = null;  // the finished job whose log is shown
-async function renderLog(job) {
-  $("enroldetails").hidden = job.state === "running" || logOf !== job.id;
+async function renderLog(job, panel = "enrol") {
+  $(`${panel}details`).hidden = job.state === "running" || logOf !== job.id;
   if (job.state === "running" || logOf === job.id) return;
   try {
     const whole = await command("jobs/get", { id: job.id });
     logOf = job.id;
-    $("enrollog").textContent = JSON.stringify(whole, null, 2);
-    $("enroldetails").hidden = false;
+    $(`${panel}log`).textContent = JSON.stringify(whole, null, 2);
+    $(`${panel}details`).hidden = false;
   } catch (err) { /* the next refresh tries again */ }
 }
 function enrol() {
@@ -786,7 +854,8 @@ const CONCERNS = {
     armed: "Changes to PINs reach the Guard once the alarm is off." },
   other: { refused: "The Guard did not accept the last change.",
     guard_offline: "The Guard is offline. Changes reach it when it is back.",
-    armed: "Changes reach the Guard once the alarm is off." } };
+    armed: "Changes reach the Guard once the alarm is off." },
+  detect: { refused: "A Detect did not accept the last change." } };
 const OPTION_GROUPS = ["arm_settings", "alarm_settings", "motion", "intrusion", "security_030c"];
 function concern(groups) {
   if (groups.some((g) => g.state === "refused")) return "refused";
@@ -1139,6 +1208,180 @@ async function loadRooms() {
   try {
     renderRooms(await command("rooms/list"));
   } catch (err) { /* the next one may work */ }
+}
+
+// -- the Detects --
+
+const PLACEMENTS = { door: "Door", window: "Window", wall: "Wall" };
+const PLACEMENT_ICONS = { door: "door", window: "window", wall: "motion" };
+const DETECT_LABELS = { ...PLACEMENTS, off: "Off", single: "One tone", double: "Two tones", low: "Low", medium: "Medium", high: "High" };
+const DETECT_GROUPS = [
+  { title: "Placement", names: { placement: "Mounted on" } },
+  { title: "Sets off the alarm", names: { alarm_home: "When armed Home", alarm_away: "When armed Away" } },
+  { title: "On the Detect", names: { chime: "Chime when opened", quiet_open: "Quiet open", motion: "Senses motion",
+      pathlight: "Night light when you walk past" } },
+];
+const QUIET_OPEN_OFF = "Turned off for every Detect under Alarm options";
+let detectData = null;    // as last loaded or saved
+let openDetect = null;    // the Detect whose screen is open
+let detectsShown = "", detectShown = "";
+let detectSaving = false;
+let detectRooms = null;
+const detectBattery = (d) => (d.battery === null ? "–" : LOW(d.battery) ? "Low" : "OK");
+function renderDetects(data) {
+  detectData = data;
+  showConcern("detectsconcern", data.detects.some((d) => d.settings === "refused") ? "refused" : null, CONCERNS.detect);
+  const shown = JSON.stringify(data.detects);
+  if (shown !== detectsShown) {
+    detectsShown = shown;
+    $("detectlist").replaceChildren(...data.detects.map((d) => {
+      const row = element("button", { type: "button", className: "row chevron" });
+      row.append(icon(PLACEMENT_ICONS[d.values.placement] || "door"),
+        lines(d.values.name, PLACEMENTS[d.values.placement], !d.online ? "Offline" : LOW(d.battery) && "Battery low"));
+      row.addEventListener("click", () => showDetect(d));
+      return row;
+    }));
+  }
+  $("detectlist").hidden = !data.detects.length;
+  $("nodetects").hidden = !!data.detects.length;
+  if (!openDetect) return;
+  openDetect = data.detects.find((d) => d.id === openDetect.id) || null;
+  if (openDetect) renderDetect();
+  else if (screen === "detect") location.hash = "/detects";
+}
+function showDetect(d) {
+  openDetect = d;
+  detectShown = "";
+  $("detectresult").textContent = "";
+  twice($("detectremove"), "Remove this Detect", removeDetect);  // the first press was for another one
+  renderDetect();
+  location.hash = "/detect";
+}
+function detectInput(name, field, value) {
+  if (field.type === "boolean") return element("input", { type: "checkbox", checked: value === true });
+  const select = element("select", {});
+  select.replaceChildren(...field.choices.map((c) => element("option", { value: c, textContent: DETECT_LABELS[c] || c })));
+  select.value = value;
+  return select;
+}
+function renderDetect() {
+  const d = openDetect, { fields, quiet_open } = detectData;
+  const room = detectRooms && detectRooms.devices.find((x) => x.id === d.id);
+  showConcern("detectconcern", d.settings === "refused" ? "refused" : null, CONCERNS.detect);
+  if (screen === "detect") $("title").textContent = d.values.name;
+  const shown = JSON.stringify([d, quiet_open, detectRooms]);
+  if (shown === detectShown || document.activeElement === $("detectname")) return;  // it would lose the focus
+  detectShown = shown;
+  $("detectname").value = d.values.name;
+  fillRooms($("detectroom"), room ? "No area" : "Waiting for Home Assistant", room && room.area);
+  $("detectroom").disabled = !room;
+  $("detectonline").textContent = d.online ? "Online" : "Offline";
+  $("detectbattery").textContent = detectBattery(d);
+  $("detectserial").textContent = d.serial || "–"; $("detectversion").textContent = d.version || "–";
+  $("detectsettings").replaceChildren(...DETECT_GROUPS.flatMap((group) => {
+    const names = Object.keys(group.names).filter((name) => fields[name]
+      && (!fields[name].placements || fields[name].placements.includes(d.values.placement)));
+    if (!names.length) return [];
+    const card = element("div", { className: "card" });
+    card.append(...names.map((name) => {
+      const off = name === "quiet_open" && !quiet_open;
+      const input = detectInput(name, fields[name], off ? false : d.values[name]);
+      input.disabled = off;
+      input.addEventListener("change", () => saveDetect(name, input.type === "checkbox" ? input.checked : input.value));
+      const label = element("label", { className: "row" });
+      label.append(lines(group.names[name], off && QUIET_OPEN_OFF), input);
+      return label;
+    }));
+    return [element("h2", { textContent: group.title }), card];
+  }));
+}
+function fillRooms(select, none, area) {
+  const areas = detectRooms && detectRooms.known ? detectRooms.areas : [];
+  select.replaceChildren(element("option", { value: "", textContent: none }),
+    ...areas.map((a) => element("option", { value: a.id, textContent: a.name })));
+  select.value = area || "";
+}
+async function saveDetect(name, value) {
+  if (detectSaving) return;
+  detectSaving = true;
+  let data = null;
+  try {
+    data = await command("detects/set", { id: openDetect.id, revision: openDetect.revision, values: { [name]: value } });
+    $("detectresult").textContent = "";
+  } catch (err) { $("detectresult").textContent = err.message; }
+  detectSaving = false;
+  detectShown = "";  // shows again what is saved
+  if (data) renderDetects(data); else loadDetects();
+}
+$("detectname").addEventListener("change", () => {
+  const name = $("detectname").value.trim();
+  if (openDetect && name !== openDetect.values.name) saveDetect("name", name);
+});
+$("detectname").addEventListener("keydown", (e) => { if (e.key === "Enter") $("detectname").blur(); });
+$("detectroom").addEventListener("change", async () => {
+  try {
+    detectRooms = await command("rooms/set", { device: openDetect.id, area: $("detectroom").value });
+    $("detectresult").textContent = "";
+  } catch (err) { $("detectresult").textContent = err.message; }
+  detectShown = "";
+  if (openDetect) renderDetect();
+});
+async function removeDetect() {
+  try {
+    renderDetects(await command("detects/remove", { id: openDetect.id }));
+  } catch (err) { $("detectresult").textContent = err.message; }
+}
+async function loadDetects() {
+  if (detectSaving) return;
+  try {
+    const [data, rooms] = await Promise.all([command("detects/list"), command("rooms/list").catch(() => null)]);
+    if (detectSaving) return;
+    detectRooms = rooms || detectRooms;
+    $("detectsresult").textContent = "";
+    renderDetects(data);
+  } catch (err) { if (!detectData) $("detectsresult").textContent = err.message; }
+}
+
+// Pairing one. It takes up to a few minutes, and another browser or phone may have started it.
+const PAIR_STEPS = { connect: "Reach the Guard", find: "Find the Detect", join: "Add it to the Guard's network",
+  register: "Finish pairing", save: "Save it" };
+let pairSeen = null;      // the job that was running while this page was open
+let pairRooms = "";
+async function loadPairing() {
+  try { detectRooms = await command("rooms/list"); } catch (err) { return; }
+  const shown = JSON.stringify(detectRooms.areas);
+  if (shown === pairRooms) return;
+  pairRooms = shown;
+  fillRooms($("pairroom"), "No area", $("pairroom").value);
+}
+function renderPairing(job, said) {
+  if (job && job.state === "running") pairSeen = job.id;
+  const mine = job && job.id === pairSeen && !refused.has("pair_detect") ? job : null;
+  const done = !!mine && mine.state === "succeeded", running = !!mine && mine.state === "running";
+  $("pairjob").hidden = !mine;
+  $("pairform").hidden = running || done;
+  $("pairdone").hidden = !done;
+  if (!mine) return;
+  $("pairtitle").textContent = done ? "The Detect is paired" : running ? "Pairing…" : "The Detect was not paired";
+  $("pairsteps").replaceChildren(...mine.steps.map((st) =>
+    element("li", { textContent: `${PAIR_STEPS[st.name] || st.name} ${STEP_STATES[st.state] || ""}`.trim() })));
+  $("pairwhy").textContent = `${mine.error ? mine.error.message : ""}${said}`.trim();
+  if (done) $("paircode").value = $("pairname").value = "";
+  if (mine.state === "failed") renderLog(mine, "pair"); else $("pairdetails").hidden = true;
+}
+function pair() {
+  $("pairresult").textContent = "";
+  const params = { entry_key: $("paircode").value, placement: $("pairplacement").value, name: $("pairname").value };
+  if ($("pairroom").value) params.area = $("pairroom").value;
+  return start("detects/pair", params, "pair_detect", (text) => {
+    renderPairing(null);
+    $("pairresult").textContent = text;
+  });
+}
+$("pairbutton").addEventListener("click", pair);
+$("pairdone").addEventListener("click", () => { pairSeen = null; });
+for (const id of ["paircode", "pairname"]) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); pair(); } });
 }
 
 let lockData = null;     // the last status; null until there is one, or if the app has no lock link

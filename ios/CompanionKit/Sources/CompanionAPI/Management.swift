@@ -160,6 +160,7 @@ public struct PersonChange: Encodable, Equatable, Sendable {
 public enum OptionValue: Codable, Hashable, Sendable {
     case flag(Bool)
     case number(Int)
+    case text(String)
     case notChosen
     /// Of a kind this app does not know.
     case other
@@ -172,6 +173,8 @@ public enum OptionValue: Codable, Hashable, Sendable {
             self = .flag(flag)
         } else if let number = try? value.decode(Int.self) {
             self = .number(number)
+        } else if let text = try? value.decode(String.self) {
+            self = .text(text)
         } else {
             self = .other
         }
@@ -182,6 +185,7 @@ public enum OptionValue: Codable, Hashable, Sendable {
         switch self {
         case .flag(let flag): try value.encode(flag)
         case .number(let number): try value.encode(number)
+        case .text(let text): try value.encode(text)
         case .notChosen, .other: try value.encodeNil()
         }
     }
@@ -252,6 +256,127 @@ public struct Rooms: Decodable, Equatable, Sendable {
     }
 }
 
+/// The paired Detects and their settings. `Detect` is what one of them senses.
+public struct Detects: Decodable, Equatable, Sendable {
+    public struct Item: Decodable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var values: [String: OptionValue]
+        public var revision: String
+        public var online: Bool
+        public var battery: String?
+        public var serial: String?
+        public var version: String?
+        /// Whether it has accepted its settings.
+        public var settings: Delivery.State
+
+        public init(id: String, values: [String: OptionValue], revision: String, online: Bool = true, battery: String? = "ok",
+                    serial: String? = nil, version: String? = nil, settings: Delivery.State = .delivered) {
+            self.id = id
+            self.values = values
+            self.revision = revision
+            self.online = online
+            self.battery = battery
+            self.serial = serial
+            self.version = version
+            self.settings = settings
+        }
+
+        public var name: String { if case .text(let name) = values["name"] { name } else { "Detect" } }
+        public var placement: Placement {
+            if case .text(let placement) = values["placement"] { Placement(rawValue: placement) ?? .unknown } else { .unknown }
+        }
+    }
+
+    public struct Field: Decodable, Equatable, Sendable {
+        public var choices: [OptionValue]?
+        /// Where it has an effect. Nil: everywhere.
+        public var placements: [Placement]?
+        public init(choices: [OptionValue]? = nil, placements: [Placement]? = nil) {
+            self.choices = choices
+            self.placements = placements
+        }
+    }
+
+    public var detects: [Item]
+    public var fields: [String: Field]
+    /// False: the Guard's option is off, so no Detect has Quiet open.
+    public var quietOpen: Bool
+    /// The pairing that is running, whoever started it.
+    public var pairing: Job?
+
+    public init(detects: [Item], fields: [String: Field], quietOpen: Bool = true, pairing: Job? = nil) {
+        self.detects = detects
+        self.fields = fields
+        self.quietOpen = quietOpen
+        self.pairing = pairing
+    }
+
+    enum CodingKeys: String, CodingKey { case detects, fields, quietOpen = "quiet_open", pairing }
+}
+
+/// Work that takes longer than a command.
+public struct Job: Decodable, Equatable, Identifiable, Sendable {
+    public enum State: String, ContractEnum { case running, succeeded, partial, failed, unknown }
+
+    public struct Step: Decodable, Equatable, Identifiable, Sendable {
+        public enum State: String, ContractEnum { case pending, running, done, skipped, failed, partial, unknown }
+        public var name: String
+        public var state: State
+        public var id: String { name }
+        public init(name: String, state: State = .pending) {
+            self.name = name
+            self.state = state
+        }
+    }
+
+    public struct Failure: Decodable, Equatable, Sendable {
+        public var code: String
+        public init(code: String) { self.code = code }
+    }
+
+    public var id: String
+    public var state: State
+    public var steps: [Step]
+    public var error: Failure?
+    /// It was running already, so what was just asked for was not used.
+    public var attached: Bool?
+
+    public init(id: String, state: State = .running, steps: [Step], error: Failure? = nil, attached: Bool? = nil) {
+        self.id = id
+        self.state = state
+        self.steps = steps
+        self.error = error
+        self.attached = attached
+    }
+}
+
+/// A Detect to pair.
+public struct NewDetect: Encodable, Equatable, Sendable {
+    /// Never saved.
+    public var entryKey: String
+    public var placement: Placement
+    public var name: String
+    /// The ID of an area.
+    public var area: String?
+
+    public init(entryKey: String, placement: Placement, name: String, area: String? = nil) {
+        self.entryKey = entryKey
+        self.placement = placement
+        self.name = name
+        self.area = area
+    }
+
+    enum CodingKeys: String, CodingKey { case entryKey = "entry_key", placement, name, area }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(entryKey, forKey: .entryKey)
+        try values.encode(placement.rawValue, forKey: .placement)
+        try values.encode(name, forKey: .name)
+        try values.encodeIfPresent(area, forKey: .area)
+    }
+}
+
 /// How far saved changes have got on their way to the Guard. `Settings` in the contract.
 public struct Delivery: Decodable, Equatable, Sendable {
     public enum State: String, ContractEnum { case pending, sending, refused, delivered, unknown }
@@ -314,6 +439,12 @@ public protocol AlarmManagement: Sendable {
     func rooms() async throws -> Rooms
     /// Changes the area of the device in Home Assistant itself. Nil takes it out of any.
     func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms
+    func detects() async throws -> Detects
+    func setDetect(_ id: Detects.Item.ID, _ values: [String: OptionValue], revision: String) async throws -> Detects
+    func removeDetect(_ id: Detects.Item.ID) async throws -> Detects
+    /// Starts the pairing. Follow it with `job`.
+    func pair(_ new: NewDetect) async throws -> Job
+    func job(_ id: Job.ID) async throws -> Job
     /// Send again what the Guard refused or has not confirmed.
     func retryDelivery() async throws
 }

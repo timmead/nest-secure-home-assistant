@@ -77,6 +77,7 @@ class SimGateway:
         self.pushed: list[str] = []  # the traits of each settings push
         self._detect_settings_file = detect_settings_file
         self._detect_answer: dict = {}  # the Detect's answer to its settings
+        self._new_detects: dict[str, dict] = {}  # those paired later, and their answers
         self._subscribed_at: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="sim-gateway", daemon=True)
@@ -91,7 +92,7 @@ class SimGateway:
         with self._lock:
             self._provisioned = report
             atomic_write_json(self.settings_file, fixtures.settings())
-            atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect, settings=self._detect_answer))
+            atomic_write_json(self.detects_file, self._detects_snapshot())
             self._write_state_locked()
 
     def connect(self) -> None:
@@ -138,14 +139,17 @@ class SimGateway:
             version, listed = sent["version"], [d["node_id"] for d in sent["detects"]]
         except (OSError, ValueError, KeyError, TypeError):
             return
-        if fixtures.DETECT_NODE_ID not in listed or self._detect_answer.get("sac_settings_sent") == version:
+        waiting = [answer for node, answer in ((fixtures.DETECT_NODE_ID, self._detect_answer), *self._new_detects.items())
+                   if node in listed and answer.get("sac_settings_sent") != version]
+        if not waiting:
             return
-        self._detect_answer["sac_settings_sent"] = version
         outcome = {"accept": "sac_settings_acked", "refuse": "sac_settings_refused"}.get(self._push_mode)
-        if outcome:
-            self._detect_answer[outcome] = version
+        for answer in waiting:
+            answer["sac_settings_sent"] = version
+            if outcome:
+                answer[outcome] = version
         atomic_write_json(self.detects_file,
-                          fixtures.detects_snapshot(**self._detect, settings=self._detect_answer))
+                          self._detects_snapshot())
 
     def set_guard(self, *, alarm: int | None = None, online: bool | None = None,
                   ac_present: bool | None = None) -> None:
@@ -165,7 +169,16 @@ class SimGateway:
             for key, value in (("open", open), ("motion", motion), ("tamper", tamper)):
                 if value is not None:
                     self._detect[key] = value
-            atomic_write_json(self.detects_file, fixtures.detects_snapshot(**self._detect, settings=self._detect_answer))
+            atomic_write_json(self.detects_file, self._detects_snapshot())
+
+    def _detects_snapshot(self) -> dict:
+        return fixtures.detects_snapshot(**self._detect, settings=self._detect_answer, new=self._new_detects)
+
+    def add_detect(self, node: str) -> None:
+        """A Detect was paired, and connects."""
+        with self._lock:
+            self._new_detects[node] = {}
+            atomic_write_json(self.detects_file, self._detects_snapshot())
 
     def set_silent(self, silent: bool) -> None:
         """A silent Guard takes commands but never answers, and reports nothing."""

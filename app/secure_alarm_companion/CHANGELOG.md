@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- **Add a Detect:** *Settings*, *Detects*, *Add a Detect*. You need the 6-character Entry Key on its back. The page shows how far the pairing is, and what to do if it fails. The iOS app can do it too. **This has not been tried with a real Detect yet.** If it fails, please send the Guard's logs from *Support*.
+- Each Detect has its settings under *Settings*, *Detects*: its name, room and placement, whether it sets off the alarm in *Home* and in *Away*, its chime, *Quiet open*, motion detection and its night light. Only the settings that have an effect at its placement are shown.
+- A Detect can be removed there. The alarm must be off for that, and for adding one.
+- Not there yet: the open and close test. A door or window Detect that keeps saying *Open* after pairing needs it.
+- A new Detect no longer gets the room *Entryway* by itself. In Home Assistant this needs integration 0.5.0.
+
 ## 0.11.1
 
 - Clearer texts under *Settings*: *Alarm options* explains *Quiet open* and *Reduced motion sensitivity*, and *Locks* shows each lock's area below its name.

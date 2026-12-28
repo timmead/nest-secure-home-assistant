@@ -859,3 +859,114 @@ run(async () => {
   assert.strictEqual(choice(0).value, "ens");
 });
 """)
+
+
+DETECTS = """
+const fields = { name: { type: "text", max: 40 }, placement: { type: "choice", choices: ["door", "window", "wall"] },
+  chime: { type: "choice", choices: ["off", "single"], placements: ["door", "window"] },
+  quiet_open: { type: "boolean", placements: ["door", "window"] }, motion: { type: "boolean", placements: ["door"] },
+  pathlight: { type: "choice", choices: ["off", "low"], placements: ["door", "wall"] },
+  alarm_home: { type: "boolean" }, alarm_away: { type: "boolean" } };
+const detect = (id, name, placement, more = {}) => ({ id, revision: "r" + id, online: true, battery: "ok", serial: "S1",
+  version: "1", settings: "delivered", ...more, values: { name, placement, chime: "single", quiet_open: true,
+  motion: true, pathlight: "low", alarm_home: false, alarm_away: true } });
+const list = (...detects) => ({ detects, fields, quiet_open: true, pairing: null });
+const settings = () => elements.detectsettings.children.filter((c) => c.className === "card").flatMap((c) => c.children);
+const named = (name) => settings().find((l) => all(l.children[0])[0] === name);
+server.answers["rooms/list"] = { known: true, areas: [{ id: "hall", name: "Hall", spoken: "Hallway" }],
+  devices: [{ id: "a", name: "Front", area: "hall", pending: false }] };
+"""
+
+
+def test_the_detects_screens(tmp_path):
+    in_stub_browser(tmp_path, PANELS + DETECTS + """
+run(async () => {
+  server.answers["detects/list"] = list();
+  location.hash = "/detects"; await settle();
+  assert.deepStrictEqual([elements.detectlist.hidden, elements.nodetects.hidden], [true, false]);
+  location.hash = "/detect"; await settle();
+  assert.strictEqual(screen, "detects");  // none is open
+
+  server.answers["detects/list"] = list(detect("a", "<b>Front</b>", "door"),
+    detect("b", "Hall", "wall", { online: false, settings: "refused" }));
+  await loadDetects();
+  assert.deepStrictEqual(all(elements.detectlist.children[0]), ["<b>Front</b>", "Door"]);
+  assert.deepStrictEqual(all(elements.detectlist.children[1]), ["Hall", "Wall", "Offline"]);
+  assert.strictEqual(elements.detectsconcern.hidden, false);
+
+  elements.detectlist.children[0].listeners.click(); await settle();
+  assert.deepStrictEqual([screen, text("title"), elements.detectroom.value], ["detect", "<b>Front</b>", "hall"]);
+  assert.deepStrictEqual(settings().map((l) => all(l.children[0])[0]), ["Mounted on", "When armed Home", "When armed Away",
+    "Chime when opened", "Quiet open", "Senses motion", "Night light when you walk past"]);
+
+  let sent;
+  server.answers["detects/set"] = (p) => { sent = p; return list(detect("a", "Front", "window"), detect("b", "Hall", "wall")); };
+  const placement = named("Mounted on").children[1];
+  placement.value = "window"; placement.listeners.change(); await settle();
+  assert.deepStrictEqual(sent, { id: "a", revision: "ra", values: { placement: "window" } });
+  assert.deepStrictEqual(settings().map((l) => all(l.children[0])[0]).slice(3), ["Chime when opened", "Quiet open"]);
+
+  // a refusal shows what is saved
+  server.answers["detects/set"] = { error: { code: "invalid", message: "Give it a name" } };
+  elements.detectname.value = " "; elements.detectname.listeners.change(); await settle(); await settle();
+  assert.deepStrictEqual([text("detectresult"), elements.detectname.value], ["Give it a name", "<b>Front</b>"]);
+
+  server.answers["detects/list"] = { ...list(detect("a", "Front", "door")), quiet_open: false };
+  await loadDetects();
+  const quiet = named("Quiet open");
+  assert.deepStrictEqual([quiet.children[1].disabled, quiet.children[1].checked], [true, false]);
+
+  // removing asks twice, and does not carry over to another Detect
+  elements.detectremove.onclick();
+  showDetect(detect("b", "Hall", "wall")); showDetect(detect("a", "Front", "door"));
+  server.answers["detects/remove"] = (p) => { sent = p; return list(); };
+  elements.detectremove.onclick(); await settle();
+  assert.notDeepStrictEqual(sent, { id: "a" });
+  elements.detectremove.onclick(); await settle();
+  assert.deepStrictEqual([sent, screen], [{ id: "a" }, "detects"]);
+});
+""")
+
+
+def test_pairing_a_detect_on_the_page(tmp_path):
+    in_stub_browser(tmp_path, PANELS + DETECTS + """
+const job = (state, at, more = {}) => ({ id: "j-1", kind: "pair_detect", state, error: null, result: null, steps:
+  ["connect", "find", "join", "register", "save"].map((name, i) => ({ name, detail: "",
+    state: i < at ? "done" : i > at ? "pending" : state === "running" ? "running" : state })), ...more });
+run(async () => {
+  server.job = { ...job("succeeded", 5), id: "j-0" };  // an old one says nothing
+  location.hash = "/pair"; await load(); await settle();
+  assert.deepStrictEqual([elements.pairjob.hidden, elements.pairform.hidden], [true, false]);
+  assert.deepStrictEqual(elements.pairroom.children.map((o) => o.textContent), ["No area", "Hall"]);
+
+  let sent;
+  const fill = () => { $("paircode").value = "AB12CD"; $("pairplacement").value = "window";
+                       $("pairname").value = "Pantry"; $("pairroom").value = "hall"; };
+  fill();
+  server.answers["detects/pair"] = { error: { code: "armed", message: "Turn the alarm off first" } };
+  await elements.pairbutton.listeners.click();
+  assert.deepStrictEqual([text("pairresult"), elements.pairjob.hidden, elements.paircode.value],
+                         ["Turn the alarm off first", true, "AB12CD"]);
+
+  server.answers["detects/pair"] = (p) => { sent = p; server.job = job("running", 1); return server.job; };
+  await elements.pairbutton.listeners.click(); await settle();
+  assert.deepStrictEqual(sent, { entry_key: "AB12CD", placement: "window", name: "Pantry", area: "hall" });
+  assert.deepStrictEqual([elements.pairform.hidden, elements.pairjob.hidden, text("pairtitle"), text("pairresult")],
+                         [true, false, "Pairing…", ""]);
+  assert.strictEqual(elements.pairsteps.children[0].textContent, "Reach the Guard ✓");
+
+  server.job = job("failed", 1, { error: { code: "detect_not_found", message: "Not found" } });
+  server.answers["jobs/get"] = { log: [] };
+  await load(); await settle();
+  assert.deepStrictEqual([elements.pairform.hidden, text("pairwhy"), elements.paircode.value, elements.pairdetails.hidden],
+                         [false, "Not found", "AB12CD", false]);  // so that it can be tried again
+
+  server.job = job("running", 0, { id: "j-2" }); await load();
+  server.job = job("succeeded", 5, { id: "j-2" }); await load();
+  assert.deepStrictEqual([text("pairtitle"), elements.pairdone.hidden, elements.pairform.hidden, elements.paircode.value],
+                         ["The Detect is paired", false, true, ""]);
+  elements.paircode.value = "ZZ";
+  location.hash = "/detects"; await settle();
+  assert.strictEqual(elements.paircode.value, "");  // not kept once the screen is left
+});
+""")

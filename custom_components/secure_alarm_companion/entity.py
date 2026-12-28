@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -83,7 +83,8 @@ class DetectEntity(SacEntity):
             name=plain(detect.get("fixture_label")) or detect.get("where_label") or "Detect",
             serial_number=detect.get("serial_number"),
             sw_version=detect.get("sw_version"),
-            suggested_area=detect.get("where_label") or None,
+            # Not an area: upstream says Entryway for a Detect without a room. RoomSync brings the
+            # one that was chosen when it was paired.
         )
 
     @property
@@ -116,6 +117,12 @@ def async_add_devices(entry: ConfigEntry, coordinator: SacCoordinator,
         if not guard_node_id(status):
             return
         new: list[Entity] = []
+        # A Detect that was removed can be paired again. One that is only missing still has its device.
+        listed = {d.get("node_id") for d in status.get("detects") or []}
+        registry = dr.async_get(coordinator.hass)
+        for nid in seen_detects - listed:
+            if registry.async_get_device_by_identifier((DOMAIN, nid), entry.entry_id) is None:
+                seen_detects.discard(nid)
         gid = guard_node_id(status)
         if not seen_guard:
             seen_guard = True

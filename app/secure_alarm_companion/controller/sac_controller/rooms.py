@@ -66,7 +66,8 @@ class Rooms:
             data = json.loads(self._file.read_text(encoding="utf-8"))
             areas = _areas(data["areas"])
             ids = {a["id"] for a in areas}
-            wanted = {str(k): {"area": w["area"], "id": str(w["id"])} for k, w in data["wanted"].items()
+            wanted = {str(k): {"area": w["area"], "id": str(w["id"]), **({"new": True} if w.get("new") else {})}
+                      for k, w in data["wanted"].items()
                       if w["area"] is None or w["area"] in ids}
             return {"digest": data["digest"], "areas": areas, "devices": _devices(data["devices"], ids),
                     "wanted": wanted}
@@ -90,7 +91,7 @@ class Rooms:
         known = {d["id"] for d in new_devices}
         with self._lock:
             wanted = {k: w for k, w in self._rec["wanted"].items()
-                      if w["id"] not in done and k in known and (w["area"] is None or w["area"] in ids)}
+                      if w["id"] not in done and (k in known or w.get("new")) and (w["area"] is None or w["area"] in ids)}
             self._commit({"digest": digest, "areas": new_areas, "devices": new_devices, "wanted": wanted})
         return {"digest": digest}
 
@@ -128,6 +129,26 @@ class Rooms:
             self._commit({**rec, "wanted": wanted})
         return self.list()
 
+    # -- for pairing and removing a Detect --
+
+    def check_area(self, area: str) -> None:
+        if area not in {a["id"] for a in self._rec["areas"]}:
+            raise RoomNotFound("There is no such area", field="area")
+
+    def expect(self, device: str, area: str) -> None:
+        """The same as `set`, for a new Detect: Home Assistant is asked once it has the device."""
+        with self._lock:
+            rec = self._rec
+            if area in {a["id"] for a in rec["areas"]}:
+                request = {"area": area, "id": secrets.token_hex(8), "new": True}
+                self._commit({**rec, "wanted": {**rec["wanted"], device: request}})
+
+    def forget(self, device: str) -> None:
+        with self._lock:
+            rec = self._rec
+            if device in rec["wanted"]:
+                self._commit({**rec, "wanted": {k: w for k, w in rec["wanted"].items() if k != device}})
+
     # -- for the Guard and the Detects --
 
     def applied(self, settings: dict) -> dict:
@@ -137,6 +158,10 @@ class Rooms:
             return settings
         areas = {a["id"]: a for a in rec["areas"]}
         rooms = {d["id"]: _told(areas.get(d["area"])) for d in rec["devices"]}
+        # A Detect that Home Assistant does not have yet. Upstream would call its room Entryway.
+        for row in _rows(settings):
+            node = str(row.get("node_id")).lower()
+            rooms.setdefault(node, _told(areas.get((rec["wanted"].get(node) or {}).get("area"))))
         guard = next((rooms[d["id"]] for d in rec["devices"] if d["kind"] == "guard"), None)
         out = dict(settings)
         if isinstance(out.get("detects"), list):
@@ -147,6 +172,11 @@ class Rooms:
         # First: the gateway takes the first where_id in the text, and each Detect has one too.
         own = {"where_id": number, "guard_room": name}
         return {**own, **{k: v for k, v in out.items() if k not in own}}
+
+
+def _rows(settings: dict) -> list[dict]:
+    rows = settings.get("detects")
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
 def _told(area: Optional[dict]) -> tuple[Optional[int], str]:

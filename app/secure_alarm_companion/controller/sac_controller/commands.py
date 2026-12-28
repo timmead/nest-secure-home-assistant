@@ -9,6 +9,7 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from .alarm import Alarm
 from .controller import InvalidRequest, ProvisionError
+from .detects import Detects
 from .guard_options import GuardOptions
 from .home import Home
 from .jobs import Jobs
@@ -39,9 +40,9 @@ _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or f
 
 class Commands:
     def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions,
-                 people: People, rooms: Rooms, alarm: Alarm, home: Home):
+                 people: People, rooms: Rooms, detects: Detects, alarm: Alarm, home: Home):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
-        self._options, self._people, self._rooms = options, people, rooms
+        self._options, self._people, self._rooms, self._detects = options, people, rooms, detects
         self.table: dict[str, Command] = {
             "setup/get": Command(self._setup_get),
             "setup/provision": Command(self._provision, {"guard_node_id": str, "fabric_id": str},
@@ -67,6 +68,10 @@ class Commands:
             "rooms/set": Command(rooms.set, {"device": str, "area": str}),
             "rooms/sync": Command(self._sync_rooms, {"areas": list, "devices": list, "done": list, "digest": str},
                                   internal=True),
+            "detects/list": Command(detects.list),
+            "detects/set": Command(detects.set, {"id": str, "revision": str, "values": dict}),
+            "detects/pair": Command(detects.pair, {"entry_key": str, "placement": str, "name": str}, {"area": str}),
+            "detects/remove": Command(detects.remove, {"id": str}),
             "alarm/get": Command(home.get, internal=True),
             "alarm/arm": Command(alarm.arm, {"mode": str, "admin": bool}, {"pin": str}, caller=True, internal=True),
             "alarm/disarm": Command(alarm.disarm, {"admin": bool}, {"pin": str}, caller=True, internal=True),
@@ -95,7 +100,7 @@ class Commands:
         """Everything a client shows about setup. Sent whole, so a missed change does no harm."""
         return {"version": STATE_VERSION, "setup": self._setup_state(), "settings": self._outbox.status(),
                 "job": self._jobs.latest(), "people": self._people.state(),
-                "rooms": self._rooms.state()}
+                "rooms": self._rooms.state(), "detects": self._detects.state()}
 
     def _setup_state(self) -> dict:
         snapshot = self._controller.snapshot()

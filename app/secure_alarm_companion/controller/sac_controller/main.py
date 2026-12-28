@@ -21,6 +21,7 @@ from .alarm import Alarm
 from .arm_history import ArmHistory
 from .commands import Commands
 from .controller import Controller
+from .detects import Detects
 from .disarm_job import DisarmJobs
 from .enrolment import Enrolment
 from .finish_setup import FinishSetup, _read_json, ready_target
@@ -168,6 +169,8 @@ def main() -> int:
                           timezone=lambda: fetch_timezone(supervisor_token), outbox=outbox),
         options=GuardOptions(GuardApi(GUARD_API_URL, token), ready=lambda: ready_target(layout) is not None),
         people=people, rooms=rooms,
+        detects=Detects(GuardApi(GUARD_API_URL, token), jobs, hardware, outbox, rooms,
+                        ready=partial(ready_target, layout), read_settings=read_settings),
         alarm=Alarm(GuardApi(GUARD_API_URL, token), people,
                     read_settings=partial(_read_json, layout.settings_file)),
         home=Home(GuardApi(GUARD_API_URL, token, timeout=5.0), rooms))

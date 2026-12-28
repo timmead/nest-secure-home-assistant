@@ -29,7 +29,7 @@ def test_a_job_from_start_to_end(layout):
     jobs = make(layout)
     answer = jobs.start("enrol", ("one", "two"), work)
     assert answer == {
-        "id": answer["id"], "kind": "enrol", "state": "succeeded", "error": None, "log": ["a line"],
+        "id": answer["id"], "kind": "enrol", "state": "succeeded", "error": None, "result": None, "log": ["a line"],
         "steps": [{"name": "one", "state": "done", "detail": "fine"},
                   {"name": "two", "state": "pending", "detail": ""}],
         "started_at": "2027-01-15T08:00:00Z", "finished_at": "2027-01-15T08:00:00Z", "attached": False}

@@ -1,4 +1,4 @@
-"""Work that takes longer than a request: enrolment and Finish setup.
+"""Work that takes longer than a request: enrolment, Finish setup and pairing a Detect.
 
 A job is started by a command and watched by polling or over the event stream. It outlives
 the browser or phone that started it, and a restart of the app cannot leave it "running".
@@ -100,6 +100,10 @@ class Job:
         self._jobs._change(self._data, lambda d: next(s for s in d["steps"] if s["name"] == name).update(
             state=state, detail=self.clean(detail)))
 
+    def result(self, result: dict) -> None:
+        """What it made, for the client that started it."""
+        self._jobs._change(self._data, lambda d: d.update(result=result))
+
     def log(self, lines: list[str]) -> None:
         cleaned = [self.clean(line) for line in lines]
         self._jobs._change(self._data, lambda d: d.update(log=cleaned))
@@ -169,7 +173,7 @@ class Jobs:
                 return running
             data = {"id": f"j-{random.token_hex(4)}", "kind": kind, "state": "running",
                     "steps": [{"name": s, "state": "pending", "detail": ""} for s in steps],
-                    "error": None, "started_at": self._now(), "finished_at": None, "log": []}
+                    "error": None, "result": None, "started_at": self._now(), "finished_at": None, "log": []}
             self._last.pop(kind, None)
             self._last[kind] = data  # the newest is last, also after a restart
             self._save()

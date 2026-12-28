@@ -234,13 +234,38 @@ async def test_a_room(hass, entry, web):
             while (answer := await ask("room 0 ensuite"))["problem"] != "none":
                 await asyncio.sleep(0.05)
         assert answer["spoken"] == "Bathroom"
-        await client.until(rooms='Ensuite, ["Entryway"]')
+        await client.until(rooms='Ensuite, ["-"]')
         guard = next(d for d in dr.async_entries_for_config_entry(devices, entry.entry_id) if d.name == "Guard")
         assert guard.area_id == "ensuite"
         assert (await ask("room 1 laundry"))["spoken"] == "none"
         await client.until(rooms='Ensuite, ["Laundry"]')
         devices.async_update_device(guard.id, area_id=None)  # as on its page in Home Assistant
         await client.until(rooms='-, ["Laundry"]')
+
+
+async def test_pairing_a_detect(hass, entry, web):
+    await user(hass, admin=True)
+    async with signed_in(web) as client:
+        await client.until(connection="live", phase="disarmed")
+
+        async def ask(line: str, answer: str) -> dict:
+            await client.write(line)
+            return await client.saying(answer)
+
+        failed = await ask("pair BADKEY Pantry", "paired")
+        assert (failed["problem"], failed["state"], failed["error"]) == ("none", "failed", "detect_not_found")
+        paired = await ask("pair AB12CD Pantry", "paired")
+        assert (paired["state"], paired["detects"]) == ("succeeded", "Door Sensor, Pantry")
+        await client.until(rooms='-, ["-", "-"]')
+        assert await ask("detect Pantry chime double", "detect") == {
+            "what": "detect", "problem": "none", "values": 'text("double")'}
+        await client.write("home")
+        await client.until(phase="armed", pending=None)
+        assert "armed" in (await ask("detect Pantry remove", "detect"))["problem"]
+        await client.write("disarm")
+        await client.until(phase="disarmed", pending=None)
+        assert (await ask("detect Pantry remove", "detect"))["values"] == "gone"
+        await client.until(rooms='-, ["-"]')
 
 
 async def test_a_lost_app_is_not_a_current_state(hass, entry, web, app_sim):  # noqa: F811

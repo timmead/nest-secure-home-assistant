@@ -1,7 +1,7 @@
 import CompanionAPI
 import Foundation
 
-/// The people, options and rooms of the demo. Follows the rules of the real ones, so that the screens can
+/// The people, options, rooms and Detects of the demo. Follows the rules of the real ones, so that the screens can
 /// be tried with them.
 struct DemoHousehold {
     private(set) var people = People(people: [
@@ -42,6 +42,30 @@ struct DemoHousehold {
         .init(id: "18b4300000000004", name: "Patio door", area: "lounge"),
         .init(id: "18b4300000000005", name: "Landing", area: "upstairs"),
     ])
+
+    private(set) var detects: Detects = {
+        func item(_ number: Int, _ name: String, _ placement: Placement, battery: String = "ok") -> Detects.Item {
+            Detects.Item(id: "18b430000000000\(number)", values: values(name, placement), revision: "1", battery: battery,
+                         serial: "00AA00AA0000000\(number)", version: "1.3-2")
+        }
+        let onDoors: [Placement] = [.door, .window]
+        func choices(_ names: String...) -> [OptionValue] { names.map(OptionValue.text) }
+        return Detects(detects: [
+            item(2, "Front door", .door), item(3, "Kitchen window", .window), item(5, "Landing", .wall, battery: "low"),
+            item(4, "Patio door", .door),
+        ], fields: [
+            "name": .init(), "placement": .init(choices: choices("door", "window", "wall")),
+            "chime": .init(choices: choices("off", "single", "double"), placements: onDoors),
+            "quiet_open": .init(placements: onDoors), "motion": .init(placements: [.door]),
+            "pathlight": .init(choices: choices("off", "low", "medium", "high"), placements: [.door, .wall]),
+            "alarm_home": .init(), "alarm_away": .init(),
+        ])
+    }()
+
+    private static func values(_ name: String, _ placement: Placement) -> [String: OptionValue] {
+        ["name": .text(name), "placement": .text(placement.rawValue), "chime": .text("single"), "quiet_open": .flag(true),
+         "motion": .flag(true), "pathlight": .text("low"), "alarm_home": .flag(true), "alarm_away": .flag(true)]
+    }
 
     private var pins = ["user:1": DemoAlarm.pin, "user:2": "5678", "person:3": "24680", "g9": "1357"]
     private var changes = 1
@@ -151,9 +175,67 @@ struct DemoHousehold {
         return rooms
     }
 
+    /// Pairing with this Entry Key fails.
+    static let badKey = "BADKEY"
+    private static let steps = ["connect", "find", "join", "register", "save"]
+    private var pairing: (job: Job, new: NewDetect)?
+
+    mutating func pair(_ new: NewDetect) -> Job {
+        if var running = pairing?.job, running.state == .running {
+            running.attached = true
+            return running
+        }
+        var job = Job(id: "j-\(nextRevision())", steps: Self.steps.map { .init(name: $0) }, attached: false)
+        job.steps[0].state = .running
+        pairing = (job, new)
+        detects.pairing = job
+        return job
+    }
+
+    /// Each question brings the pairing one step further.
+    mutating func ask(_ id: Job.ID) throws -> Job {
+        guard var job = pairing?.job, let new = pairing?.new, job.id == id else { throw CommandError(code: .notFound) }
+        if let at = job.steps.firstIndex(where: { $0.state == .running }) {
+            let fails = new.entryKey == Self.badKey && job.steps[at].name == "find"
+            job.steps[at].state = fails ? .failed : .done
+            if fails {
+                (job.state, job.error) = (.failed, .init(code: "detect_not_found"))
+            } else if at + 1 < job.steps.count {
+                job.steps[at + 1].state = .running
+            } else {
+                job.state = .succeeded
+                let id = "18b43000000000\(new.entryKey.utf8.reduce(0) { ($0 + Int($1)) % 90 } + 10)"
+                if !detects.detects.contains(where: { $0.id == id }) {
+                    detects.detects.append(.init(id: id, values: Self.values(new.name, new.placement), revision: nextRevision()))
+                    rooms.devices.append(.init(id: id, name: new.name, area: new.area))
+                }
+            }
+            pairing?.job = job
+            detects.pairing = job.state == .running ? job : nil
+        }
+        return job
+    }
+
+    mutating func setDetect(_ id: Detects.Item.ID, _ values: [String: OptionValue], _ revision: String) throws -> Detects {
+        guard let index = detects.detects.firstIndex(where: { $0.id == id }) else { throw CommandError(code: .notFound) }
+        guard detects.detects[index].revision == revision else { throw CommandError(code: .conflict) }
+        detects.detects[index].values.merge(values) { $1 }
+        detects.detects[index].revision = nextRevision()
+        if let device = rooms.devices.firstIndex(where: { $0.id == id }) { rooms.devices[device].name = detects.detects[index].name }
+        return detects
+    }
+
+    mutating func removeDetect(_ id: Detects.Item.ID) throws -> Detects {
+        guard detects.detects.contains(where: { $0.id == id }) else { throw CommandError(code: .notFound) }
+        detects.detects.removeAll { $0.id == id }
+        rooms.devices.removeAll { $0.id == id }
+        return detects
+    }
+
     mutating func set(_ values: [String: OptionValue], _ revision: String) throws -> Options {
         guard revision == options.revision else { throw CommandError(code: .conflict) }
         options.values.merge(values) { $1 }
+        detects.quietOpen = options.values["bypass_feature_enabled"] == .flag(true)
         options.revision = nextRevision()
         return options
     }

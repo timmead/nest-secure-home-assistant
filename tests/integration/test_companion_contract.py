@@ -128,7 +128,7 @@ def test_the_commands_are_the_same_everywhere():
     class Anything:
         def __getattr__(self, name):
             return None
-    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "alarm", "home")}
+    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "detects", "alarm", "home")}
     table = {name: c for name, c in Commands(**parts).table.items() if not c.internal}
     assert set(table) == set(FORWARDED)
     for name, command in table.items():
@@ -287,6 +287,41 @@ async def test_rooms(hass, client, app_sim):
     assert (await client.call("rooms/set", {"device": guard["id"], "area": "nowhere"}))["code"] == "not_found"
     assert (await client.call("rooms/sync", {}))["code"] == "unknown_command"
     examples.check()
+
+
+async def test_detects(client, app_sim, caplog):
+    examples = Examples()
+    await client.call("subscribe")
+    await client.until(lambda s: s["guard"] and s.get("settings") and s["settings"]["state"] == "delivered")
+    params = {"placement": "window", "name": "Pantry window"}
+    bad = await client.call("detects/pair", {**params, "entry_key": "BADKEY"})
+    await client.until(lambda s: s["job"] and s["job"]["id"] == bad["id"] and s["job"]["state"] == "failed")
+    examples.take("job_detect_not_found", "Job", await client.call("jobs/get", {"id": bad["id"]}))
+    job = await client.call("detects/pair", {**params, "entry_key": ENTRY_KEY})
+    assert (await client.call("detects/list"))["pairing"]["id"] == job["id"]
+    done = await client.until(lambda s: s["job"]["id"] == job["id"] and s["job"]["state"] != "running")
+    examples.take("job_detect_paired", "Job", done["job"])
+    new = done["job"]["result"]["detect"]
+    await client.until(lambda s: any(d["id"] == new for d in s["guard"]["detects"]))
+    listed = await client.call("detects/list")
+    for _ in range(100):
+        if all(d["settings"] == "delivered" for d in listed["detects"]):
+            break
+        await asyncio.sleep(0.1)
+        listed = await client.call("detects/list")
+    examples.take("detects", "Detects", listed)
+    window = next(d for d in listed["detects"] if d["id"] == new)
+    change = {"id": new, "revision": window["revision"], "values": {"chime": "double"}}
+    changed = await client.call("detects/set", change)
+    assert next(d for d in changed["detects"] if d["id"] == new)["values"]["chime"] == "double"
+    assert (await client.call("detects/set", change))["code"] == "conflict"
+    await client.call("arm", {"mode": "home", "pin": OWNER_PIN})
+    examples.take("error_armed", "Error", await client.call("detects/remove", {"id": new}))
+    await client.call("disarm", {"pin": OWNER_PIN})
+    assert [d["id"] for d in (await client.call("detects/remove", {"id": new}))["detects"]] != [new]
+    assert (await client.call("detects/remove", {"id": new}))["code"] == "not_found"
+    examples.check()
+    no_secrets(client, caplog, app_sim, ENTRY_KEY, "BADKEY", OWNER_PIN)
 
 
 async def until_people(client, predicate):

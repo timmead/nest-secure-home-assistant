@@ -26,7 +26,7 @@ class Home:
     def move(self, node, area):
         self.devices.async_update_device(self.device(node).id, area_id=area)
 
-    async def command(self, name, **params):
+    async def command(self, name, /, **params):
         return await self.entry.runtime_data.client.command(name, params)
 
     async def until(self, **expected):

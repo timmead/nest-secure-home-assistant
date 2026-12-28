@@ -31,3 +31,7 @@ people/connect:      {who: manage, from: app, since: 1, params: ConnectParams, r
 people/remove_other: {who: manage, from: app, since: 1, params: GuardUserParams, result: People}
 rooms/list:          {who: manage, from: app, since: 1, params: NoParams, result: Rooms}
 rooms/set:           {who: manage, from: app, since: 1, params: RoomParams, result: Rooms}
+detects/list:        {who: manage, from: app, since: 1, params: NoParams, result: Detects}
+detects/set:         {who: manage, from: app, since: 1, params: DetectParams, result: Detects}
+detects/pair:        {who: manage, from: app, since: 1, params: PairParams, result: StartedJob}
+detects/remove:      {who: manage, from: app, since: 1, params: DetectIdParams, result: Detects}

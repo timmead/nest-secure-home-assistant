@@ -11,6 +11,7 @@
     "log": [
       "simulated enrolment"
     ],
+    "result": null,
     "started_at": "2027-01-15T08:00:00Z",
     "state": "failed",
     "steps": [

@@ -1,0 +1,7 @@
+{
+  "schema": "Error",
+  "value": {
+    "code": "armed",
+    "message": "Turn the alarm off first"
+  }
+}

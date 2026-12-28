@@ -1,0 +1,45 @@
+{
+  "schema": "Job",
+  "value": {
+    "error": {
+      "code": "detect_not_found",
+      "message": "The Detect was not found. Check the Entry Key and that the Detect's light pulses blue, and bring it closer to the Guard."
+    },
+    "finished_at": "2027-01-15T08:00:00Z",
+    "id": "j-1a2b3c4d",
+    "kind": "pair_detect",
+    "log": [
+      "{\"ok\": false, \"error\": \"Timeout\"}"
+    ],
+    "result": null,
+    "started_at": "2027-01-15T08:00:00Z",
+    "state": "failed",
+    "steps": [
+      {
+        "detail": "",
+        "name": "connect",
+        "state": "done"
+      },
+      {
+        "detail": "The Detect was not found. Check the Entry Key and that the Detect's light pulses blue, and bring it closer to the Guard.",
+        "name": "find",
+        "state": "failed"
+      },
+      {
+        "detail": "",
+        "name": "join",
+        "state": "pending"
+      },
+      {
+        "detail": "",
+        "name": "register",
+        "state": "pending"
+      },
+      {
+        "detail": "",
+        "name": "save",
+        "state": "pending"
+      }
+    ]
+  }
+}

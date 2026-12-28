@@ -8,11 +8,6 @@
         "spoken": "Bathroom"
       },
       {
-        "id": "entryway",
-        "name": "Entryway",
-        "spoken": "Entryway"
-      },
-      {
         "id": "laundry",
         "name": "Laundry",
         "spoken": null
@@ -27,7 +22,7 @@
         "pending": false
       },
       {
-        "area": "entryway",
+        "area": null,
         "id": "18b4300000000002",
         "kind": "detect",
         "name": "Door Sensor",

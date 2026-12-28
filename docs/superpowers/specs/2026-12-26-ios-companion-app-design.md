@@ -379,7 +379,7 @@ I5 matters most for Tags, because NFC is the chosen method. If it fails, bring f
 
 **Phase 2 so far** (2026-12-26, see [ios/README.md](../../../ios/README.md)): sign-in, the alarm screen with arm, disarm and panic, the demo, finding Home Assistant again after its address has changed, and recent activity. Still missing: spike I7 on a real iPhone, and a look at which arming events the real Guard reports, because the simulator's are made up.
 
-**Phases 4 and 5 so far** (2026-12-27): the phone has people, PINs, the right to disarm and the Guard's options, as the HA app does. They came before phase 3 because that needs the spikes on a reset Guard. Still missing: Detects (I3), Tags (I5) and the HA app's wizard.
+**Phases 4 and 5 so far** (2026-12-27): the phone has people, PINs, the right to disarm and the Guard's options, as the HA app does. They came before phase 3 because that needs the spikes on a reset Guard. Since 2026-12-28 both front ends also add, set up and remove Detects. That was built before spike I3, because nothing else could start a pairing with a real Detect. The label's code is not known either (I6), so the phone takes a key from it only if it is the key alone or OpenWeave's own format, and otherwise from the print when it is tapped. Still missing: spikes I3 and I6, the test modes with the open and close test that ends a pairing, and Tags (I5).
 
 Operation comes before Provisioning because it exercises sign-in, the proxy, the contract and versioning against a Guard that already works. Those are the parts everything else sits on. Phases 2 and 3 can overlap after phase 1.
 

@@ -73,6 +73,17 @@ class GuardApi:
     def put_guard_options(self, values: dict) -> None:
         self._call("PUT", "/api/v1/guard-options", values)
 
+    def detects(self) -> list[dict]:
+        rows = (self._call("GET", "/api/v1/detects") or {}).get("detects")
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    def put_detect(self, node: str, values: dict) -> None:
+        """Also adds a Detect that is not listed yet."""
+        self._call("PUT", f"/api/v1/detects/{quote(node, safe='')}/settings", values)
+
+    def delete_detect(self, node: str) -> None:
+        self._call("DELETE", f"/api/v1/detects/{quote(node, safe='')}")
+
     def list_users(self) -> list[dict]:
         users = (self._call("GET", "/api/v1/users") or {}).get("users")
         return users if isinstance(users, list) else []

@@ -17,7 +17,7 @@ private func decode<Value: Decodable>(_ json: String, as: Value.Type = Value.sel
 }
 
 /// Not needed by the screens there are so far. A schema that is in neither list fails the test.
-private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
+private let notReadYet = ["SetupAndJob"]
 
 @Test func everyRecordedAnswerCanBeRead() throws {
     let names = try FileManager.default.contentsOfDirectory(atPath: examples.path).filter { $0.hasSuffix(".json") }
@@ -31,6 +31,8 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
         case "People": _ = try example(name, as: People.self)
         case "Options": _ = try example(name, as: Options.self)
         case "Rooms": _ = try example(name, as: Rooms.self)
+        case "Detects": _ = try example(name, as: Detects.self)
+        case "Job", "StartedJob": _ = try example(name, as: Job.self)
         case "Settings": _ = try example(name, as: Delivery.self)
         case "Outcome": _ = try example(name, as: Outcome.self)
         case "Error": _ = try example(name, as: CommandError.self)
@@ -45,7 +47,7 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
     #expect(house.mode == .away)
     #expect(house.phase == .armed)
     #expect(house.power.batteryPercent == 100)
-    #expect(house.detects == [Detect(id: "18b4300000000002", name: "Door Sensor", room: "Entryway", placement: .door,
+    #expect(house.detects == [Detect(id: "18b4300000000002", name: "Door Sensor", room: nil, placement: .door,
                                      open: true, lastMotion: "2027-01-15T08:00:00Z")])
 }
 
@@ -73,14 +75,29 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
     #expect(options.fields["exit_allowance_sec"]?.choices?.prefix(2) == [.number(0), .number(10)])
     #expect(options.fields["home_glass_break_enabled"]?.requires == "microphone_enabled")
     #expect(try decode(#"{"a": null}"#, as: [String: OptionValue].self) == ["a": .notChosen])
-    #expect(try decode(#"{"a": "text", "b": [1]}"#, as: [String: OptionValue].self) == ["a": .other, "b": .other])
+    #expect(try decode(#"{"a": "text", "b": [1]}"#, as: [String: OptionValue].self) == ["a": .text("text"), "b": .other])
 }
 
 @Test func roomsAreReadCompletely() throws {
     let rooms: Rooms = try example("rooms.json")
     #expect(rooms.known && rooms.devices.map(\.name) == ["Guard", "Door Sensor"])
-    #expect(rooms.devices.map(\.area) == [nil, "entryway"])
-    #expect(rooms.areas.map(\.spoken) == ["Bathroom", "Entryway", nil])
+    #expect(rooms.devices.map(\.area) == [nil, nil])
+    #expect(rooms.areas.map(\.spoken) == ["Bathroom", nil])
+}
+
+@Test func detectsAreReadCompletely() throws {
+    let detects: Detects = try example("detects.json")
+    #expect(detects.detects.map(\.name) == ["Door Sensor", "Pantry window"])
+    #expect(detects.detects.map(\.placement) == [.door, .window])
+    #expect(detects.detects[1].settings == .delivered && detects.quietOpen && detects.pairing == nil)
+    #expect(detects.fields["chime"] == .init(choices: [.text("off"), .text("single"), .text("double")],
+                                             placements: [.door, .window]))
+    let failed: Job = try example("job_detect_not_found.json")
+    #expect(failed.state == .failed && failed.error?.code == "detect_not_found")
+    #expect(failed.steps.map(\.state) == [.done, .failed, .pending, .pending, .pending])
+    let sent = try JSONEncoder().encode(NewDetect(entryKey: "AB12CD", placement: .wall, name: "Hall"))
+    #expect(try JSONDecoder().decode([String: String].self, from: sent)
+            == ["entry_key": "AB12CD", "placement": "wall", "name": "Hall"])
 }
 
 @Test func onlyWhatChangesIsSent() throws {

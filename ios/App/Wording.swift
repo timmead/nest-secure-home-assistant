@@ -127,6 +127,8 @@ enum Wording {
             case .appTooOld: "Update the Secure Alarm Companion app in Home Assistant."
             case .notReady: "Finish the setup in the Secure Alarm Companion app in Home Assistant first."
             case .busy: "Something else is being saved. Try again in a moment."
+            case .armed: "Turn the alarm off first."
+            case .guardOffline: "The Guard is offline."
             default: "That did not work. Try again."
             }
         }
@@ -153,6 +155,62 @@ enum Wording {
     static func spoken(_ area: Rooms.Area?) -> LocalizedStringResource? {
         guard let area, area.spoken != area.name else { return nil }
         return area.spoken.map { "Spoken as “\($0)”" } ?? "Not spoken"
+    }
+
+    // MARK: Detects
+
+    static func name(_ placement: Placement) -> LocalizedStringResource {
+        switch placement {
+        case .door: "Door"
+        case .window: "Window"
+        case .wall: "Wall"
+        case .object, .unknown: "Unknown"
+        }
+    }
+
+    static func symbol(_ placement: Placement?, isOpen: Bool = false) -> String {
+        switch placement {
+        case .door: isOpen ? "door.left.hand.open" : "door.left.hand.closed"
+        case .window: isOpen ? "window.casement" : "window.casement.closed"
+        case .wall: "figure.walk.motion"
+        case .object, .unknown, nil: "sensor"
+        }
+    }
+
+    /// One of the values of a Detect's setting.
+    static func choice(_ value: OptionValue) -> LocalizedStringResource {
+        switch value {
+        case .text("off"): "Off"
+        case .text("single"): "One tone"
+        case .text("double"): "Two tones"
+        case .text("low"): "Low"
+        case .text("medium"): "Medium"
+        case .text("high"): "High"
+        case .text(let text): name(Placement(rawValue: text) ?? .unknown)
+        default: "Unknown"
+        }
+    }
+
+    static func pairingStep(_ name: String) -> LocalizedStringResource {
+        switch name {
+        case "connect": "Reach the Guard"
+        case "find": "Find the Detect"
+        case "join": "Add it to the Guard's network"
+        case "register": "Finish pairing"
+        case "save": "Save it"
+        default: "Continue"
+        }
+    }
+
+    static func pairingFailed(_ code: String?) -> LocalizedStringResource {
+        switch code {
+        case "guard_unreachable": "The Guard did not answer. Check that it is online, then try again."
+        case "detect_not_found": "The Detect was not found. Check the Entry Key and that the Detect's light pulses blue, and bring it closer to the Guard."
+        case "detect_not_joined": "The Detect was found, but could not join the Guard. Reset it, then try again."
+        case "not_saved": "The Detect was paired, but could not be saved. Reset it, then pair it again."
+        case "interrupted": "The Secure Alarm Companion app was restarted. Reset the Detect, then try again."
+        default: "That did not work. Try again."
+        }
     }
 
     /// Nothing when all is well.

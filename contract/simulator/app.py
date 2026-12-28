@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 import urllib.request
+import zlib
 from functools import partial
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from .sim_gateway import SimGateway, atomic_write_json
 
 FABRIC_ID = "0011223344556677"
 HOST = "192.0.2.10"  # documentation address: never a real machine
-BAD_ENTRY_KEY = "BADKEY"  # enrolling with it fails
+BAD_ENTRY_KEY = "BADKEY"  # enrolling or pairing with it fails
 
 
 def _start(server, name: str) -> None:
@@ -51,6 +52,19 @@ class AppSimulator:
             self.gateway.connect()
         return (0 if ok else 1), "simulated enrolment\n" + json.dumps(
             {"ok": ok, "stage": "bound" if ok else "connect", "error": None if ok else "Wrong Entry Key"})
+
+    def _detect_child(self, entry_key: str):
+        """Each key is a Detect of its own, so pairing it again finds the same one."""
+        for step in ("connect", "find", "join", "register"):
+            yield json.dumps({"step": step})
+            time.sleep(self._enrol_s)
+            if step == "find" and entry_key == BAD_ENTRY_KEY:
+                yield json.dumps({"ok": False, "error": "Timeout"})
+                return
+        node = f"18b43000{zlib.crc32(entry_key.encode()):08x}"
+        self.gateway.add_detect(node)
+        yield json.dumps({"registered": node})
+        yield json.dumps({"ok": True, "node_id": node})
 
     @staticmethod
     def _secret_child(guard_ip: str, guard_node_id: str) -> tuple[int, str]:
@@ -88,6 +102,7 @@ class AppSimulator:
         from sac_controller.alarm import Alarm
         from sac_controller.commands import Commands
         from sac_controller.controller import Controller
+        from sac_controller.detects import Detects
         from sac_controller.enrolment import Enrolment
         from sac_controller.finish_setup import FinishSetup, _read_json, ready_target
         from sac_controller.guard_api import GuardApi
@@ -138,6 +153,8 @@ class AppSimulator:
             setup=FinishSetup(layout, api, jobs, hardware, timezone=lambda: "UTC", outbox=outbox, sleep=quick),
             options=GuardOptions(api, ready=lambda: ready_target(layout) is not None),
             people=self._people, rooms=rooms,
+            detects=Detects(api, jobs, hardware, outbox, rooms, ready=partial(ready_target, layout),
+                            read_settings=read_settings, run_child=self._detect_child, sleep=quick),
             alarm=Alarm(api, self._people, read_settings=partial(_read_json, layout.settings_file)),
             home=Home(api, rooms))
         self._server = make_server(

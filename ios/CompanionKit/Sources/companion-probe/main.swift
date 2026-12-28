@@ -61,6 +61,7 @@ let store = AlarmStore(service: alarm)
 let people = PeopleStore(service: alarm)
 let options = OptionsStore(service: alarm)
 let rooms = RoomsStore(service: alarm)
+let detects = DetectsStore(service: alarm)
 let reporter = Reporter(store: store)
 Task { await store.run() }
 Task { await reporter.watch() }
@@ -112,6 +113,20 @@ for await line in commands {
         let problem = await rooms.set(words[2] == "-" ? nil : words[2], of: device)
         say("room", ["problem": problem.map { "\($0)" } ?? "none",
                      "spoken": rooms.rooms.flatMap { rooms.area(of: $0.devices[Int(words[1])!])?.spoken } ?? "none"])
+    case "pair":  // pair <Entry Key> <name>
+        let problem = await detects.pair(NewDetect(entryKey: words[1], placement: .window, name: words[2]))
+        await detects.followPairing()
+        say("paired", ["problem": problem.map { "\($0)" } ?? "none", "state": detects.pairing?.state.rawValue ?? "none",
+                       "error": detects.pairing?.error?.code ?? "none",
+                       "detects": (detects.detects?.detects ?? []).map(\.name).joined(separator: ", ")])
+        detects.endPairing()
+    case "detect":  // detect <name> <setting> <value>, or detect <name> remove
+        await detects.load()
+        guard let item = detects.detects?.detects.first(where: { $0.name == words[1] }) else { break }
+        let problem = words[2] == "remove" ? await detects.remove(item)
+            : await detects.set(words[2], ["true", "false"].contains(words[3]) ? .flag(words[3] == "true") : .text(words[3]), of: item)
+        say("detect", ["problem": problem.map { "\($0)" } ?? "none",
+                       "values": detects.item(item.id).map { $0.values[words[2]].map { "\($0)" } ?? "none" } ?? "gone"])
     case "revoke": await revoke(session, http: http)
     default: say("unknown_command")
     }

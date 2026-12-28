@@ -242,6 +242,19 @@ extension HomeAssistantAlarm: AlarmManagement {
         try await manage("rooms/set", ["device": device, "area": area ?? ""])
     }
 
+    public func detects() async throws -> Detects { try await manage("detects/list", nil as Never?) }
+
+    public func setDetect(_ id: Detects.Item.ID, _ values: [String: OptionValue], revision: String) async throws -> Detects {
+        struct Params: Encodable { var id: String; var revision: String; var values: [String: OptionValue] }
+        return try await manage("detects/set", Params(id: id, revision: revision, values: values))
+    }
+
+    public func removeDetect(_ id: Detects.Item.ID) async throws -> Detects { try await manage("detects/remove", ID(id: id)) }
+
+    public func pair(_ new: NewDetect) async throws -> Job { try await manage("detects/pair", new) }
+
+    public func job(_ id: Job.ID) async throws -> Job { try await manage("jobs/get", ID(id: id)) }
+
     public func retryDelivery() async throws {
         _ = try await manage("settings/retry", nil as Never?, as: Delivery.self)
     }

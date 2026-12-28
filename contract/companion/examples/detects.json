@@ -1,0 +1,105 @@
+{
+  "schema": "Detects",
+  "value": {
+    "detects": [
+      {
+        "battery": "ok",
+        "id": "18b4300000000002",
+        "online": true,
+        "revision": "0123456789abcdef",
+        "serial": "00AA00AA00000002",
+        "settings": "delivered",
+        "values": {
+          "alarm_away": true,
+          "alarm_home": true,
+          "chime": "single",
+          "motion": true,
+          "name": "Door Sensor",
+          "pathlight": "low",
+          "placement": "door",
+          "quiet_open": true
+        },
+        "version": "0.0.0"
+      },
+      {
+        "battery": "ok",
+        "id": "18b4300092684436",
+        "online": true,
+        "revision": "0123456789abcdef",
+        "serial": "00AA00AA00000002",
+        "settings": "delivered",
+        "values": {
+          "alarm_away": true,
+          "alarm_home": true,
+          "chime": "single",
+          "motion": true,
+          "name": "Pantry window",
+          "pathlight": "low",
+          "placement": "window",
+          "quiet_open": true
+        },
+        "version": "0.0.0"
+      }
+    ],
+    "fields": {
+      "alarm_away": {
+        "type": "boolean"
+      },
+      "alarm_home": {
+        "type": "boolean"
+      },
+      "chime": {
+        "choices": [
+          "off",
+          "single",
+          "double"
+        ],
+        "placements": [
+          "door",
+          "window"
+        ],
+        "type": "choice"
+      },
+      "motion": {
+        "placements": [
+          "door"
+        ],
+        "type": "boolean"
+      },
+      "name": {
+        "max": 40,
+        "type": "text"
+      },
+      "pathlight": {
+        "choices": [
+          "off",
+          "low",
+          "medium",
+          "high"
+        ],
+        "placements": [
+          "door",
+          "wall"
+        ],
+        "type": "choice"
+      },
+      "placement": {
+        "choices": [
+          "door",
+          "window",
+          "wall"
+        ],
+        "type": "choice"
+      },
+      "quiet_open": {
+        "placements": [
+          "door",
+          "window"
+        ],
+        "type": "boolean"
+      }
+    },
+    "pairing": null,
+    "quiet_open": true
+  }
+}

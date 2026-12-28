@@ -1,0 +1,41 @@
+{
+  "schema": "Job",
+  "value": {
+    "error": null,
+    "finished_at": "2027-01-15T08:00:00Z",
+    "id": "j-1a2b3c4d",
+    "kind": "pair_detect",
+    "result": {
+      "detect": "18b4300092684436"
+    },
+    "started_at": "2027-01-15T08:00:00Z",
+    "state": "succeeded",
+    "steps": [
+      {
+        "detail": "",
+        "name": "connect",
+        "state": "done"
+      },
+      {
+        "detail": "",
+        "name": "find",
+        "state": "done"
+      },
+      {
+        "detail": "",
+        "name": "join",
+        "state": "done"
+      },
+      {
+        "detail": "",
+        "name": "register",
+        "state": "done"
+      },
+      {
+        "detail": "",
+        "name": "save",
+        "state": "done"
+      }
+    ]
+  }
+}

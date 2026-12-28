@@ -2,6 +2,12 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.5.0
+
+- Lets the iOS app add, change and remove Detects. Needs version 0.12.0 of the app.
+- A Detect that is removed in the app also disappears from Home Assistant, with its entities. A new name is taken over, unless you gave the device a name of your own in Home Assistant.
+- A new Detect no longer gets the area *Entryway* by itself. It gets the one you choose when you add it.
+
 ## 0.4.1
 
 - The repair issues name the new screens of the app's page, which version 0.11.0 of the app brings.

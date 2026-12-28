@@ -15,11 +15,16 @@ struct SettingsScreen: View {
         NavigationStack {
             Form {
                 let managesPeople = home.store.canManage("people"), managesOptions = home.store.canManage("options")
-                let managesRooms = home.store.canManage("rooms")
-                if managesPeople || managesOptions || managesRooms {
+                let managesRooms = home.store.canManage("rooms"), managesDetects = home.store.canManage("detects")
+                if managesPeople || managesOptions || managesRooms || managesDetects {
                     Section("Alarm") {
                         if managesPeople {
                             NavigationLink("People and PINs") { PeopleScreen(alarm: home.store, store: home.people) }
+                        }
+                        if managesDetects {
+                            NavigationLink("Detects") {
+                                DetectsScreen(alarm: home.store, store: home.detects, rooms: home.rooms)
+                            }
                         }
                         if managesRooms {
                             NavigationLink("Rooms") { RoomsScreen(alarm: home.store, store: home.rooms) }

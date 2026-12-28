@@ -14,7 +14,8 @@
       "options",
       "settings",
       "people",
-      "rooms"
+      "rooms",
+      "detects"
     ],
     "contract": {
       "oldest": 1,

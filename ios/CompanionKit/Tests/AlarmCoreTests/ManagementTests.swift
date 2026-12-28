@@ -19,7 +19,7 @@ private final class FakeManagement: AlarmManagement {
     private func answer<Answer: Sendable>(_ name: String, _ body: @Sendable (inout DemoHousehold) throws -> Answer) async throws -> Answer {
         let result: Result<Answer, any Error> = state.withLock { state in
             state.log.append(name)
-            if !["people", "options", "rooms"].contains(name), let failure = state.failure { return .failure(failure) }
+            if !["people", "options", "rooms", "detects"].contains(name), let failure = state.failure { return .failure(failure) }
             return Result { try body(&state.household) }
         }
         if let gate = state.withLock({ $0.gates[name] }) { for await _ in gate { break } }
@@ -46,6 +46,13 @@ private final class FakeManagement: AlarmManagement {
     func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms {
         try await answer("room") { try $0.setArea(area, device) }
     }
+    func detects() async throws -> Detects { try await answer("detects") { $0.detects } }
+    func setDetect(_ id: String, _ values: [String: OptionValue], revision: String) async throws -> Detects {
+        try await answer("setDetect") { try $0.setDetect(id, values, revision) }
+    }
+    func removeDetect(_ id: String) async throws -> Detects { try await answer("removeDetect") { try $0.removeDetect(id) } }
+    func pair(_ new: NewDetect) async throws -> Job { try await answer("pair") { $0.pair(new) } }
+    func job(_ id: String) async throws -> Job { try await answer("job") { try $0.ask(id) } }
     func retryDelivery() async throws { try await answer("retry") { _ in } }
 }
 
@@ -241,6 +248,116 @@ extension PeopleStore {
                 #expect(house.detects[0].room == "Ensuite")
                 break
             }
+        }
+    }
+
+    @MainActor private func detects() async -> (DetectsStore, FakeManagement) {
+        let service = FakeManagement()
+        let store = DetectsStore(service: service, askEvery: .zero)
+        await store.load()
+        return (store, service)
+    }
+
+    private static let new = NewDetect(entryKey: "AB12CD", placement: .window, name: "Pantry", area: "kitchen")
+
+    @Test func aDetectHasOnlyTheSettingsOfItsPlace() async throws {
+        let (store, _) = await detects()
+        func settings(_ placement: Placement) throws -> [String] {
+            let item = try #require(store.detects?.detects.first { $0.placement == placement })
+            return ["chime", "quiet_open", "motion", "pathlight", "alarm_home", "new"].filter { store.applies($0, to: item) }
+        }
+        #expect(try settings(.door) == ["chime", "quiet_open", "motion", "pathlight", "alarm_home"])
+        #expect(try settings(.window) == ["chime", "quiet_open", "alarm_home"])
+        #expect(try settings(.wall) == ["pathlight", "alarm_home"])
+    }
+
+    @Test func aDetectsSettingLooksSavedAtOnceAndGoesBackIfItIsNot() async throws {
+        let (store, service) = await detects()
+        let door = try #require(store.detects?.detects.first)
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        service.state.withLock { $0.gates["setDetect"] = gate; $0.failure = CommandError(code: .init(rawValue: "failed")) }
+        let saving = Task { await store.set("chime", .text("off"), of: door) }
+        while !store.isBusy { await Task.yield() }
+        #expect(store.value("chime", of: door) == .text("off"))
+        open.yield()
+        #expect(await saving.value == .refused(.init(rawValue: "failed")))
+        #expect(store.value("chime", of: door) == .text("single"))
+
+        service.state.withLock { $0.failure = nil; $0.gates = [:] }
+        #expect(await store.set("name", .text("Garden door"), of: door) == nil)
+        #expect(store.item(door.id)?.name == "Garden door")
+        // Somebody else was faster.
+        #expect(await store.set("chime", .text("off"), of: door) == .refused(.conflict))
+        #expect(await store.remove(door) == nil)
+        #expect(store.item(door.id) == nil)
+    }
+
+    @Test func pairingIsFollowedToItsEnd() async throws {
+        let (store, _) = await detects()
+        #expect(await store.pair(Self.new) == nil)
+        #expect(store.pairing?.steps.first?.state == .running)
+        #expect(await store.pair(Self.new) == .refused(.busy))
+        store.endPairing()
+        #expect(store.pairing != nil)  // not while it is running
+        await store.followPairing()
+        #expect(store.pairing?.state == .succeeded)
+        #expect(store.detects?.detects.last?.name == "Pantry")
+        store.endPairing()
+        #expect(store.pairing == nil)
+    }
+
+    @Test func aPairingThatFailedSaysWhereAndCanBeTriedAgain() async throws {
+        let (store, _) = await detects()
+        var new = Self.new
+        new.entryKey = "BADKEY"
+        #expect(await store.pair(new) == nil)
+        await store.followPairing()
+        #expect(store.pairing?.error?.code == "detect_not_found")
+        #expect(await store.pair(Self.new) == nil)
+        await store.followPairing()
+        #expect(store.pairing?.state == .succeeded)
+    }
+
+    @Test func aPairingWhoseStartWasNotAnsweredIsFound() async throws {
+        let (store, service) = await detects()
+        #expect(await store.pair(Self.new) == nil)
+        // The app was started again, and the first answer is lost.
+        let other = DetectsStore(service: service, askEvery: .zero)
+        service.state.withLock { $0.failure = Undelivered.noAnswer }
+        #expect(await other.pair(Self.new) == nil)
+        #expect(other.pairing?.id == store.pairing?.id)
+        service.state.withLock { $0.failure = nil }
+        await other.followPairing()
+        #expect(other.pairing?.state == .succeeded)
+    }
+
+    @Test func aRefusedPairingLeavesNothingBehind() async throws {
+        let (store, service) = await detects()
+        service.state.withLock { $0.failure = CommandError(code: .armed) }
+        #expect(await store.pair(Self.new) == .refused(.armed))
+        #expect(store.pairing == nil)
+    }
+
+    @Test func onlyAClearEntryKeyIsTakenFromALabel() {
+        #expect(EntryKey(" ab12cd ")?.text == "AB12CD")
+        for wrong in ["", "AB12C", "AB12CDE", "AB 2CD", "ÄB12CD"] { #expect(EntryKey(wrong) == nil) }
+        #expect(EntryKey(scanned: "AB12CD")?.text == "AB12CD")
+        #expect(EntryKey(scanned: "1V:235A$P:D$S:09AA01$E:18B4300000000002$C:AB12CD$")?.text == "AB12CD")
+        for other in ["https://example.com/AB12CD", "S:09AA01$C:AB12CD$", "1V:235A$C:AB12$", "1V:1$C:AB12CD$C:EF34GH$"] {
+            #expect(EntryKey(scanned: other) == nil)
+        }
+    }
+
+    @Test func theDemoShowsANewDetect() async throws {
+        let demo = DemoAlarm(answersAfter: .zero)
+        var updates = await demo.updates().makeAsyncIterator()
+        var job = try await demo.pair(Self.new)
+        while job.state == .running { job = try await demo.job(job.id) }
+        while let update = await updates.next() {
+            guard case .event(let event) = update, case .set(let house?) = event.guardian,
+                  let pantry = house.detects.first(where: { $0.name == "Pantry" }) else { continue }
+            #expect(pantry.room == "Kitchen" && pantry.open == false)
+            break
         }
     }
 

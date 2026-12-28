@@ -5,6 +5,7 @@
     "finished_at": "2027-01-15T08:00:00Z",
     "id": "j-1a2b3c4d",
     "kind": "finish_setup",
+    "result": null,
     "started_at": "2027-01-15T08:00:00Z",
     "state": "succeeded",
     "steps": [

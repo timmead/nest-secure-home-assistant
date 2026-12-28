@@ -91,4 +91,5 @@ class Home:
         rooms = {d["id"]: names.get(d["area"]) for d in listed["devices"]}
         seen["room"] = rooms.get(seen["id"])
         for detect in seen["detects"]:
-            detect["room"] = rooms.get(detect["id"], detect["room"])
+            # Upstream gives a Detect that Home Assistant does not have yet a room of its own choice.
+            detect["room"] = rooms.get(detect["id"], None if listed["known"] else detect["room"])

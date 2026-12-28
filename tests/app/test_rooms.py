@@ -98,7 +98,8 @@ def test_what_the_guard_and_the_detects_are_told(world):
     told = rooms.applied(SAVED)
     assert (told["where_id"], told["guard_room"]) == (9, "Bathroom")
     assert told["detects"][0] == {"node_id": DOOR.upper(), "where_id": -1, "where_label": "Utility"}
-    assert told["detects"][1] == SAVED["detects"][1]  # Home Assistant does not have this one yet
+    # Home Assistant does not have this one yet, and upstream would call its room Entryway.
+    assert (told["detects"][1]["where_id"], told["detects"][1]["where_label"]) == (-1, "")
     assert told["timezone_name"] == "UTC" and SAVED["where_id"] == 2
     assert rooms.state()["was"] is None
     sync(rooms, device(GUARD, None, "guard"), device(DOOR, None))
@@ -247,11 +248,30 @@ def reads(gateway, tmp_path_factory):  # noqa: F811
 def test_what_the_gateway_reads(world, reads, name, told, label):
     rooms = make(world)
     sync(rooms, device(GUARD, "a", "guard"), device(DOOR, "a"), areas=[area("a", name)])
-    assert reads(world, rooms.applied(SAVED)) == [told, label, "0 Entryway"]
+    assert reads(world, rooms.applied(SAVED)) == [told, label, "-1 "]
+
+
+def test_a_new_detect_waits_for_its_device(world):
+    rooms, new = make(world), "18b43000000000aa"
+    sync(rooms, device(GUARD, None, "guard"))
+    rooms.expect(new, "hall")
+    rooms.expect(DOOR, "nowhere")  # the area is gone in the meantime
+    [(node, request)] = rooms.state()["wanted"].items()
+    assert (node, request["area"]) == (new, "hall")
+    told = rooms.applied({"detects": [{"node_id": new}]})
+    assert told["detects"][0]["where_label"] == "Hallway"  # at once, so that it connects with it
+    rooms = make(world)  # a restart keeps it
+    sync(rooms, device(GUARD, None, "guard"))
+    assert new in rooms.state()["wanted"]
+    sync(rooms, device(GUARD, None, "guard"), device(new, "hall"), done=[request["id"]])
+    assert rooms.state()["wanted"] == {}
+    rooms.expect(new, "util")
+    rooms.forget(new)
+    assert rooms.state()["wanted"] == {}
 
 
 @pytest.mark.parametrize("settings", [SAVED, {"detects": SAVED["detects"]}])
 def test_a_guard_without_a_room_does_not_get_a_detects(world, reads, settings):
     rooms = make(world)
     sync(rooms, device(GUARD, None, "guard"), device(DOOR, None))
-    assert reads(world, rooms.applied(settings)) == ["", "-1 ", "0 Entryway"]
+    assert reads(world, rooms.applied(settings)) == ["", "-1 ", "-1 "]

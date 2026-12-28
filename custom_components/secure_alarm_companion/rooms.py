@@ -111,11 +111,15 @@ class RoomSync:
             self._taken_over = True
             self._take_over(guard_node_id(status), state["was"])
         wanted = state.get("wanted") or {}
+        waiting = set()
         for node, request in wanted.items():
             if request["id"] not in self._done:
+                if request.get("new") and async_device(self._hass, self._entry, node) is None:
+                    waiting.add(request["id"])  # just paired: its device is about to be added
+                    continue
                 self._move(node, request["area"])
                 self._done.append(request["id"])
-        done = [r["id"] for r in wanted.values()]
+        done = [r["id"] for r in wanted.values() if r["id"] not in waiting]
         self._done = self._done[-50:]
         now = async_rooms(self._hass, self._entry, status)
         if now is not None and (done or now["digest"] != state.get("digest")):

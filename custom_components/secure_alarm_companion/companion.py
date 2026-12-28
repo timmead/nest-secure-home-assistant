@@ -162,7 +162,10 @@ class CompanionHub:
         return out
 
     def _add_rooms(self, guard: dict[str, Any]) -> None:
-        """The areas of the devices. A Detect without a device yet keeps the room it came with."""
+        """The areas of the devices. A Detect without a device yet has none, unless the app is too
+        old to know the areas."""
+        app = self.entry.runtime_data.app_state
+        knows_areas = "rooms" in ((app.document if app else None) or {})
         areas = ar.async_get(self._hass)
         rooms = {}
         for device in dr.async_entries_for_config_entry(dr.async_get(self._hass), self.entry.entry_id):
@@ -170,7 +173,7 @@ class CompanionHub:
             rooms.update({node: area.name if area else None for domain, node in device.identifiers if domain == DOMAIN})
         guard["room"] = rooms.get(guard["id"])
         for detect in guard["detects"]:
-            detect["room"] = rooms.get(detect["id"], detect["room"])
+            detect["room"] = rooms.get(detect["id"], None if knows_areas else detect["room"])
 
     @callback
     def subscribe(self, connection: websocket_api.ActiveConnection, msg_id: int) -> None:

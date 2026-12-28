@@ -46,12 +46,15 @@ def _guard_ip(value: str) -> str:
     return str(ip)
 
 
-def _entry_key(value: str) -> str:
+def entry_key(value: str, device: str) -> str:
     key = value.strip().upper()
     if len(key) != 6 or not key.isalnum() or not key.isascii():
-        raise InvalidRequest("The Entry Key is the 6 letters and digits on the back of the Guard",
+        raise InvalidRequest(f"The Entry Key is the 6 letters and digits on the back of the {device}",
                              field="entry_key")
     return key
+
+
+_valid_key = entry_key  # where a parameter has its name
 
 
 def _parse(rc: int, output: str) -> dict:
@@ -83,7 +86,7 @@ class Enrolment:
         running = self._jobs.attach(self.KIND)
         if running is not None:
             return running
-        ip, key = _guard_ip(guard_ip), _entry_key(entry_key)
+        ip, key = _guard_ip(guard_ip), _valid_key(entry_key, "Guard")
         try:
             record = provisioning.load(self._layout)
         except CorruptRecord as err:

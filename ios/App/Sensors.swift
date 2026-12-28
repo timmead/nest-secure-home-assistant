@@ -46,18 +46,9 @@ private struct SensorRow: View {
         }
     }
 
-    private var symbol: String {
-        switch detect.placement {
-        case .door: detect.open == true ? "door.left.hand.open" : "door.left.hand.closed"
-        case .window: detect.open == true ? "window.casement" : "window.casement.closed"
-        case .wall: "figure.walk.motion"
-        case .object, .unknown, nil: "sensor"
-        }
-    }
-
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.title3).frame(width: iconWidth).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: Wording.symbol(detect.placement, isOpen: detect.open == true)).font(.title3).frame(width: iconWidth).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: detect.name)
                 if let room = detect.room, room != detect.name {
@@ -78,5 +69,13 @@ private struct SensorRow: View {
 
 extension Detect {
     /// The battery's words come from the Guard. Only "ok" means that there is nothing to do.
-    var batteryIsLow: Bool { battery.map { !["ok", "good", "normal", "unknown"].contains($0) } ?? false }
+    var batteryIsLow: Bool { isLow(battery) }
+}
+
+extension Detects.Item {
+    var batteryIsLow: Bool { isLow(battery) }
+}
+
+private func isLow(_ battery: String?) -> Bool {
+    battery.map { !["ok", "good", "normal", "unknown"].contains($0) } ?? false
 }

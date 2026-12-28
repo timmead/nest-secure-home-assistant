@@ -52,6 +52,7 @@ public struct CommandError: Error, Decodable, Equatable, Sendable {
         public static let appUnreachable = Code(rawValue: "app_unreachable")
         public static let appTooOld = Code(rawValue: "app_too_old")
         public static let busy = Code(rawValue: "busy")
+        public static let armed = Code(rawValue: "armed")
         public static let refused = Code(rawValue: "refused")
         public static let guardOffline = Code(rawValue: "guard_offline")
         public static let pinInvalid = Code(rawValue: "pin_invalid")

@@ -19,7 +19,7 @@
             "online": true,
             "open": true,
             "placement": "door",
-            "room": "Entryway",
+            "room": null,
             "tampered": false
           }
         ],

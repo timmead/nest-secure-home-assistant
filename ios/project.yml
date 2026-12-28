@@ -34,6 +34,7 @@ targets:
         NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
         NSBonjourServices: [_home-assistant._tcp]
         NSLocalNetworkUsageDescription: Finds Home Assistant on your network and talks to it.
+        NSCameraUsageDescription: Reads the Entry Key from the back of a Detect. No picture is kept.
         NSFaceIDUsageDescription: Checks that it is you before it disarms the alarm or shows a PIN.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

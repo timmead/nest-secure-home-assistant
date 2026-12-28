@@ -96,6 +96,68 @@ final class ManagementTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
 
+    @MainActor func testPairingADetect() throws {
+        let app = open("Detects")
+        let add = app.buttons["Add a Detect"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        keepPicture(app, "detects")
+        try audit(app)
+        add.tap()
+        let pair = app.buttons["Pair"], key = app.textFields["entryKey"], name = app.textFields["newName"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        XCTAssertFalse(pair.isEnabled)
+        key.tap()
+        key.typeText("BADKEY")
+        name.tap()
+        name.typeText("Pantry window\n")
+        app.buttons["newPlacement"].tap()
+        app.buttons["Window"].tap()
+        keepPicture(app, "pair")
+        try audit(app)
+        pair.tap()
+        let failed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The Detect was not found'")).firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 15))
+        keepPicture(app, "pair-failed")
+
+        for _ in 0..<4 where !(key.exists && key.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertEqual(key.value as? String, "BADKEY")
+        key.tap()
+        key.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "AB12CD")
+        pair.tap()
+        XCTAssertTrue(app.staticTexts["Reach the Guard"].waitForExistence(timeout: 5))
+        keepPicture(app, "pairing")
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(app.staticTexts["The Detect is paired"].waitForExistence(timeout: 15))
+        keepPicture(app, "paired")
+        done.tap()
+        XCTAssertTrue(app.buttons["detect.Pantry window"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testADetectsSettings() throws {
+        let app = open("Detects")
+        let door = app.buttons["detect.Front door"]
+        XCTAssertTrue(door.waitForExistence(timeout: 5))
+        door.tap()
+        let name = app.textFields["detectName"], light = app.buttons["setting.pathlight"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        keepPicture(app, "detect")
+        try audit(app)
+        XCTAssertTrue(light.exists)
+        app.buttons["setting.placement"].tap()
+        app.buttons["Window"].tap()
+        XCTAssertTrue(light.waitForNonExistence(timeout: 5))
+        name.tap()
+        name.typeText(" two\n")
+        XCTAssertTrue(app.navigationBars["Front door two"].waitForExistence(timeout: 5))
+        let remove = app.buttons["Remove this Detect"]
+        for _ in 0..<4 where !(remove.exists && remove.isHittable) { app.swipeUp() }
+        keepPicture(app, "detect-end")
+        remove.tap()
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Add a Detect"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["detect.Front door two"].exists)
+    }
+
     @MainActor func testChangingAnOption() throws {
         let app = open("Alarm options")
         let glass = app.switches["option.away_glass_break_enabled"]
@@ -129,5 +191,12 @@ final class ManagementTests: XCTestCase {
         app = open("Rooms", textSize: size)
         XCTAssertTrue(app.buttons["room.Front door"].waitForExistence(timeout: 5))
         keepPicture(app, "large-rooms")
+        app = open("Detects", textSize: size)
+        let door = app.buttons["detect.Front door"]
+        XCTAssertTrue(door.waitForExistence(timeout: 5))
+        keepPicture(app, "large-detects")
+        door.tap()
+        XCTAssertTrue(app.textFields["detectName"].waitForExistence(timeout: 5))
+        keepPicture(app, "large-detect")
     }
 }

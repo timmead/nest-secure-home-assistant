@@ -117,7 +117,8 @@ def guard_snapshot(mode: int = 1, state: int = 1, recent_deltas: list | None = N
 
 
 def detects_snapshot(*, open: bool = True, motion: bool = True, tamper: bool = False,
-                     settings: dict | None = None) -> dict:
+                     settings: dict | None = None, new: dict[str, dict] | None = None) -> dict:
+    """`settings`: the first Detect's answers to its settings. `new`: those of Detects paired later."""
     now = utc_now()
     for marker in (_DETECT_OPEN, _DETECT_TAMPER_CLEAR):
         assert DETECT_NOTIFY_HEX.count(marker) == 1, marker
@@ -125,23 +126,22 @@ def detects_snapshot(*, open: bool = True, motion: bool = True, tamper: bool = F
               .replace(_DETECT_OPEN, _DETECT_OPEN[:-6] + ("02" if open else "01") + "1818")
               .replace(_DETECT_TAMPER_CLEAR,
                        _DETECT_TAMPER_CLEAR[:-6] + ("02" if tamper else "01") + "1818"))
-    return {
-        "detects": {
-            DETECT_NODE_ID: {
-                "node_id": DETECT_NODE_ID,
+
+    def detect(node: str, answers: dict, hex_: str) -> dict:
+        return {"node_id": node,
                 "subscription_id": "0000000000001005",
                 "timeout_sec": 1200,
                 "subscribed_at_utc": now,
                 "last_notify_utc": now,
                 "counter_sub_confirmed": True,
                 "settings_ack_code": "0x0000",
-                **(settings or {}),
-                "initial_notifys": [{"seq": 1, "ts_utc": now if motion else OLD_UTC,
-                                     "hex": notify}],
-                "recent_deltas": [],
-            }
-        }
-    }
+                **answers,
+                "initial_notifys": [{"seq": 1, "ts_utc": now if motion else OLD_UTC, "hex": hex_}],
+                "recent_deltas": []}
+
+    closed = DETECT_NOTIFY_HEX.replace(_DETECT_OPEN, _DETECT_OPEN[:-6] + "011818")
+    return {"detects": {DETECT_NODE_ID: detect(DETECT_NODE_ID, settings or {}, notify),
+                        **{node: detect(node, answers, closed) for node, answers in (new or {}).items()}}}
 
 
 def settings() -> dict:

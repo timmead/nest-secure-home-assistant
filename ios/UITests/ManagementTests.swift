@@ -204,7 +204,7 @@ final class ManagementTests: XCTestCase {
         try audit(app)
         app.switches["tagEnabled"].switches.firstMatch.tap()
         XCTAssertTrue(why.waitForNonExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["Ann's keys two"].buttons.firstMatch.tap()
         let renamed = app.buttons["tag.Ann's keys two"]
         XCTAssertTrue(renamed.waitForExistence(timeout: 5))
         XCTAssertTrue(renamed.label.contains("Turned off"), renamed.label)

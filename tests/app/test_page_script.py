@@ -37,13 +37,10 @@ def test_inline_script_parses(tmp_path):
 
 @pytest.mark.parametrize("text", [
     'id="locks"',
-    "Locks that disarm the Guard",
+    "Locks paired with the Guard",
     "Unlocking with a code disarms the Guard.",
-    "Unlocking from inside, with a key or from Home Assistant does not.",
     "Keypad unlocks from this type of lock aren't supported yet",
     "Not found in Home Assistant",
-    "Listening for unlocks",
-    "Anyone with a working lock code can disarm the alarm.",
     "[hidden] { display: none !important; }",  # their own display would show them
     "#locklist .note { display: block; }",  # below the lock's name, not beside it
 ])
@@ -145,14 +142,14 @@ const flush = () => new Promise((done) => setImmediate(done));
 const panel = () => elements.locks;
 const rows = () => elements.locklist.children;
 const box = (i) => rows()[i].children[0].children[0];
-const label = (i) => rows()[i].children[0].children[1].textContent;
+const label = (i) => rows()[i].children[0].children[1].children.map((c) => c.textContent);
 const note = (i) => rows()[i].children.at(-1).textContent;
 const text = (id) => elements[id].textContent;
 const select = () => elements.locknotify;
 const change = (element) => element.listeners.change();
 const poll = async () => { await pollLocks(); await flush(); };
 const settle = async () => { await flush(); await flush(); };
-const LISTENING = "Listening for unlocks";
+const LISTENING = "";  // nothing to say while all is well
 const UNKNOWN = "Status unknown: this page can't reach the app";
 // A scenario that waits for something that never happens lets node run out of work and
 // exit, so only one that finishes passes.
@@ -170,8 +167,8 @@ run(async () => {
   assert(intervals.some(([f, ms]) => f === pollLocks && ms === 5000));
 
   // the list
-  assert.deepStrictEqual(rows().map((_, i) => label(i).trim()),
-    ["<b>Front</b>, Entry Hall", "Matter", "Attic", "Early", "Virtual"]);
+  assert.deepStrictEqual(rows().map((_, i) => label(i)),
+    [["<b>Front</b>", "Entry Hall"], ["Matter", ""], ["Attic", ""], ["Early", ""], ["Virtual", ""]]);
   assert.deepStrictEqual(rows().map((_, i) => box(i).checked), [false, false, true, true, false]);
   assert.deepStrictEqual(rows().map((_, i) => box(i).disabled), [false, true, false, false, true]);
   assert.strictEqual(box(0).type, "checkbox");
@@ -182,10 +179,8 @@ run(async () => {
   assert.deepStrictEqual(select().children.map((o) => [o.value, o.textContent]),
     [["", "Home Assistant only"], ["mobile_app_tims_i_phone", "tims i phone"]]);
   assert.strictEqual(select().value, "");
-  assert.strictEqual(text("lockstatus"), "Listening for unlocks");
+  assert.strictEqual(text("lockstatus"), LISTENING);
   assert.strictEqual(text("lockjob"), "");
-  assert.match(text("locklast"), /^Last: \d{1,2}.\d\d.*Front, code slot 0: disarmed in 1\.4 s$/);
-  assert(!text("locklast").includes(new Date().toLocaleDateString([], { month: "short" })));
 
   // an unchanged list is not moved: moving a row takes the focus from it
   let moved = 0;
@@ -203,7 +198,6 @@ run(async () => {
   server.locks.job = { lock_name: "Front", slot: null, at: Date.now() / 1000 };
   server.locks.locks[0].linked = true;
   server.locks.locks[2].linked = false;
-  server.locks.last = { lock_name: "Front", slot: null, at: 0, outcome: "expired", elapsed_s: 900 };
   await poll();
   assert.strictEqual(box(0), focused);
   assert.strictEqual(box(0).checked, true);  // a checkbox has no half-finished edit
@@ -211,15 +205,6 @@ run(async () => {
   assert.strictEqual(text("lockstatus"), "Not listening: Lost the connection to Home Assistant");
   assert.match(text("lockjob"), /Front was unlocked.*not disarmed yet/);
   assert(!text("lockjob").includes("slot"));
-  assert(text("locklast").includes(new Date(0).toLocaleDateString([], { month: "short", day: "numeric" })));
-  assert(!text("locklast").includes("slot"));
-  assert.match(text("locklast"), /could not be disarmed/);
-  for (const [outcome, sentence] of [["armed_again", /left armed.*armed again/],
-                                     ["order_unknown", /left armed.*may have been armed/]]) {
-    server.locks.last.outcome = outcome;
-    await poll();
-    assert.match(text("locklast"), sentence);
-  }
   document.activeElement = select();
   select().value = "kept";
   await poll();
@@ -291,7 +276,6 @@ run(async () => {
   assert.strictEqual(select().value, "mobile_app_old_one");
   assert.strictEqual(rows().length, 0);
   assert.strictEqual(text("locknone"), "No locks found yet.");
-  assert.strictEqual(text("locklast"), "");
 
   // only an enrolled Guard, and only when the app has the route
   server.state = "PROVISIONED";
@@ -421,7 +405,7 @@ run(async () => {
 def test_page_shows_guard_address_with_both_sources():
     page = page_text()
     assert 'id="guardip"' in page
-    assert "learned from the Guard's connection" in page
+    assert 'tunnel: "auto detected"' in page
     assert "entered at Enrol" in page
 
 

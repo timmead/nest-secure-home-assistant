@@ -22,16 +22,21 @@ struct OptionsScreen: View {
             ("prealarm_away_sec", "To disarm, Away"),
         ], footer: "How long you have before the Guard is armed, and before the alarm sounds after a door opens."),
         Group(id: "arming", title: "Arming", options: [
-            ("arming_requires_auth", "Ask for a PIN to arm"), ("bypass_feature_enabled", "Quiet Open"),
+            ("arming_requires_auth", "Ask for a PIN to arm"), ("bypass_feature_enabled", "Quiet open"),
         ]),
-        Group(id: "motion", title: "Motion", options: [
-            ("motion_detection_enabled", "Guard senses motion"), ("home_motion_enabled", "Sets off the alarm, Home"),
-            ("away_motion_enabled", "Sets off the alarm, Away"), ("pet_rejection_enabled", "Reduced motion sensitivity (pets)"),
+        Group(id: "motion", title: "Motion detection", options: [
+            ("motion_detection_enabled", "Guard senses motion"), ("home_motion_enabled", "Sets off the alarm, when Home"),
+            ("away_motion_enabled", "Sets off the alarm, when Away"), ("pet_rejection_enabled", "Reduced motion sensitivity"),
         ]),
-        Group(id: "glass", title: "Breaking glass", options: [
-            ("microphone_enabled", "Guard microphone"), ("home_glass_break_enabled", "Sets off the alarm, Home"),
-            ("away_glass_break_enabled", "Sets off the alarm, Away"),
-        ], footer: "The Guard hears breaking glass only with its microphone on."),
+        Group(id: "glass", title: "Glass break detection", options: [
+            ("microphone_enabled", "Guard listens for glass breaks"), ("home_glass_break_enabled", "Sets off the alarm, when Home"),
+            ("away_glass_break_enabled", "Sets off the alarm, when Away"),
+        ]),
+    ]
+
+    private static let details: [String: LocalizedStringKey] = [
+        "bypass_feature_enabled": "Press the Detect's button before opening the door to prevent the alarm from sounding",
+        "pet_rejection_enabled": "To prevent detection of small pets (<\u{00A0}40lbs/18kgs)",
     ]
 
     var body: some View {
@@ -70,7 +75,10 @@ struct OptionsScreen: View {
                     ForEach(choices, id: \.self) { Text(verbatim: Self.label($0, field)).tag($0) }
                 }
             } else {
-                Toggle(title, isOn: Binding { value == .flag(true) } set: { choice.wrappedValue = .flag($0) })
+                Toggle(isOn: Binding { value == .flag(true) } set: { choice.wrappedValue = .flag($0) }) {
+                    Text(title)
+                    if let detail = Self.details[name] { Text(detail) }
+                }
             }
         }
         .disabled(store.isBusy || !store.isAvailable(name))

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1
+
+- Clearer texts under *Settings*: *Alarm options* explains *Quiet open* and *Reduced motion sensitivity*, and *Locks* shows each lock's area below its name.
+- *Locks* no longer shows the last unlock. It says something only while it is not listening for unlocks, or while a disarm is still under way.
+- *Send the settings again* under *Support* is now called *Force config update*.
+
 ## 0.11.0
 
 - **The app's page is now an app of its own.** It opens on the alarm: what the Guard is doing, its sensors, and buttons for *Off*, *Home* and *Away*. *People and PINs*, *Rooms*, *Alarm options* and *Locks* each have a screen under *Settings*, as in the iOS app.

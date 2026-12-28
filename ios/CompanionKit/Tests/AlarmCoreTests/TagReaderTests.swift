@@ -8,7 +8,7 @@ import Foundation
 import Testing
 
 /// A Tag as upstream's readers describe it, with a made-up ID.
-private struct FakeTag {
+private struct FakeTag: @unchecked Sendable {  // never changed once it is in use
     var key = P256.Signing.PrivateKey()
     var signsWith: P256.Signing.PrivateKey?
     var selectsOnlyWithLength = false

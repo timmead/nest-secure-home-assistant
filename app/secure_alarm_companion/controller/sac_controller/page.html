@@ -34,7 +34,7 @@
   .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 9px 16px; text-align: start;
          color: inherit; text-decoration: none; font: inherit; background: none; border: 0 solid var(--line); border-radius: 0; }
   .row > .grow, .grow { flex: 1; }
-  .row .sub { display: block; font-size: 14px; color: var(--soft); }
+  .row .sub, #locklist .sub { display: block; font-size: 14px; color: var(--soft); }
   .row .warn { display: block; font-size: 14px; color: var(--warn); }
   .chevron::after { content: ""; flex: none; width: 8px; height: 8px; border: solid var(--soft); border-width: 2px 2px 0 0; transform: rotate(45deg); }
   .note { color: var(--soft); font-size: 14px; }
@@ -113,7 +113,7 @@
   #locklist > div { padding: 11px 16px; } #locklist > div + div { border-top: 1px solid var(--line); }
   #locklist label { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 12px; }
   #locklist .note { display: block; }
-  #lockstatus:empty, #lockjob:empty, #locklast:empty, #locknone:empty { display: none; }
+  #lockstatus:empty, #lockjob:empty, #locknone:empty { display: none; }
   dialog { border: 0; border-radius: 20px; padding: 22px; width: min(340px, 90vw); background: var(--card); color: var(--ink); } dialog::backdrop { background: #0008; }
   dialog { text-align: center; }
   #pindots { min-height: 34px; margin: 14px 0; font-size: 26px; letter-spacing: .3em; padding-inline-start: .3em; }
@@ -324,16 +324,14 @@
 
 <section id="view-locks" hidden>
   <div id="locks" role="group" aria-labelledby="lockstitle" hidden>
-    <h2 id="lockstitle">Locks that disarm the Guard</h2>
+    <h2 id="lockstitle">Locks paired with the Guard</h2>
     <div id="locklist" class="card"></div>
     <p id="locknone" class="note foot"></p>
-    <p class="note foot">Unlocking with a code disarms the Guard. Unlocking from inside, with a key or from Home Assistant does not.</p>
-    <p class="note foot">Anyone with a working lock code can disarm the alarm.</p>
+    <p class="note foot">Unlocking with a code disarms the Guard.</p>
     <h2>Messages</h2>
     <div class="card"><label class="row"><span class="grow">Notify</span><select id="locknotify"></select></label></div>
     <p id="lockstatus" class="note foot"></p>
     <p id="lockjob" class="note foot"></p>
-    <p id="locklast" class="note foot"></p>
     <span id="lockerror" class="error" role="alert"></span>
   </div>
 </section>
@@ -344,16 +342,16 @@
     <div><dt>State</dt><dd id="state">…</dd></div>
     <div><dt>Guard connected</dt><dd id="connected">–</dd></div>
     <div><dt>Guard address</dt><dd id="guardip">–</dd></div>
-    <div><dt>Address of this app</dt><dd id="host">–</dd></div>
+    <div><dt>Home Assistant address</dt><dd id="host">–</dd></div>
     <div><dt>Guard node ID</dt><dd id="node">–</dd></div>
     <div><dt>Fabric ID</dt><dd id="fabric">–</dd></div>
-    <div><dt>Version</dt><dd id="version">–</dd></div>
+    <div><dt>App version</dt><dd id="version">–</dd></div>
   </dl>
-  <h2>If something is wrong</h2>
+  <h2>Advanced</h2>
   <div class="card">
-    <div class="row"><span class="grow">Guard's logs<span class="sub">The newest 20 files and the app's connection log. They may include your network details, so look before sharing them.</span></span>
+    <div class="row"><span class="grow">Guard's logs<span class="sub">The newest 20 files and the app's connection log. May include internal network details.</span></span>
       <a class="button" href="controller/v1/guard-logs.zip" download="guard-logs.zip">Download</a></div>
-    <div id="resendrow" class="row" hidden><span class="grow">Send the settings again<span class="sub">Sends the Guard and the Detects everything, for when they do not do what is set here.</span></span>
+    <div id="resendrow" class="row" hidden><span class="grow">Force config update<span class="sub">Sends settings to the Guard and the Detects.</span></span>
       <button id="deliveryresend" type="button">Send</button></div>
   </div>
   <p id="deliveryresult" class="note foot" role="status"></p>
@@ -460,7 +458,7 @@ function render(s) {
   }));
   $("node").textContent = s.guard_node_id || "–"; $("fabric").textContent = s.fabric_id || "–";
   $("host").textContent = s.advertise_host || "–";
-  const gsrc = { tunnel: "learned from the Guard's connection", enrol: "entered at Enrol" }[s.guard_ip_source];
+  const gsrc = { tunnel: "auto detected", enrol: "entered at Enrol" }[s.guard_ip_source];
   $("guardip").textContent = s.guard_ip ? `${s.guard_ip} (${gsrc || "unknown source"})` : "–";
   const src = { detected: "detected automatically", option: "set in the app options" }[s.advertise_host_source];
   $("hostconfirm").textContent = s.advertise_host
@@ -831,13 +829,17 @@ $("deliveryresend").addEventListener("click", () => delivery("resend"));
 const OPTIONS = [
   { title: "Countdowns", foot: "How long you have before the Guard is armed, and before the alarm sounds after a door opens.",
     names: { exit_allowance_sec: "To leave after arming", prealarm_home_sec: "To disarm, Home", prealarm_away_sec: "To disarm, Away" } },
-  { title: "Arming", names: { arming_requires_auth: "Ask for a PIN to arm", bypass_feature_enabled: "Quiet Open" } },
-  { title: "Motion", names: { motion_detection_enabled: "Guard senses motion", home_motion_enabled: "Sets off the alarm, Home",
-    away_motion_enabled: "Sets off the alarm, Away", pet_rejection_enabled: "Reduced motion sensitivity (pets)" } },
-  { title: "Breaking glass", foot: "The Guard hears breaking glass only with its microphone on.",
-    names: { microphone_enabled: "Guard microphone", home_glass_break_enabled: "Sets off the alarm, Home",
-      away_glass_break_enabled: "Sets off the alarm, Away" } },
+  { title: "Arming", names: { arming_requires_auth: "Ask for a PIN to arm", bypass_feature_enabled: "Quiet open" } },
+  { title: "Motion detection", names: { motion_detection_enabled: "Guard senses motion", home_motion_enabled: "Sets off the alarm, when Home",
+    away_motion_enabled: "Sets off the alarm, when Away", pet_rejection_enabled: "Reduced motion sensitivity" } },
+  { title: "Glass break detection",
+    names: { microphone_enabled: "Guard listens for glass breaks", home_glass_break_enabled: "Sets off the alarm, when Home",
+      away_glass_break_enabled: "Sets off the alarm, when Away" } },
 ];
+const OPTION_DETAILS = {
+  bypass_feature_enabled: "Press the Detect's button before opening the door to prevent the alarm from sounding",
+  pet_rejection_enabled: "To prevent detection of small pets (<\u00a040lbs/18kgs)",
+};
 let optionData = null;       // as last loaded or saved
 let optionInputs = new Map();
 let optionSaving = false;
@@ -872,7 +874,9 @@ function renderOptions(data) {
       input.addEventListener("change", () => saveOption(name));
       optionInputs.set(name, input);
       const label = element("label", { className: "row" });
-      label.append(element("span", { className: "grow", textContent: group.names[name] }), input);
+      const text = element("span", { className: "grow", textContent: group.names[name] });
+      if (OPTION_DETAILS[name]) text.append(element("span", { className: "sub", textContent: OPTION_DETAILS[name] }));
+      label.append(text, input);
       return label;
     }));
     return [element("h2", { textContent: group.title }), card,
@@ -1143,11 +1147,6 @@ let lockSaves = 0;       // so that a reply asked for before a save is ignored
 let lockRows = new Map();
 let lockPoll = null;     // the one poll in flight
 let lockUnknown = false; // a request was lost, and none has succeeded since
-const OUTCOMES = {
-  armed_again: "left armed, because the Guard was armed again after the unlock",
-  order_unknown: "left armed, because the Guard may have been armed since the unlock",
-  expired: "the Guard could not be disarmed",
-};
 function showLocks() { $("locks").hidden = $("lockslink").hidden = !(enrolled && lockData); }
 function when(seconds) {
   const at = new Date(seconds * 1000);
@@ -1164,12 +1163,15 @@ function lockNote(lock) {
 function makeLockRow() {
   const box = element("input", { type: "checkbox" });
   const name = element("span", {});
+  const area = element("span", { className: "sub" });
   const note = element("span", { className: "note" });
+  const text = element("span", {});
+  text.append(name, area);
   const label = element("label", {});
-  label.append(box, name);
+  label.append(box, text);
   const row = element("div", {});
   row.append(label, note);
-  const r = { row, box, name, note, id: null };
+  const r = { row, box, name, area, note, id: null };
   box.addEventListener("change", () => saveLocks({ device_id: r.id, linked: box.checked }));
   return r;
 }
@@ -1184,7 +1186,8 @@ function renderLockList() {
     changed ||= !lockRows.has(key);
     rows.set(key, r);
     r.id = lock.device_id;
-    r.name.textContent = ` ${lock.name}${lock.area ? ", " + lock.area : ""}`;
+    r.name.textContent = lock.name;
+    r.area.textContent = lock.area || "";
     r.note.textContent = lockNote(lock);
     r.box.checked = lock.linked;
     r.box.disabled = !(lock.supported || lock.linked);
@@ -1208,7 +1211,7 @@ function renderPhones(force) {
 }
 function renderLockStatus() {
   $("lockstatus").textContent = lockUnknown ? "Status unknown: this page can't reach the app"
-    : lockData.listening ? "Listening for unlocks" : `Not listening: ${lockData.reason}`;
+    : lockData.listening ? "" : `Not listening: ${lockData.reason}`;
 }
 function renderLocks(force) {
   showLocks();
@@ -1217,13 +1220,9 @@ function renderLocks(force) {
   renderPhones(force);
   $("locknone").textContent = lockData.locks.length ? "" : "No locks found yet.";
   renderLockStatus();
-  const job = lockData.job, last = lockData.last;
+  const job = lockData.job;
   $("lockjob").textContent = job
     ? `${job.lock_name} was unlocked at ${when(job.at)}${slotText(job.slot)}: not disarmed yet.` : "";
-  $("locklast").textContent = last
-    ? `Last: ${when(last.at)}  ${last.lock_name}${slotText(last.slot)}: `
-      + (last.outcome === "disarmed" ? `disarmed in ${last.elapsed_s.toFixed(1)} s` : OUTCOMES[last.outcome])
-    : "";
 }
 // A request given up after 10 s, the reading of its body included.
 async function lockRequest(abort, options) {

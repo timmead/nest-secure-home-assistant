@@ -57,7 +57,7 @@ The app keeps the Guard's settings the same as the saved ones. You never need to
 - **Other settings** wait until the alarm is off.
 - **Nothing** is sent during the arming countdown, an entry delay or an alarm, or while the Guard is not connected. It goes out afterwards.
 
-The options are on the app's page under *Settings*, *Alarm options*. Each change is saved at once. Breaking glass can only be sensed while the Guard's microphone is on.
+The options are on the app's page under *Settings*, *Alarm options*. Each change is saved at once. The Guard can only set off the alarm for breaking glass while *Guard listens for glass breaks* is on.
 
 ### Rooms
 
@@ -72,11 +72,11 @@ If nothing fits, the name is sent as text and is not spoken.
 
 The app's page says so only when something needs attention, on the screen it is about. Until the Guard confirms a removal or a change, *People and PINs* says that the old PIN may still work. If a PIN change is refused, or is not confirmed within 15 minutes, Home Assistant shows a repair issue.
 
-A setting the Guard refuses is tried again only when it changes or when you press *Try again* there. *Send the settings again*, under *Support*, is for when the Guard's settings seem wrong although the page reports no problem. After an update from 0.5.3 or older, everything is sent once, because the app does not know what the Guard has.
+A setting the Guard refuses is tried again only when it changes or when you press *Try again* there. *Force config update*, under *Support*, is for when the Guard's settings seem wrong although the page reports no problem. After an update from 0.5.3 or older, everything is sent once, because the app does not know what the Guard has.
 
 The Guard's built-in Google Assistant setting is never sent: Assistant cannot work without Google's servers, and sending it made the Guard restart its connection.
 
-## Locks that disarm the Guard
+## Locks paired with the Guard
 
 **This is new in 0.5.0. Test it with your own lock and Guard before you rely on it:** arm the Guard, unlock with a code, and check at the Guard that the alarm is off.
 

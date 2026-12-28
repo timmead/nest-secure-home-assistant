@@ -69,7 +69,7 @@ Rules that follow:
 
 **Read from a real Tag on 2026-12-28 (T1):** its QR code is OpenWeave's list of fields: vendor, product, revision, date, serial number and device ID (`1V:…$P:…$R:…$D:…$S:…$E:…$`). There is no public key and no pairing code. The printed text is the serial number alone. So the label can name a Tag, but it cannot replace NFC unless the Guard accepts an ID without a key (T3).
 
-To keep the alternatives open, the contract treats Tag enrolment as one job with a named method. Only `nfc` exists at first. A new method is added as a capability, without a breaking change.
+Adding a Tag is one command, `tags/add`, with what the Tag answered over NFC. It is not a job: nothing has to be paired, so there is nothing to wait for. A new method gets a command and a capability of its own, without a breaking change.
 
 **The Guard cannot be the main source of truth today.** The gateway sees live state from the Guard (arm state, alarms, sensors, the facts it reports about its Detects), but it does not subscribe to the settings traits. It only writes them. Section 6 has the working model; spike I9 tests how much can be read back.
 
@@ -364,7 +364,9 @@ Numbered I1 to I9 so they are not confused with S1 to S7 in the original design.
 
 I6 takes minutes and needs no code. If a label contains an Entry Key, share the format and not the key.
 
-I5 matters most for Tags, because NFC is the chosen method. If it fails, bring forward tests T1 to T3 in 8.1; the last resort is an Android phone or a USB reader.
+**I5 passed on 2026-12-28:** an iPhone read a real Tag. The ID and the serial number are those on the label, and the signature is right. That took 2.25 seconds. Whether the Guard then accepts the Tag is still to be tried.
+
+I5 mattered most for Tags, because NFC is the chosen method. The Tag itself takes the place of a label or a key, so T2 and T3 in 8.1 are now only for adding a Tag without an iPhone.
 
 ## 11. Phases
 
@@ -381,7 +383,7 @@ I5 matters most for Tags, because NFC is the chosen method. If it fails, bring f
 
 **Phase 2 so far** (2026-12-26, see [ios/README.md](../../../ios/README.md)): sign-in, the alarm screen with arm, disarm and panic, the demo, finding Home Assistant again after its address has changed, and recent activity. Still missing: spike I7 on a real iPhone, and a look at which arming events the real Guard reports, because the simulator's are made up.
 
-**Phases 4 and 5 so far** (2026-12-27): the phone has people, PINs, the right to disarm and the Guard's options, as the HA app does. They came before phase 3 because that needs the spikes on a reset Guard. Since 2026-12-28 both front ends also add, set up and remove Detects. That was built before spike I3, because nothing else could start a pairing with a real Detect. The label's code is not known either (I6), so the phone takes a key from it only if it is the key alone or OpenWeave's own format, and otherwise from the print when it is tapped. Still missing: spikes I3 and I6, the test modes with the open and close test that ends a pairing, and Tags (I5).
+**Phases 4 and 5 so far** (2026-12-27): the phone has people, PINs, the right to disarm and the Guard's options, as the HA app does. They came before phase 3 because that needs the spikes on a reset Guard. Since 2026-12-28 both front ends also add, set up and remove Detects. That was built before spike I3, because nothing else could start a pairing with a real Detect. The label's code is not known either (I6), so the phone takes a key from it only if it is the key alone or OpenWeave's own format, and otherwise from the print when it is tapped. Still missing: spikes I3 and I6, and the test modes with the open and close test that ends a pairing. Tags came once I5 had passed: the phone adds them, and both front ends rename, hand over, turn off and remove them. Upstream leaves a Tag on outside the times of its person's PIN; the HA app turns it off then.
 
 Operation comes before Provisioning because it exercises sign-in, the proxy, the contract and versioning against a Guard that already works. Those are the parts everything else sits on. Phases 2 and 3 can overlap after phase 1.
 
@@ -436,7 +438,7 @@ Still to decide, in the people design: whether PINs may be readable through Lock
 - **[UNVERIFIED]** Detects keep settings between connections (I3).
 - **[UNVERIFIED]** A Guard can be adopted with its Entry Key, or its service address updated in place (I4).
 - **[UNVERIFIED]** Detects need a reset after the Guard is reset (I4).
-- **[UNVERIFIED]** iOS accepts an NFC identifier starting with `FF` (I5).
+- **[UNVERIFIED]** The Guard accepts a Tag from its ID and key alone, disarms when it is tapped, and forgets it when it is removed.
 - **[UNVERIFIED]** The Detect QR code contains the Entry Key (I6).
 - **[UNVERIFIED]** The Guard can report or learn an unknown Tag, or a Tag's label is enough to enrol it (T1 to T3).
 - **[UNVERIFIED]** The Guard accepts registration over BLE (I2).

@@ -1,23 +1,29 @@
 import AlarmCore
 import CoreNFC
+import OSLog
 
 /// iOS's sheet for holding a Tag to the iPhone. One read per session.
 @MainActor final class TagSession: NSObject {
     enum Failure: Error {
         case notAvailable
-        case cancelled
-        /// Something was held to the iPhone that is no chip card.
-        case otherKind
-        case system(NFCReaderError)
+        case system(any Error)
     }
 
+    private static let logger = Logger(subsystem: "io.github.timmead.SecureAlarmCompanion", category: "tags")
+
     private var session: NFCTagReaderSession?
-    private var waiting: CheckedContinuation<TagIdentity, any Error>?
+    private var waiting: CheckedContinuation<TagIdentity?, any Error>?
 
-    static var isAvailable: Bool { NFCTagReaderSession.readingAvailable }
+    /// Nil: this device cannot read Tags.
+    static var reader: ReadTag? {
+        guard NFCTagReaderSession.readingAvailable else { return nil }
+        let session = TagSession()
+        return { try await session.read() }
+    }
 
-    func read() async throws -> TagIdentity {
-        guard Self.isAvailable, waiting == nil else { throw Failure.notAvailable }
+    /// Nil: it was cancelled, or iOS's sheet has said what went wrong.
+    func read() async throws -> TagIdentity? {
+        guard waiting == nil else { throw Failure.notAvailable }
         let tags = NFCTagReaderSession.Configuration(
             pollingOption: .iso14443, iso7816SelectIdentifiers: [TagReader.application.map { String(format: "%02X", $0) }.joined()])
         let session = NFCTagReaderSession(configuration: tags, delegate: self, queue: .main)
@@ -29,7 +35,7 @@ import CoreNFC
         }
     }
 
-    private func end(_ result: Result<TagIdentity, any Error>, message: LocalizedStringResource? = nil) {
+    private func end(_ result: Result<TagIdentity?, any Error>, message: LocalizedStringResource? = nil) {
         guard let waiting else { return }
         self.waiting = nil
         if let message {
@@ -41,19 +47,26 @@ import CoreNFC
         waiting.resume(with: result)
     }
 
+    /// What a card answered is no secret, and the Tag's ID is not in it.
+    private func log(_ error: any Error) { Self.logger.error("reading a Tag: \(String(describing: error), privacy: .public)") }
+
     private func found(_ tags: [NFCTag]) async {
         guard let session, let tag = tags.first else { return }
         guard case .iso7816(let card) = tag else {
-            return end(.failure(Failure.otherKind), message: "This is not a Tag.")
+            return end(.success(nil), message: "This is not a Tag.")
         }
         do {
             let connection = Connection(session: session, tag: tag, card: card)
             try await connection.open()
             end(.success(try await TagReader.read { try await connection.send($0) }))
         } catch let error as NFCReaderError {
-            end(.failure(Failure.system(error)), message: "Hold the Tag still, and try again.")
+            log(error)
+            end(.success(nil), message: "Hold the Tag still, and try again.")
+        } catch TagReadError.notATag {
+            end(.success(nil), message: "This is not a Tag.")
         } catch {
-            end(.failure(error), message: "The Tag could not be read.")
+            log(error)
+            end(.success(nil), message: "The Tag could not be read.")
         }
     }
 }
@@ -79,8 +92,13 @@ extension TagSession: @preconcurrency NFCTagReaderSessionDelegate {
     func tagReaderSessionDidBecomeActive(_ session: NFCTagReaderSession) {}
 
     func tagReaderSession(_ session: NFCTagReaderSession, didInvalidateWithError error: any Error) {
-        guard let error = error as? NFCReaderError else { return end(.failure(error)) }
-        end(.failure(error.code == .readerSessionInvalidationErrorUserCanceled ? Failure.cancelled : Failure.system(error)))
+        // Neither needs a word: the person did it, or saw the sheet run out of time.
+        if let code = (error as? NFCReaderError)?.code,
+           [.readerSessionInvalidationErrorUserCanceled, .readerSessionInvalidationErrorSessionTimeout].contains(code) {
+            return end(.success(nil))
+        }
+        log(error)
+        end(.failure(Failure.system(error)))
     }
 
     func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {

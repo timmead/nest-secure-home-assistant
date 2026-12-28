@@ -84,6 +84,19 @@ class GuardApi:
     def delete_detect(self, node: str) -> None:
         self._call("DELETE", f"/api/v1/detects/{quote(node, safe='')}")
 
+    def tags(self) -> list[dict]:
+        rows = (self._call("GET", "/api/v1/nfc-tags") or {}).get("tags")
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    def add_tag(self, values: dict) -> None:
+        self._call("POST", "/api/v1/nfc-tags", values)
+
+    def put_tag(self, tag: str, values: dict) -> None:
+        self._call("PUT", f"/api/v1/nfc-tags/{quote(tag, safe='')}", values)
+
+    def delete_tag(self, tag: str) -> None:
+        self._call("DELETE", f"/api/v1/nfc-tags/{quote(tag, safe='')}")
+
     def list_users(self) -> list[dict]:
         users = (self._call("GET", "/api/v1/users") or {}).get("users")
         return users if isinstance(users, list) else []

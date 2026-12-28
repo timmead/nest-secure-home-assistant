@@ -158,6 +158,63 @@ final class ManagementTests: XCTestCase {
         XCTAssertFalse(app.buttons["detect.Front door two"].exists)
     }
 
+    @MainActor func testAddingATag() throws {
+        let app = open("Tags")
+        let add = app.buttons["Add a Tag"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tag.Ann's keys"].exists)
+        keepPicture(app, "tags")
+        try audit(app)
+        add.tap()
+        let name = app.textFields["newTagName"], save = app.buttons["Add"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("School bag\n")
+        XCTAssertFalse(save.isEnabled)  // whose is it?
+        app.buttons["newTagPerson"].tap()
+        XCTAssertFalse(app.buttons["Hall tablet"].exists)  // has no PIN
+        app.buttons["Jo"].tap()
+        keepPicture(app, "tag-new")
+        try audit(app)
+        save.tap()
+        XCTAssertTrue(app.buttons["tag.School bag"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tag.School bag"].label.contains("Jo"))
+        // the same one again
+        add.tap()
+        XCTAssertTrue(app.alerts["Already added"].waitForExistence(timeout: 5))
+        keepPicture(app, "tag-known")
+        app.alerts.buttons["OK"].tap()
+    }
+
+    @MainActor func testChangingATag() throws {
+        let app = open("Tags")
+        let keys = app.buttons["tag.Ann's keys"]
+        XCTAssertTrue(keys.waitForExistence(timeout: 5))
+        keys.tap()
+        let name = app.textFields["tagName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText(" two\n")
+        XCTAssertTrue(app.navigationBars["Ann's keys two"].waitForExistence(timeout: 5))
+        app.buttons["tagPerson"].tap()
+        app.buttons["Cleaner"].tap()
+        let why = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'It does not work now'")).firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: 5))
+        keepPicture(app, "tag")
+        try audit(app)
+        app.switches["tagEnabled"].switches.firstMatch.tap()
+        XCTAssertTrue(why.waitForNonExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        let renamed = app.buttons["tag.Ann's keys two"]
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+        XCTAssertTrue(renamed.label.contains("Turned off"), renamed.label)
+        renamed.tap()
+        app.buttons["Remove this Tag"].tap()
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Add a Tag"].waitForExistence(timeout: 5))
+        XCTAssertFalse(renamed.exists)
+    }
+
     @MainActor func testChangingAnOption() throws {
         let app = open("Alarm options")
         let glass = app.switches["option.away_glass_break_enabled"]
@@ -198,5 +255,12 @@ final class ManagementTests: XCTestCase {
         door.tap()
         XCTAssertTrue(app.textFields["detectName"].waitForExistence(timeout: 5))
         keepPicture(app, "large-detect")
+        app = open("Tags", textSize: size)
+        let keys = app.buttons["tag.Ann's keys"]
+        XCTAssertTrue(keys.waitForExistence(timeout: 5))
+        keepPicture(app, "large-tags")
+        keys.tap()
+        XCTAssertTrue(app.textFields["tagName"].waitForExistence(timeout: 5))
+        keepPicture(app, "large-tag")
     }
 }

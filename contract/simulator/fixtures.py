@@ -212,3 +212,19 @@ def security_event_notify(
         _struct(50, _uint(1, mode, 1), _uint(5, state, 1), actor_tlv),
     )
     return _struct(None, _array(23, event)).hex()
+
+
+# Two made-up Tags: what each answers over NFC for this challenge, as the parameters of tags/add.
+TAG_CHALLENGE = "000102030405060708090a0b0c0d0e0f"
+TAGS = (
+    {"id": "18b43000000000b1", "serial": "SIMTAG0000000001", "challenge": TAG_CHALLENGE,
+     "public_key": "045be8182e01d887afdf70199d00f310252cd152fb6533a2b5a22635846a74456d"
+                   "60750bb23bf429f0305c4ebf436cadc3c4fcbed26afaad3bc8d64a54e4f0690f",
+     "signature": "3045022020150d643e3802bd8a03f4076b2ff050b22736deddeee41bbc62a3c5eb327030"
+                  "022100fba3e746681df1ddd05206ae63d5f316c91b7d3d4f9ea3f9b9411f2424d4a8b7"},
+    {"id": "18b43000000000b2", "serial": "SIMTAG0000000002", "challenge": TAG_CHALLENGE,
+     "public_key": "04149c40f307a02bda1d04b3e5731e5f6a7ec316073bc80f014be5896498a99859"
+                   "e732aa9eb8ab4e8a13c7c98e8042339a7133f4505aad6717ecb8f9e90e0ae9aa",
+     "signature": "3045022100c4f9a1b824e7b2fe9b9bd41fa53c87c7a83e2641c7c57340d0e8ca45f84588"
+                  "76022054b2c6b9fcf13e9fc18aed02f194ed572649e6371cf373ee5679279eb6e88ebf"},
+)

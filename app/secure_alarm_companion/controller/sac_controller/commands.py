@@ -15,6 +15,7 @@ from .home import Home
 from .jobs import Jobs
 from .people import People
 from .rooms import Rooms
+from .tags import Tags
 
 STATE_VERSION = 1
 
@@ -40,9 +41,9 @@ _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or f
 
 class Commands:
     def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions,
-                 people: People, rooms: Rooms, detects: Detects, alarm: Alarm, home: Home):
+                 people: People, rooms: Rooms, detects: Detects, tags: Tags, alarm: Alarm, home: Home):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
-        self._options, self._people, self._rooms, self._detects = options, people, rooms, detects
+        self._options, self._people, self._rooms, self._detects, self._tags = options, people, rooms, detects, tags
         self.table: dict[str, Command] = {
             "setup/get": Command(self._setup_get),
             "setup/provision": Command(self._provision, {"guard_node_id": str, "fabric_id": str},
@@ -72,6 +73,11 @@ class Commands:
             "detects/set": Command(detects.set, {"id": str, "revision": str, "values": dict}),
             "detects/pair": Command(detects.pair, {"entry_key": str, "placement": str, "name": str}, {"area": str}),
             "detects/remove": Command(detects.remove, {"id": str}),
+            "tags/list": Command(tags.list),
+            "tags/add": Command(tags.add, {"id": str, "public_key": str, "challenge": str, "signature": str,
+                                           "serial": str, "person": str, "name": str}),
+            "tags/set": Command(tags.set, {"id": str, "revision": str, "values": dict}),
+            "tags/remove": Command(tags.remove, {"id": str}),
             "alarm/get": Command(home.get, internal=True),
             "alarm/arm": Command(alarm.arm, {"mode": str, "admin": bool}, {"pin": str}, caller=True, internal=True),
             "alarm/disarm": Command(alarm.disarm, {"admin": bool}, {"pin": str}, caller=True, internal=True),
@@ -100,7 +106,8 @@ class Commands:
         """Everything a client shows about setup. Sent whole, so a missed change does no harm."""
         return {"version": STATE_VERSION, "setup": self._setup_state(), "settings": self._outbox.status(),
                 "job": self._jobs.latest(), "people": self._people.state(),
-                "rooms": self._rooms.state(), "detects": self._detects.state()}
+                "rooms": self._rooms.state(), "detects": self._detects.state(),
+                "tags": self._tags.state()}
 
     def _setup_state(self) -> dict:
         snapshot = self._controller.snapshot()

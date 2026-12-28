@@ -1,0 +1,34 @@
+{
+  "schema": "Tags",
+  "value": {
+    "max": 10,
+    "people": [
+      {
+        "id": "user:1",
+        "name": "Mock User"
+      }
+    ],
+    "tags": [
+      {
+        "active": true,
+        "enabled": true,
+        "id": "18b43000000000b1",
+        "name": "Keys",
+        "person": "user:1",
+        "person_name": "Mock User",
+        "revision": "0123456789abcdef",
+        "serial": "SIMTAG0000000001"
+      },
+      {
+        "active": false,
+        "enabled": false,
+        "id": "18b43000000000b2",
+        "name": "Spare",
+        "person": "user:1",
+        "person_name": "Mock User",
+        "revision": "0123456789abcdef",
+        "serial": "SIMTAG0000000002"
+      }
+    ]
+  }
+}

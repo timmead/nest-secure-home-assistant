@@ -126,6 +126,7 @@ enum Wording {
             case .appUnreachable: "Home Assistant cannot reach the Secure Alarm Companion app."
             case .appTooOld: "Update the Secure Alarm Companion app in Home Assistant."
             case .notReady: "Finish the setup in the Secure Alarm Companion app in Home Assistant first."
+            case .alreadyDone: "This has already been added."
             case .busy: "Something else is being saved. Try again in a moment."
             case .armed: "Turn the alarm off first."
             case .guardOffline: "The Guard is offline."
@@ -140,6 +141,15 @@ enum Wording {
         case .late: "The Guard has not confirmed the last change to the PINs. Old PINs may still work."
         case .guardOffline: "The Guard is offline. Changes to PINs reach it when it is back."
         case .armed: "Changes to PINs reach the Guard once the alarm is off."
+        }
+    }
+
+    static func tags(_ concern: DeliveryConcern) -> LocalizedStringResource {
+        switch concern {
+        case .refused: "The Guard did not accept the last change to the Tags. Removed Tags may still work."
+        case .late: "The Guard has not confirmed the last change to the Tags. Removed Tags may still work."
+        case .guardOffline: "The Guard is offline. Changes to Tags reach it when it is back."
+        case .armed: "Changes to Tags reach the Guard once the alarm is off."
         }
     }
 

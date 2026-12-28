@@ -90,7 +90,8 @@ def provisioner(controller):
             return None
 
     return Commands(controller=controller, enrolment=Rest(), setup=Rest(), jobs=NoJobs(), outbox=Rest(),
-                    options=Rest(), people=mock.Mock(), rooms=mock.Mock(), detects=mock.Mock(), alarm=mock.Mock(), home=mock.Mock())
+                    options=Rest(), people=mock.Mock(), rooms=mock.Mock(), detects=mock.Mock(), tags=mock.Mock(),
+                    alarm=mock.Mock(), home=mock.Mock())
 
 
 PROVISION = "/controller/v2/commands/setup/provision"

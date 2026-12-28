@@ -40,6 +40,7 @@ from .people import People
 from .rooms import Rooms
 from .server import make_server
 from .settings_push import GatewayPush, safe_cleanup
+from .tags import Tags, within_limits
 
 GUARD_API_URL = "http://127.0.0.1:8420"
 API_HEALTH_URL = "http://127.0.0.1:8420/api/v1/health"
@@ -156,7 +157,7 @@ def main() -> int:
     hardware, jobs = Hardware(), Jobs(layout)
     read_settings = partial(_read_json, layout.settings_file)
     rooms = Rooms(layout, read_settings=read_settings)
-    outbox = Outbox(layout, push, read_settings=lambda: rooms.applied(read_settings()),
+    outbox = Outbox(layout, push, read_settings=lambda: within_limits(rooms.applied(read_settings())),
                     target=partial(ready_target, layout), hardware=hardware,
                     gate=make_gate(layout, push, GuardApi(GUARD_API_URL, token, timeout=3.0), hardware))
     people = People(layout, GuardApi(GUARD_API_URL, token), outbox,
@@ -171,6 +172,8 @@ def main() -> int:
         people=people, rooms=rooms,
         detects=Detects(GuardApi(GUARD_API_URL, token), jobs, hardware, outbox, rooms,
                         ready=partial(ready_target, layout), read_settings=read_settings),
+        tags=Tags(GuardApi(GUARD_API_URL, token), people, outbox, ready=partial(ready_target, layout),
+                  read_settings=read_settings),
         alarm=Alarm(GuardApi(GUARD_API_URL, token), people,
                     read_settings=partial(_read_json, layout.settings_file)),
         home=Home(GuardApi(GUARD_API_URL, token, timeout=5.0), rooms))

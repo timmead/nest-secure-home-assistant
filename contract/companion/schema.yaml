@@ -241,6 +241,68 @@ $defs:
             placements: {type: array, description: Where it has an effect. Missing means everywhere.}
       quiet_open: {type: boolean, description: "False: the Guard's option is off, so no Detect has Quiet open."}
       pairing: {anyOf: [{$ref: "#/$defs/Job"}, {type: "null"}], description: The job that is running.}
+  TagIdParams:
+    type: object
+    required: [id]
+    additionalProperties: false
+    properties: {id: {type: string}}
+  TagParams:
+    type: object
+    required: [id, revision, values]
+    additionalProperties: false
+    properties:
+      id: {type: string}
+      revision: {type: string, description: The Tag's revision from the last answer.}
+      values:
+        type: object
+        description: Only what changes.
+        additionalProperties: false
+        properties:
+          name: {type: string}
+          person: {type: string, description: One of `people` in the last answer.}
+          enabled: {type: boolean}
+  NewTagParams:
+    description: >-
+      What a Tag answers over NFC, in hexadecimal. The Tag signs SHA-256(challenge, id) with its key
+      (ECDSA P-256), which the app checks. A Tag that is on the list already is refused with already_done.
+    type: object
+    required: [id, public_key, challenge, signature, serial, person, name]
+    additionalProperties: false
+    properties:
+      id: {type: string, description: 8 bytes.}
+      public_key: {type: string, description: "The point, uncompressed: 65 bytes."}
+      challenge: {type: string, description: 16 random bytes.}
+      signature: {type: string, description: DER.}
+      serial: {type: string, description: As printed on the Tag. Not hexadecimal.}
+      person: {type: string, description: One of `people` of tags/list.}
+      name: {type: string, description: Up to 32 characters.}
+  Tags:
+    description: The Tags that can turn the alarm off at the Guard. Removing somebody's PIN removes theirs too.
+    type: object
+    required: [tags, max, people]
+    properties:
+      tags:
+        type: array
+        items:
+          type: object
+          required: [id, name, serial, person, person_name, enabled, active, revision]
+          properties:
+            id: {type: string}
+            name: {type: string}
+            serial: {type: [string, "null"]}
+            person: {type: [string, "null"], description: "Null: a user of the Guard who is not in Home Assistant."}
+            person_name: {type: string}
+            enabled: {type: boolean, description: What an administrator chose.}
+            active: {type: boolean, description: "False: it or its person's PIN is off, or outside its times."}
+            revision: {type: string}
+      max: {type: integer, description: The most Tags there can be.}
+      people:
+        type: array
+        description: Who can have a Tag. That needs a PIN.
+        items:
+          type: object
+          required: [id, name]
+          properties: {id: {type: string}, name: {type: string}}
   People:
     type: object
     required: [known, people, others, removing]

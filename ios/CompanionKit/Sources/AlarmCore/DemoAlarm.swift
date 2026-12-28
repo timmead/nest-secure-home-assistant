@@ -104,7 +104,7 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
     public func info() -> Info { answer() }
 
     private func answer() -> Info {
-        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options", "rooms", "detects"]),
+        Info(capabilities: ["alarm", "activity"] + (scene == .setup ? [] : ["people", "options", "rooms", "detects", "tags"]),
              versions: .init(integration: "demo", app: "demo"), may: .init(view: true, control: true, manage: true),
              disarm: right)
     }
@@ -183,6 +183,15 @@ public actor DemoAlarm: AlarmService, AlarmManagement {
     public func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options {
         try await manage { try $0.set(values, revision) }
     }
+
+    public func tags() -> Tags { household.tags }
+    public func add(_ new: NewTag) async throws -> Tags { try await manage { try $0.add(new) } }
+    public func setTag(_ id: Tags.Item.ID, _ change: TagChange, revision: String) async throws -> Tags {
+        try await manage { try $0.setTag(id, change, revision) }
+    }
+    public func removeTag(_ id: Tags.Item.ID) async throws -> Tags { try await manage { try $0.removeTag(id) } }
+    /// As if a Tag had been held to the iPhone.
+    public nonisolated static var tagToRead: TagIdentity { DemoHousehold.tagToRead }
 
     public func rooms() -> Rooms { household.rooms }
     public func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms {

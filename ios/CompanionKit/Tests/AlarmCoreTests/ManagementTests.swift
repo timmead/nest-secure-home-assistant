@@ -19,7 +19,7 @@ private final class FakeManagement: AlarmManagement {
     private func answer<Answer: Sendable>(_ name: String, _ body: @Sendable (inout DemoHousehold) throws -> Answer) async throws -> Answer {
         let result: Result<Answer, any Error> = state.withLock { state in
             state.log.append(name)
-            if !["people", "options", "rooms", "detects"].contains(name), let failure = state.failure { return .failure(failure) }
+            if !["people", "options", "rooms", "detects", "tags"].contains(name), let failure = state.failure { return .failure(failure) }
             return Result { try body(&state.household) }
         }
         if let gate = state.withLock({ $0.gates[name] }) { for await _ in gate { break } }
@@ -53,6 +53,12 @@ private final class FakeManagement: AlarmManagement {
     func removeDetect(_ id: String) async throws -> Detects { try await answer("removeDetect") { try $0.removeDetect(id) } }
     func pair(_ new: NewDetect) async throws -> Job { try await answer("pair") { $0.pair(new) } }
     func job(_ id: String) async throws -> Job { try await answer("job") { try $0.ask(id) } }
+    func tags() async throws -> Tags { try await answer("tags") { $0.tags } }
+    func add(_ new: NewTag) async throws -> Tags { try await answer("addTag") { try $0.add(new) } }
+    func setTag(_ id: String, _ change: TagChange, revision: String) async throws -> Tags {
+        try await answer("setTag") { try $0.setTag(id, change, revision) }
+    }
+    func removeTag(_ id: String) async throws -> Tags { try await answer("removeTag") { try $0.removeTag(id) } }
     func retryDelivery() async throws { try await answer("retry") { _ in } }
 }
 
@@ -361,6 +367,60 @@ extension PeopleStore {
         }
     }
 
+    @MainActor private func tags() async -> (TagsStore, FakeManagement) {
+        let service = FakeManagement()
+        let store = TagsStore(service: service)
+        await store.load()
+        return (store, service)
+    }
+
+    @Test func aTagIsAddedChangedAndRemoved() async throws {
+        let (store, _) = await tags()
+        #expect(store.obstacle == nil && store.tags?.people.map(\.name) == ["Ann", "Jo", "Cleaner"])
+        #expect(await store.add(DemoAlarm.tagToRead, name: "Bag", person: "user:2") == nil)
+        let bag = try #require(store.item(DemoAlarm.tagToRead.id))
+        #expect(bag.personName == "Jo" && bag.enabled && bag.active)
+        #expect(await store.add(DemoAlarm.tagToRead, name: "Other", person: "user:1") == .refused(.alreadyDone))
+        #expect(await store.change(bag, .init(name: "Car", person: "person:3")) == nil)
+        let car = try #require(store.item(bag.id))
+        #expect(car.name == "Car" && car.personName == "Cleaner" && car.enabled && !car.active)  // outside the PIN's times
+        #expect(await store.change(bag, .init(enabled: false)) == .refused(.conflict))
+        #expect(store.item(bag.id) == car)
+        #expect(await store.remove(car) == nil && store.item(bag.id) == nil)
+        #expect(await store.remove(car) == nil)  // somebody else was faster
+    }
+
+    @Test func aTagThatWasSavedWithoutAnAnswerIsAdded() async throws {
+        let (store, service) = await tags()
+        service.state.withLock { _ = try? $0.household.add(NewTag(id: DemoAlarm.tagToRead.id, publicKey: "", challenge: "", signature: "",
+                                                                  serial: "", person: "user:2", name: "Bag")) }
+        #expect(await store.add(DemoAlarm.tagToRead, name: "Bag", person: "user:2") == nil)
+        service.state.withLock { $0.failure = Undelivered.noAnswer }
+        #expect(await store.add(DemoAlarm.tagToRead, name: "Bag", person: "user:2") == nil)
+        #expect(await store.add(DemoAlarm.tagToRead, name: "Bag", person: "user:1") == .noAnswer)
+    }
+
+    @Test func aTagGoesWithThePIN() async throws {
+        let (store, service) = await tags()
+        let jo = try #require(service.state.withLock { $0.household.people.people.first { $0.name == "Jo" } })
+        #expect(await store.add(DemoAlarm.tagToRead, name: "Bag", person: jo.id) == nil)
+        _ = try await service.removePIN(of: jo)
+        await store.load()
+        #expect(store.item(DemoAlarm.tagToRead.id) == nil && store.tags?.people.contains { $0.id == jo.id } == false)
+    }
+
+    @Test func whatStandsInTheWayOfAnotherTag() async throws {
+        let service = FakeManagement()
+        let store = TagsStore(service: service)
+        #expect(store.obstacle == nil)
+        await store.load()
+        for number in 0..<9 {
+            _ = try await service.add(NewTag(id: "\(number)", publicKey: "", challenge: "", signature: "", serial: "", person: "user:1", name: "T"))
+        }
+        await store.load()
+        #expect(store.obstacle == .full(10))
+    }
+
     @Test func deliveryIsOnlyMentionedWhenItNeedsAttention() {
         func delivery(_ name: String, _ state: Delivery.State, _ reason: Delivery.Reason? = nil,
                       pins: Delivery.Pins = .init()) -> Delivery {
@@ -375,6 +435,13 @@ extension PeopleStore {
         #expect(delivery("location", .refused).optionsConcern == nil)
         #expect(delivery("location", .refused).roomsConcern == .refused)
         #expect(delivery("location", .sending).roomsConcern == nil)
+        #expect(delivery("nest_tags", .delivered, pins: .init(refused: true)).tagsConcern == nil)
+        #expect(delivery("nest_tags", .sending).tagsConcern == nil)
+        #expect(delivery("nest_tags", .pending).tagsConcern == nil)
+        #expect(delivery("nest_tags", .pending, .retrying).tagsConcern == .late)
+        #expect(delivery("nest_tags", .pending, .guardOffline).tagsConcern == .guardOffline)
+        #expect(delivery("nest_tags", .pending, pins: .init(refused: true)).tagsConcern == .refused)
+        #expect(delivery("nest_tags", .refused).tagsConcern == .refused && delivery("nest_tags", .refused).peopleConcern == nil)
         #expect(delivery("passcodes", .pending, .guardOffline).peopleConcern == .guardOffline)
         #expect(delivery("passcodes", .pending, pins: .init(overdue: true)).peopleConcern == .late)
     }

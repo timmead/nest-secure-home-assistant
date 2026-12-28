@@ -2,6 +2,10 @@
 
 Release notes for the Home Assistant integration (`custom_components/secure_alarm_companion`). The app has its own changelog, `app/secure_alarm_companion/CHANGELOG.md`. Each `## <version>` section becomes the notes of the GitHub release `v<version>` that HACS offers. See [releasing.md](releasing.md).
 
+## 0.6.0
+
+- Lets the iOS app add, change and remove Tags. Needs version 0.13.0 of the app.
+
 ## 0.5.0
 
 - Lets the iOS app add, change and remove Detects. Needs version 0.12.0 of the app.

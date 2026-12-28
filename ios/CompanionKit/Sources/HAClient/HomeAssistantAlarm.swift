@@ -255,6 +255,17 @@ extension HomeAssistantAlarm: AlarmManagement {
 
     public func job(_ id: Job.ID) async throws -> Job { try await manage("jobs/get", ID(id: id)) }
 
+    public func tags() async throws -> Tags { try await manage("tags/list", nil as Never?) }
+
+    public func add(_ new: NewTag) async throws -> Tags { try await manage("tags/add", new) }
+
+    public func setTag(_ id: Tags.Item.ID, _ change: TagChange, revision: String) async throws -> Tags {
+        struct Params: Encodable { var id: String; var revision: String; var values: TagChange }
+        return try await manage("tags/set", Params(id: id, revision: revision, values: change))
+    }
+
+    public func removeTag(_ id: Tags.Item.ID) async throws -> Tags { try await manage("tags/remove", ID(id: id)) }
+
     public func retryDelivery() async throws {
         _ = try await manage("settings/retry", nil as Never?, as: Delivery.self)
     }

@@ -377,10 +377,97 @@ public struct NewDetect: Encodable, Equatable, Sendable {
     }
 }
 
+/// The Tags, and who can have one.
+public struct Tags: Decodable, Equatable, Sendable {
+    public struct Item: Decodable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        public var serial: String?
+        /// Nil: a user of the Guard who is not in Home Assistant.
+        public var person: Person.ID?
+        public var personName: String
+        /// What an administrator chose.
+        public var enabled: Bool
+        /// False: the Tag or its person's PIN is off, or it is outside the times of the PIN.
+        public var active: Bool
+        public var revision: String
+
+        public init(id: String, name: String, serial: String? = nil, person: Person.ID?, personName: String,
+                    enabled: Bool = true, active: Bool = true, revision: String) {
+            self.id = id
+            self.name = name
+            self.serial = serial
+            self.person = person
+            self.personName = personName
+            self.enabled = enabled
+            self.active = active
+            self.revision = revision
+        }
+
+        enum CodingKeys: String, CodingKey { case id, name, serial, person, personName = "person_name", enabled, active, revision }
+    }
+
+    /// Somebody with a PIN.
+    public struct Holder: Decodable, Equatable, Identifiable, Sendable {
+        public var id: Person.ID
+        public var name: String
+        public init(id: Person.ID, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public var tags: [Item]
+    public var people: [Holder]
+    /// The most there can be.
+    public var max: Int
+
+    public init(tags: [Item], people: [Holder], max: Int = 10) {
+        self.tags = tags
+        self.people = people
+        self.max = max
+    }
+}
+
+/// Only what is not nil changes.
+public struct TagChange: Encodable, Equatable, Sendable {
+    public var name: String?
+    public var person: Person.ID?
+    public var enabled: Bool?
+    public init(name: String? = nil, person: Person.ID? = nil, enabled: Bool? = nil) {
+        self.name = name
+        self.person = person
+        self.enabled = enabled
+    }
+}
+
+/// A Tag to add: what it answered over NFC, in hexadecimal, and whose it is.
+public struct NewTag: Encodable, Equatable, Sendable {
+    public var id: String
+    public var publicKey: String
+    public var challenge: String
+    public var signature: String
+    public var serial: String
+    public var person: Person.ID
+    public var name: String
+
+    public init(id: String, publicKey: String, challenge: String, signature: String, serial: String, person: Person.ID, name: String) {
+        self.id = id
+        self.publicKey = publicKey
+        self.challenge = challenge
+        self.signature = signature
+        self.serial = serial
+        self.person = person
+        self.name = name
+    }
+
+    enum CodingKeys: String, CodingKey { case id, publicKey = "public_key", challenge, signature, serial, person, name }
+}
+
 /// How far saved changes have got on their way to the Guard. `Settings` in the contract.
 public struct Delivery: Decodable, Equatable, Sendable {
     public enum State: String, ContractEnum { case pending, sending, refused, delivered, unknown }
-    public enum Reason: String, ContractEnum { case guardOffline = "guard_offline", armed, unknown }
+    public enum Reason: String, ContractEnum { case guardOffline = "guard_offline", armed, retrying, unknown }
 
     public struct Group: Decodable, Equatable, Sendable {
         public var name: String
@@ -445,6 +532,10 @@ public protocol AlarmManagement: Sendable {
     /// Starts the pairing. Follow it with `job`.
     func pair(_ new: NewDetect) async throws -> Job
     func job(_ id: Job.ID) async throws -> Job
+    func tags() async throws -> Tags
+    func add(_ new: NewTag) async throws -> Tags
+    func setTag(_ id: Tags.Item.ID, _ change: TagChange, revision: String) async throws -> Tags
+    func removeTag(_ id: Tags.Item.ID) async throws -> Tags
     /// Send again what the Guard refused or has not confirmed.
     func retryDelivery() async throws
 }

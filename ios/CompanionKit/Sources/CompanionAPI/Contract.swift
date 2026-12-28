@@ -61,6 +61,7 @@ public struct CommandError: Error, Decodable, Equatable, Sendable {
         public static let outsideSchedule = Code(rawValue: "outside_schedule")
         public static let notAllowed = Code(rawValue: "not_allowed")
         public static let pinRequired = Code(rawValue: "pin_required")
+        public static let alreadyDone = Code(rawValue: "already_done")
         public static let conflict = Code(rawValue: "conflict")
         public static let notFound = Code(rawValue: "not_found")
         public static let pinNotUnique = Code(rawValue: "pin_not_unique")

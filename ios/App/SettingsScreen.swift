@@ -16,7 +16,8 @@ struct SettingsScreen: View {
             Form {
                 let managesPeople = home.store.canManage("people"), managesOptions = home.store.canManage("options")
                 let managesRooms = home.store.canManage("rooms"), managesDetects = home.store.canManage("detects")
-                if managesPeople || managesOptions || managesRooms || managesDetects {
+                let managesTags = home.store.canManage("tags")
+                if managesPeople || managesOptions || managesRooms || managesDetects || managesTags {
                     Section("Alarm") {
                         if managesPeople {
                             NavigationLink("People and PINs") { PeopleScreen(alarm: home.store, store: home.people) }
@@ -25,6 +26,9 @@ struct SettingsScreen: View {
                             NavigationLink("Detects") {
                                 DetectsScreen(alarm: home.store, store: home.detects, rooms: home.rooms)
                             }
+                        }
+                        if managesTags {
+                            NavigationLink("Tags") { TagsScreen(alarm: home.store, store: home.tags, read: home.readTag) }
                         }
                         if managesRooms {
                             NavigationLink("Rooms") { RoomsScreen(alarm: home.store, store: home.rooms) }
@@ -61,9 +65,6 @@ struct SettingsScreen: View {
                             }
                         } message: { Text("The alarm itself does not change.") }
                 }
-                #if DEBUG
-                Section { NavigationLink { TagTestScreen() } label: { Text(verbatim: "Tag test") } }
-                #endif
                 Section {
                     LabeledContent("Version") { Text(verbatim: version) }
                 } footer: {

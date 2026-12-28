@@ -928,6 +928,78 @@ run(async () => {
 """)
 
 
+def test_the_tags_screens(tmp_path):
+    in_stub_browser(tmp_path, PANELS + """
+const tag = (id, name, more = {}) => ({ id, name, serial: "S1", person: "user:jo", person_name: "Jo", enabled: true,
+  active: true, revision: "r" + id, ...more });
+const list = (...tags) => ({ tags, max: 10, people: [{ id: "user:jo", name: "Jo" }, { id: "user:sam", name: "Sam" }] });
+run(async () => {
+  server.answers["tags/list"] = list();
+  location.hash = "/tags"; await settle();
+  assert.deepStrictEqual([elements.taglist.hidden, elements.notags.hidden], [true, false]);
+  location.hash = "/tag"; await settle();
+  assert.strictEqual(screen, "tags");  // none is open
+
+  server.answers["tags/list"] = list(tag("a", "<b>Keys</b>"), tag("b", "Bag", { enabled: false, active: false }),
+    tag("c", "Car", { active: false }), tag("d", "Old", { person: null, person_name: "Guest" }));
+  await loadTags();
+  assert.deepStrictEqual(elements.taglist.children.map((r) => all(r)), [["<b>Keys</b>", "Jo"], ["Bag", "Jo · Turned off"],
+    ["Car", "Jo · Off, because the PIN is"], ["Old", "Guest"]]);
+
+  elements.taglist.children[3].listeners.click(); await settle();
+  assert.deepStrictEqual(elements.tagperson.children.map((o) => o.textContent), ["Guest", "Jo", "Sam"]);
+  elements.taglist.children[2].listeners.click(); await settle();
+  assert.deepStrictEqual([text("title"), elements.tagwhy.hidden], ["Car", false]);
+  elements.taglist.children[0].listeners.click(); await settle();
+  assert.deepStrictEqual([screen, text("title"), elements.tagperson.value, elements.tagenabled.checked, elements.tagwhy.hidden],
+                         ["tag", "<b>Keys</b>", "user:jo", true, true]);
+
+  const sent = [];
+  server.answers["tags/set"] = (p) => { sent.push(p); return list(tag("a", "Keys", { revision: "new" }), tag("b", "Bag")); };
+  elements.tagname.value = " Keys "; elements.tagname.listeners.change(); await settle(); await settle();
+  elements.tagperson.value = "user:sam"; elements.tagperson.listeners.change(); await settle(); await settle();
+  elements.tagenabled.checked = false; elements.tagenabled.listeners.change(); await settle(); await settle();
+  assert.deepStrictEqual(sent, [{ id: "a", revision: "ra", values: { name: "Keys" } },
+    { id: "a", revision: "new", values: { person: "user:sam" } }, { id: "a", revision: "new", values: { enabled: false } }]);
+
+  // a refusal shows what is saved
+  server.answers["tags/set"] = { error: { code: "conflict", message: "Changed" } };
+  elements.tagenabled.checked = false; elements.tagenabled.listeners.change(); await settle(); await settle();
+  assert.deepStrictEqual([text("tagresult"), elements.tagenabled.checked], ["Changed", true]);
+
+  // removing asks twice, and does not carry over to another Tag
+  server.answers["tags/remove"] = (p) => { sent.push(p); return list(); };
+  elements.tagremove.onclick();
+  showTag(tag("b", "Bag")); showTag(tag("a", "Keys"));
+  elements.tagremove.onclick(); await settle();
+  assert.strictEqual(sent.length, 3);
+  elements.tagremove.onclick(); await settle(); await settle();
+  assert.deepStrictEqual([sent[3], screen], [{ id: "a" }, "tags"]);
+});
+""")
+
+
+def test_tags_that_have_not_arrived(tmp_path):
+    in_stub_browser(tmp_path, PANELS + """
+const see = async (state, reason = null, pins = {}) => {
+  server.answers["settings/get"] = { state: "pending", users: [], detects: [], pins,
+    groups: [{ name: "nest_tags", state, reason, detail: "" }] };
+  await delivery();
+  return elements.tagsconcern.hidden ? null : elements.tagsconcern.shown;
+};
+run(async () => {
+  assert.strictEqual(await see("delivered", null, { refused: true, overdue: true }), null);
+  assert.strictEqual(await see("sending"), null);
+  assert.strictEqual(await see("pending", "after_passcodes"), null);
+  assert.strictEqual(await see("pending", "retrying"), "late");
+  assert.strictEqual(await see("pending", "after_passcodes", { overdue: true }), "late");
+  assert.strictEqual(await see("pending", "after_passcodes", { refused: true }), "refused");
+  assert.strictEqual(await see("refused"), "refused");
+  assert.strictEqual(await see("pending", "guard_offline"), "guard_offline");
+});
+""")
+
+
 def test_pairing_a_detect_on_the_page(tmp_path):
     in_stub_browser(tmp_path, PANELS + DETECTS + """
 const job = (state, at, more = {}) => ({ id: "j-1", kind: "pair_detect", state, error: null, result: null, steps:

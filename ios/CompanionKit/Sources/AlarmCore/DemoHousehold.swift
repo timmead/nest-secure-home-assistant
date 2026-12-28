@@ -1,7 +1,7 @@
 import CompanionAPI
 import Foundation
 
-/// The people, options, rooms and Detects of the demo. Follows the rules of the real ones, so that the screens can
+/// The people, options, rooms, Detects and Tags of the demo. Follows the rules of the real ones, so that the screens can
 /// be tried with them.
 struct DemoHousehold {
     private(set) var people = People(people: [
@@ -66,6 +66,12 @@ struct DemoHousehold {
         ["name": .text(name), "placement": .text(placement.rawValue), "chime": .text("single"), "quiet_open": .flag(true),
          "motion": .flag(true), "pathlight": .text("low"), "alarm_home": .flag(true), "alarm_away": .flag(true)]
     }
+
+    private var savedTags = [Tags.Item(id: "18b43000000000d1", name: "Ann's keys", serial: "00AA00AA00000011", person: "user:1",
+                                        personName: "Ann", revision: "1")]
+    /// What the demo reads instead of a Tag.
+    static let tagToRead = TagIdentity(id: "18b43000000000d2", serial: "00AA00AA00000012", publicKey: Data([4]),
+                                       challenge: Data([0]), signature: Data([0]))
 
     private var pins = ["user:1": DemoAlarm.pin, "user:2": "5678", "person:3": "24680", "g9": "1357"]
     private var changes = 1
@@ -133,6 +139,7 @@ struct DemoHousehold {
         let index = try index(of: person)
         pins[person.id] = nil
         people.people[index].pin = nil
+        savedTags.removeAll { $0.person == person.id }
         people.people[index].revision = nextRevision()
         people.removing.append(.init(name: person.name))
         return people
@@ -230,6 +237,49 @@ struct DemoHousehold {
         detects.detects.removeAll { $0.id == id }
         rooms.devices.removeAll { $0.id == id }
         return detects
+    }
+
+    var tags: Tags {
+        Tags(tags: savedTags.map { tag in
+            var tag = tag
+            let person = people.people.first { $0.id == tag.person }
+            tag.personName = person?.name ?? tag.personName
+            tag.active = tag.enabled && person?.pin.map { $0.enabled && $0.schedule == nil } == true
+            return tag
+        }.sorted { $0.name < $1.name }, people: people.people.filter { $0.pin != nil }.map { .init(id: $0.id, name: $0.name) })
+    }
+
+    private func mayHaveATag(_ person: Person.ID?) throws {
+        guard tags.people.contains(where: { $0.id == person }) else {
+            throw CommandError(code: .init(rawValue: "invalid"), field: "person")
+        }
+    }
+
+    mutating func add(_ new: NewTag) throws -> Tags {
+        guard !savedTags.contains(where: { $0.id == new.id }) else { throw CommandError(code: .alreadyDone) }
+        try mayHaveATag(new.person)
+        savedTags.append(.init(id: new.id, name: new.name, serial: new.serial, person: new.person, personName: "",
+                               revision: nextRevision()))
+        return tags
+    }
+
+    mutating func setTag(_ id: Tags.Item.ID, _ change: TagChange, _ revision: String) throws -> Tags {
+        guard let index = savedTags.firstIndex(where: { $0.id == id }) else { throw CommandError(code: .notFound) }
+        guard savedTags[index].revision == revision else { throw CommandError(code: .conflict) }
+        if let person = change.person {
+            try mayHaveATag(person)
+            savedTags[index].person = person
+        }
+        savedTags[index].name = change.name ?? savedTags[index].name
+        savedTags[index].enabled = change.enabled ?? savedTags[index].enabled
+        savedTags[index].revision = nextRevision()
+        return tags
+    }
+
+    mutating func removeTag(_ id: Tags.Item.ID) throws -> Tags {
+        guard savedTags.contains(where: { $0.id == id }) else { throw CommandError(code: .notFound) }
+        savedTags.removeAll { $0.id == id }
+        return tags
     }
 
     mutating func set(_ values: [String: OptionValue], _ revision: String) throws -> Options {

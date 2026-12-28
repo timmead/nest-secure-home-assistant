@@ -60,7 +60,7 @@ public enum TagReader {
     public static let application = Data([0xFF, 0x4E, 0x65, 0x73, 0x74, 0x41, 0x75, 0x74, 0x68, 0x00, 0x02])
 
     public static func read(challenge: Data = randomChallenge(),
-                            send: (CardCommand) async throws -> CardAnswer) async throws -> TagIdentity {
+                            send: @Sendable (CardCommand) async throws -> CardAnswer) async throws -> TagIdentity {
         // Upstream's readers met both kinds of Tag, or of reader: with and without an expected length.
         var selected = try await send(CardCommand(0x00, 0xA4, 0x04, 0x00, data: application, expected: nil))
         if selected.status != CardAnswer.ok {

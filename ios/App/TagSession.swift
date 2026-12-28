@@ -47,18 +47,30 @@ import CoreNFC
             return end(.failure(Failure.otherKind), message: "This is not a Tag.")
         }
         do {
-            try await session.connect(to: tag)
-            end(.success(try await TagReader.read { command in
-                let (data, sw1, sw2) = try await card.sendCommand(apdu: NFCISO7816APDU(
-                    instructionClass: command.cla, instructionCode: command.ins, p1Parameter: command.p1, p2Parameter: command.p2,
-                    data: command.data, expectedResponseLength: command.expected ?? -1))
-                return CardAnswer(data: data, status: UInt16(sw1) << 8 | UInt16(sw2))
-            }))
+            let connection = Connection(session: session, tag: tag, card: card)
+            try await connection.open()
+            end(.success(try await TagReader.read { try await connection.send($0) }))
         } catch let error as NFCReaderError {
             end(.failure(Failure.system(error)), message: "Hold the Tag still, and try again.")
         } catch {
             end(.failure(error), message: "The Tag could not be read.")
         }
+    }
+}
+
+/// CoreNFC's objects are not marked as safe to share. Here one thing at a time is asked of them.
+private struct Connection: @unchecked Sendable {
+    let session: NFCTagReaderSession
+    let tag: NFCTag
+    let card: any NFCISO7816Tag
+
+    func open() async throws { try await session.connect(to: tag) }
+
+    func send(_ command: CardCommand) async throws -> CardAnswer {
+        let (data, sw1, sw2) = try await card.sendCommand(apdu: NFCISO7816APDU(
+            instructionClass: command.cla, instructionCode: command.ins, p1Parameter: command.p1, p2Parameter: command.p2,
+            data: command.data, expectedResponseLength: command.expected ?? -1))
+        return CardAnswer(data: data, status: UInt16(sw1) << 8 | UInt16(sw2))
     }
 }
 

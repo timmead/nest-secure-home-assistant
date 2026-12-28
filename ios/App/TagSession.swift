@@ -17,10 +17,10 @@ import CoreNFC
     static var isAvailable: Bool { NFCTagReaderSession.readingAvailable }
 
     func read() async throws -> TagIdentity {
-        guard Self.isAvailable, waiting == nil,
-              let session = NFCTagReaderSession(pollingOption: .iso14443, delegate: self, queue: .main) else {
-            throw Failure.notAvailable
-        }
+        guard Self.isAvailable, waiting == nil else { throw Failure.notAvailable }
+        let tags = NFCTagReaderSession.Configuration(
+            pollingOption: .iso14443, iso7816SelectIdentifiers: [TagReader.application.map { String(format: "%02X", $0) }.joined()])
+        let session = NFCTagReaderSession(configuration: tags, delegate: self, queue: .main)
         self.session = session
         session.alertMessage = String(localized: "Hold the Tag to the top of your iPhone, and keep it there.")
         return try await withCheckedThrowingContinuation {

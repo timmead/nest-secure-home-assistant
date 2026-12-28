@@ -58,7 +58,7 @@
           position: relative; transition: background .15s; cursor: pointer; }
   input[type=checkbox]::before { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform .15s; }
   input[type=checkbox]:checked { background: var(--accent); } input[type=checkbox]:checked::before { transform: translateX(20px); }
-  input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+  input:disabled { opacity: .45; cursor: default; }
   .banner { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 16px; border-radius: 16px; background: var(--card); border-inline-start: 0; }
   .banner .icon { color: var(--warn); }
   .code { font-family: ui-monospace, monospace; letter-spacing: .1em; }
@@ -350,11 +350,11 @@
 <section id="view-tag" hidden>
   <span id="tagresult" class="error" role="alert"></span>
   <div class="card">
+    <label class="row"><span class="grow">Enabled</span><input id="tagenabled" type="checkbox"></label>
     <div class="row"><label for="tagname" class="grow">Name</label>
       <input id="tagname" type="text" maxlength="32" autocomplete="off" autocorrect="off" spellcheck="false"
              data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
     <label class="row"><span class="grow">Belongs to</span><select id="tagperson"></select></label>
-    <label class="row"><span class="grow">Tag works</span><input id="tagenabled" type="checkbox"></label>
   </div>
   <p id="tagwhy" class="note foot" hidden></p>
   <p class="note foot">The Guard records who used it. A Tag works only at the times when its person's PIN does.</p>
@@ -1390,8 +1390,8 @@ async function loadDetects() {
 let tagData = null;       // as last loaded or saved
 let openTag = null;       // the Tag whose screen is open
 let tagsShown = "", tagShown = "";
-let tagSaving = false;
-const tagWarning = (t) => (!t.enabled ? "Turned off" : !t.active ? "Off, because the PIN is" : "");
+let tagSaving = 0, tagSaves = Promise.resolve();
+const tagWarning = (t) => (!t.enabled ? "Disabled" : !t.active ? "Off, because the PIN is" : "");
 function renderTags(data) {
   tagData = data;
   const shown = JSON.stringify(data.tags);
@@ -1431,24 +1431,30 @@ function renderTag() {
   $("tagperson").replaceChildren(...stranger, ...tagData.people.map((p) => element("option", { value: p.id, textContent: p.name })));
   $("tagperson").value = t.person || "";
   $("tagenabled").checked = t.enabled;
+  $("tagname").disabled = $("tagperson").disabled = !t.enabled;
   $("tagwhy").hidden = !t.enabled || t.active;
   $("tagwhy").textContent = `It does not work now, because ${t.person_name}'s PIN is off or outside its times.`;
   $("tagserial").textContent = t.serial || "–";
 }
-async function changeTag(change, params) {
-  if (tagSaving) return;
-  tagSaving = true;
-  let data = null;
-  try {
-    data = await command(change, { id: openTag.id, ...params });
-    $("tagresult").textContent = "";
-  } catch (err) { $("tagresult").textContent = err.message; }
-  tagSaving = false;
-  tagShown = "";  // shows again what is saved
-  if (data) renderTags(data); else loadTags();
-  delivery();
+// One after another: leaving the name saves it, and that may be by pressing the switch.
+function changeTag(change, values) {
+  const asked = openTag;
+  if (!tagSaving) $("tagresult").textContent = "";
+  tagSaving++;
+  tagSaves = tagSaves.then(async () => {
+    let data = null;
+    try {
+      const { revision } = tagData.tags.find((t) => t.id === asked.id) || asked;
+      data = await command(change, { id: asked.id, ...(values && { revision, values }) });
+    } catch (err) { $("tagresult").textContent = err.message; }
+    tagSaving--;
+    tagShown = "";  // shows again what is saved
+    if (data) renderTags(data); else await loadTags();
+    delivery();
+  });
+  return tagSaves;
 }
-const saveTag = (values) => changeTag("tags/set", { revision: openTag.revision, values });
+const saveTag = (values) => changeTag("tags/set", values);
 const removeTag = () => changeTag("tags/remove");
 $("tagname").addEventListener("change", () => {
   const name = $("tagname").value.trim();

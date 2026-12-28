@@ -87,7 +87,7 @@ private struct TagRow: View {
     let item: Tags.Item
 
     private var note: LocalizedStringResource? {
-        if !item.enabled { return "Turned off" }
+        if !item.enabled { return "Disabled" }
         return item.active ? nil : "Off, because the PIN is"
     }
 
@@ -175,7 +175,11 @@ private struct TagScreen: View {
         Form {
             if let item = store.item(id) {
                 Section {
+                    Toggle("Enabled", isOn: Binding { item.enabled } set: { save(.init(name: newName(item), enabled: $0), item) })
+                        .accessibilityIdentifier("tagEnabled")
                     TextField("Name", text: $name)
+                        .foregroundStyle(item.enabled ? .primary : .secondary)
+                        .disabled(!item.enabled)
                         .focused($editsName)
                         .submitLabel(.done)
                         .onChange(of: name) { name = String(name.prefix(TagsStore.longestName)) }
@@ -189,9 +193,8 @@ private struct TagScreen: View {
                         if item.person == nil { Text(verbatim: item.personName).tag(Person.ID?.none) }
                         ForEach(store.tags?.people ?? []) { Text(verbatim: $0.name).tag(Optional($0.id)) }
                     }
+                    .disabled(!item.enabled)
                     .accessibilityIdentifier("tagPerson")
-                    Toggle("Tag works", isOn: Binding { item.enabled } set: { save(.init(enabled: $0), item) })
-                        .accessibilityIdentifier("tagEnabled")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         if item.enabled, !item.active {
@@ -226,9 +229,15 @@ private struct TagScreen: View {
     }
 
     private func saveName(_ item: Tags.Item) {
-        let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !new.isEmpty, new != item.name else { name = item.name; return }
+        guard !store.isBusy else { return }  // the switch took the focus, and saves the name too
+        guard let new = newName(item) else { name = item.name; return }
         save(.init(name: new), item)
+    }
+
+    /// Nil: there is nothing to save.
+    private func newName(_ item: Tags.Item) -> String? {
+        let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return new.isEmpty || new == item.name ? nil : new
     }
 
     private func save(_ change: TagChange, _ item: Tags.Item) {

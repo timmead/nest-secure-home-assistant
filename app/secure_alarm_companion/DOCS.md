@@ -74,7 +74,7 @@ There is no open and close test yet. A Detect that has been reset may need one b
 
 ### Tags
 
-A Tag turns the alarm off when it is held to the Guard. Add one with the iOS app, under *Settings*, *Tags*, *Add a Tag*: hold it to the top of the iPhone's back, then choose whose it is and give it a name. The app's page cannot read a Tag, but it can rename it, give it to somebody else, turn it off and remove it.
+A Tag turns the alarm off when it is held to the Guard. Add one with the iOS app, under *Settings*, *Tags*, *Add a Tag*: hold it to the top of the iPhone's back, then choose whose it is and give it a name. The app's page cannot read a Tag, but it can rename it, give it to somebody else, disable it and remove it.
 
 A Tag belongs to a person who has a PIN, and the Guard records that person when it is used. It works at the same times as the PIN. Removing the PIN also removes the person's Tags. There can be up to 10 Tags.
 

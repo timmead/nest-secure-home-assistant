@@ -202,12 +202,18 @@ final class ManagementTests: XCTestCase {
         XCTAssertTrue(why.waitForExistence(timeout: 5))
         keepPicture(app, "tag")
         try audit(app)
+        name.tap()
+        name.typeText("!")  // not confirmed: the switch saves it too
         app.switches["tagEnabled"].switches.firstMatch.tap()
         XCTAssertTrue(why.waitForNonExistence(timeout: 5))
-        app.navigationBars["Ann's keys two"].buttons.firstMatch.tap()
-        let renamed = app.buttons["tag.Ann's keys two"]
+        XCTAssertFalse(name.isEnabled)
+        XCTAssertFalse(app.buttons["tagPerson"].isEnabled)
+        XCTAssertTrue(app.buttons["Remove this Tag"].isEnabled)
+        keepPicture(app, "tag-disabled")
+        app.navigationBars["Ann's keys two!"].buttons.firstMatch.tap()
+        let renamed = app.buttons["tag.Ann's keys two!"]
         XCTAssertTrue(renamed.waitForExistence(timeout: 5))
-        XCTAssertTrue(renamed.label.contains("Turned off"), renamed.label)
+        XCTAssertTrue(renamed.label.contains("Disabled"), renamed.label)
         renamed.tap()
         app.buttons["Remove this Tag"].tap()
         app.buttons["Remove"].firstMatch.tap()

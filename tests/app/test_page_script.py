@@ -943,12 +943,16 @@ run(async () => {
   server.answers["tags/list"] = list(tag("a", "<b>Keys</b>"), tag("b", "Bag", { enabled: false, active: false }),
     tag("c", "Car", { active: false }), tag("d", "Old", { person: null, person_name: "Guest" }));
   await loadTags();
-  assert.deepStrictEqual(elements.taglist.children.map((r) => all(r)), [["<b>Keys</b>", "Jo"], ["Bag", "Jo · Turned off"],
+  assert.deepStrictEqual(elements.taglist.children.map((r) => all(r)), [["<b>Keys</b>", "Jo"], ["Bag", "Jo · Disabled"],
     ["Car", "Jo · Off, because the PIN is"], ["Old", "Guest"]]);
 
   elements.taglist.children[3].listeners.click(); await settle();
   assert.deepStrictEqual(elements.tagperson.children.map((o) => o.textContent), ["Guest", "Jo", "Sam"]);
+  elements.taglist.children[1].listeners.click(); await settle();
+  assert.deepStrictEqual([elements.tagname.disabled, elements.tagperson.disabled, elements.tagremove.disabled],
+                         [true, true, false]);
   elements.taglist.children[2].listeners.click(); await settle();
+  assert.deepStrictEqual([elements.tagname.disabled, elements.tagperson.disabled], [false, false]);
   assert.deepStrictEqual([text("title"), elements.tagwhy.hidden], ["Car", false]);
   elements.taglist.children[0].listeners.click(); await settle();
   assert.deepStrictEqual([screen, text("title"), elements.tagperson.value, elements.tagenabled.checked, elements.tagwhy.hidden],
@@ -961,6 +965,12 @@ run(async () => {
   elements.tagenabled.checked = false; elements.tagenabled.listeners.change(); await settle(); await settle();
   assert.deepStrictEqual(sent, [{ id: "a", revision: "ra", values: { name: "Keys" } },
     { id: "a", revision: "new", values: { person: "user:sam" } }, { id: "a", revision: "new", values: { enabled: false } }]);
+
+  // pressing the switch leaves the name, which saves that first
+  elements.tagname.value = "Mine"; elements.tagname.listeners.change();
+  elements.tagenabled.checked = false; elements.tagenabled.listeners.change();
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepStrictEqual(sent.splice(3).map((p) => p.values), [{ name: "Mine" }, { enabled: false }]);
 
   // a refusal shows what is saved
   server.answers["tags/set"] = { error: { code: "conflict", message: "Changed" } };

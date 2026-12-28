@@ -13,6 +13,7 @@ final class AppModel {
         let store: AlarmStore
         let people: PeopleStore
         let options: OptionsStore
+        let rooms: RoomsStore
         /// Nil in the demo.
         let alarm: HomeAssistantAlarm?
         let address: String?
@@ -22,6 +23,7 @@ final class AppModel {
             store = AlarmStore(service: service, confirmDisarm: confirmDisarm)
             people = PeopleStore(service: service, confirmView: confirmView)
             options = OptionsStore(service: service)
+            rooms = RoomsStore(service: service)
             self.alarm = alarm
             self.address = address
         }

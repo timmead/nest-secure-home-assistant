@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from sac_controller import main as sac_main
+from sac_controller import __version__, main as sac_main
 from sac_controller import provisioning
 from sac_controller.controller import AlreadyProvisioned, Controller, HostMismatch, InvalidRequest, NotReady, ProvisionFailed
 from sac_controller.lifecycle import expected_tunnel_addresses
@@ -57,7 +57,7 @@ def test_unprovisioned_snapshot(layout, tmp_path):
     assert snap["state"] == "UNPROVISIONED"
     assert snap["guard_node_id"] is None and snap["fabric_id"] is None
     assert "advertise_host" in snap["problems"][0]
-    assert snap["version"] == "0.8.0"
+    assert snap["version"] == __version__
 
 
 def test_provision_then_tunnel_grace(layout, tmp_path):

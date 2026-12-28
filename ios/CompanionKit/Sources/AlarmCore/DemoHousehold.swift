@@ -1,7 +1,7 @@
 import CompanionAPI
 import Foundation
 
-/// The people and options of the demo. Follows the rules of the real ones, so that the screens can
+/// The people, options and rooms of the demo. Follows the rules of the real ones, so that the screens can
 /// be tried with them.
 struct DemoHousehold {
     private(set) var people = People(people: [
@@ -15,23 +15,33 @@ struct DemoHousehold {
     private(set) var options: Options = {
         let seconds = [0, 15, 30, 45, 60, 120, 180, 300].map(OptionValue.number)
         let glass = Options.Field(requires: "microphone_enabled")
-        let rooms = ["0": "Entryway", "2": "Hallway", "10": "Kitchen", "12": "Living Room"]
         return Options(revision: "1", values: [
             "exit_allowance_sec": .number(60), "prealarm_home_sec": .number(30), "prealarm_away_sec": .number(30),
             "arming_requires_auth": .flag(false), "bypass_feature_enabled": .flag(true),
             "motion_detection_enabled": .flag(true), "home_motion_enabled": .flag(false),
             "away_motion_enabled": .flag(true), "pet_rejection_enabled": .flag(false),
             "microphone_enabled": .flag(true), "home_glass_break_enabled": .flag(false),
-            "away_glass_break_enabled": .flag(true), "where_id": .number(2),
+            "away_glass_break_enabled": .flag(true),
         ], fields: [
             "exit_allowance_sec": .init(choices: seconds), "prealarm_home_sec": .init(choices: seconds),
             "prealarm_away_sec": .init(choices: seconds), "arming_requires_auth": .init(),
             "bypass_feature_enabled": .init(), "motion_detection_enabled": .init(), "home_motion_enabled": .init(),
             "away_motion_enabled": .init(), "pet_rejection_enabled": .init(), "microphone_enabled": .init(),
             "home_glass_break_enabled": glass, "away_glass_break_enabled": glass,
-            "where_id": .init(choices: [0, 2, 10, 12].map(OptionValue.number), labels: rooms),
         ])
     }()
+
+    private(set) var rooms = Rooms(areas: [
+        .init(id: "ensuite", name: "Ensuite", spoken: "Bathroom"), .init(id: "hall", name: "Hallway", spoken: "Hallway"),
+        .init(id: "kitchen", name: "Kitchen", spoken: "Kitchen"), .init(id: "laundry", name: "Laundry"),
+        .init(id: "lounge", name: "Lounge", spoken: "Living Room"), .init(id: "upstairs", name: "Upstairs", spoken: "Upstairs"),
+    ], devices: [
+        .init(id: "18b4300000000001", name: "Nest Guard", area: "hall"),
+        .init(id: "18b4300000000002", name: "Front door", area: "hall"),
+        .init(id: "18b4300000000003", name: "Kitchen window", area: "kitchen"),
+        .init(id: "18b4300000000004", name: "Patio door", area: "lounge"),
+        .init(id: "18b4300000000005", name: "Landing", area: "upstairs"),
+    ])
 
     private var pins = ["user:1": DemoAlarm.pin, "user:2": "5678", "person:3": "24680", "g9": "1357"]
     private var changes = 1
@@ -132,6 +142,13 @@ struct DemoHousehold {
         people.removing.append(.init(name: other.name))
         pins[other.id] = nil
         return people
+    }
+
+    mutating func setArea(_ area: Rooms.Area.ID?, _ device: Rooms.Device.ID) throws -> Rooms {
+        guard let index = rooms.devices.firstIndex(where: { $0.id == device }),
+              area == nil || rooms.areas.contains(where: { $0.id == area }) else { throw CommandError(code: .notFound) }
+        rooms.devices[index].area = area
+        return rooms
     }
 
     mutating func set(_ values: [String: OptionValue], _ revision: String) throws -> Options {

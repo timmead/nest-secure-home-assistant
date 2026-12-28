@@ -9,7 +9,7 @@ from homeassistant.components import websocket_api
 from homeassistant.components.alarm_control_panel import DOMAIN as PANEL_DOMAIN, AlarmControlPanelState
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
@@ -147,6 +147,8 @@ class CompanionHub:
         connected = runtime is not None and runtime.coordinator.last_update_success
         guard = (guard_section(runtime.coordinator.data, stale=not connected) if runtime
                  else {**last_guard, "stale": True} if last_guard else None)
+        if runtime and guard:
+            self._add_rooms(guard)
         document = (app.document if app else None) or {}
         setup = document.get("setup") or (app.data if app else None) or {}
         out = {"guard": guard, "app": {
@@ -158,6 +160,17 @@ class CompanionHub:
         if admin:
             out.update({name: document.get(name) for name in ADMIN_SECTIONS})
         return out
+
+    def _add_rooms(self, guard: dict[str, Any]) -> None:
+        """The areas of the devices. A Detect without a device yet keeps the room it came with."""
+        areas = ar.async_get(self._hass)
+        rooms = {}
+        for device in dr.async_entries_for_config_entry(dr.async_get(self._hass), self.entry.entry_id):
+            area = areas.async_get_area(device.area_id) if device.area_id else None
+            rooms.update({node: area.name if area else None for domain, node in device.identifiers if domain == DOMAIN})
+        guard["room"] = rooms.get(guard["id"])
+        for detect in guard["detects"]:
+            detect["room"] = rooms.get(detect["id"], detect["room"])
 
     @callback
     def subscribe(self, connection: websocket_api.ActiveConnection, msg_id: int) -> None:

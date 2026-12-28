@@ -36,6 +36,7 @@
           "mains": true
         },
         "problems": [],
+        "room": null,
         "stale": false,
         "tampered": false
       },

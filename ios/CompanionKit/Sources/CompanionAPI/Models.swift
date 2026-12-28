@@ -52,13 +52,16 @@ public struct Guard: Decodable, Equatable, Sendable {
     public var power: Power
     public var problems: [Problem]
     public var detects: [Detect]
+    /// The area of its device in Home Assistant.
+    public var room: String?
 
-    public init(id: String, name: String, online: Bool = true, stale: Bool = false, lastReport: String? = nil,
+    public init(id: String, name: String, room: String? = nil, online: Bool = true, stale: Bool = false, lastReport: String? = nil,
                 mode: Mode?, phase: Phase?, countdownEnds: Int64? = nil, pinToArm: Bool = false,
                 tampered: Bool = false, power: Power = Power(mains: true, batteryPercent: 100, battery: "ok"),
                 problems: [Problem] = [], detects: [Detect] = []) {
         self.id = id
         self.name = name
+        self.room = room
         self.online = online
         self.stale = stale
         self.lastReport = lastReport
@@ -73,7 +76,7 @@ public struct Guard: Decodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, online, stale, mode, phase, tampered, power, problems, detects
+        case id, name, room, online, stale, mode, phase, tampered, power, problems, detects
         case lastReport = "last_report"
         case countdownEnds = "countdown_ends"
         case pinToArm = "pin_to_arm"

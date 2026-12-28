@@ -139,6 +139,11 @@ class Layout:
         return self.sac_dir / "people.json"
 
     @property
+    def rooms_file(self) -> Path:
+        # The areas of Home Assistant and which one each device is in; written by rooms.
+        return self.sac_dir / "rooms.json"
+
+    @property
     def jobs_file(self) -> Path:
         # The last job of each kind, without its parameters; written by jobs.
         return self.sac_dir / "jobs.json"

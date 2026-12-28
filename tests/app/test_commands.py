@@ -3,6 +3,7 @@ import pytest
 from sac_controller.commands import Commands, NotFound, UnknownCommand
 from sac_controller.controller import InvalidRequest
 from sac_controller.jobs import Jobs
+from tests.app.conftest import ROOT
 
 
 class Fake:
@@ -57,7 +58,7 @@ def fake():
 @pytest.fixture
 def commands(layout, fake):
     return Commands(controller=fake, enrolment=fake, setup=fake, outbox=fake, options=fake, jobs=Jobs(layout),
-                    people=FakePeople(), alarm=FakePeople())
+                    people=FakePeople(), rooms=FakePeople(), alarm=FakePeople())
 
 
 @pytest.mark.parametrize("state,checks,step", [
@@ -72,7 +73,7 @@ def test_setup_step(commands, fake, state, checks, step):
 
 def test_the_state_document(commands):
     state = commands.state()
-    assert set(state) == {"version", "setup", "settings", "job", "people"} and state["job"] is None
+    assert set(state) == {"version", "setup", "settings", "job", "people", "rooms"} and state["job"] is None
 
 
 def test_commands_reach_their_part(commands, fake):
@@ -114,3 +115,8 @@ def test_unknown(commands):
         commands.run("setup/nope", {})
     with pytest.raises(NotFound):
         commands.run("jobs/get", {"id": "j-0"})
+
+
+def test_the_version_is_the_apps():
+    from sac_controller import __version__
+    assert f'version: "{__version__}"' in (ROOT / "app/secure_alarm_companion/config.yaml").read_text().splitlines()

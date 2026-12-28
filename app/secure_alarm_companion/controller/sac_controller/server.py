@@ -23,7 +23,8 @@ from .controller import Controller, InvalidRequest, ProvisionError
 
 INGRESS_PEERS = frozenset({"172.30.32.2"})
 MAX_BODY = 4096
-MAX_LIST = 256 * 1024      # the people of Home Assistant
+MAX_LIST = 256 * 1024      # what the integration sends: Home Assistant's people or areas
+LISTS = ("people/sync", "rooms/sync")
 COMMANDS = "/controller/v2/commands/"
 EVENT_POLL_S = 0.5       # how soon a change is noticed
 EVENT_KEEPALIVE_S = 15.0
@@ -172,7 +173,7 @@ def make_server(controller: Controller, *, host: str, port: int, token_reader: C
         def _command(self, name: str) -> None:
             if not (self._ingress() or self._bearer_ok()):
                 return self._error(HTTPStatus.UNAUTHORIZED, "unauthorized", "Unauthorized")
-            params = self._read_json(MAX_LIST if name == "people/sync" else MAX_BODY)
+            params = self._read_json(MAX_LIST if name in LISTS else MAX_BODY)
             if params is self._INVALID:
                 return None
             # Set by the Supervisor for the page, and by the integration for its clients.

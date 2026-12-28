@@ -11,7 +11,7 @@ from tests.app.conftest import ROOT, UPSTREAM_SERVER
 
 APP = ROOT / "app/secure_alarm_companion"
 PATCHES = ("0001-listen-address", "0004-safe-settings-push", "0005-tunnel-keepalive", "0006-guard-address",
-           "0007-detect-settings")
+           "0007-detect-settings", "0008-guard-room-name")
 HARNESS = Path(__file__).with_name("detect_push_harness.cpp")
 
 

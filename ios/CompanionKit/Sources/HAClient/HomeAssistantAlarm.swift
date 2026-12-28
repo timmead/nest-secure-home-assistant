@@ -236,6 +236,12 @@ extension HomeAssistantAlarm: AlarmManagement {
         return try await manage("options/set", Params(revision: revision, values: values))
     }
 
+    public func rooms() async throws -> Rooms { try await manage("rooms/list", nil as Never?) }
+
+    public func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms {
+        try await manage("rooms/set", ["device": device, "area": area ?? ""])
+    }
+
     public func retryDelivery() async throws {
         _ = try await manage("settings/retry", nil as Never?, as: Delivery.self)
     }

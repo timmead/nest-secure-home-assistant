@@ -60,7 +60,8 @@ class DetectSettings:
         try:
             # The version comes first: the gateway takes the first match of a key. It is a time, so
             # it also rises when the file was lost, and a Detect never sees an older one.
-            write_private_json(path, {"version": max(int(self._clock()), version + 1), **wanted})
+            write_private_json(path, {"version": max(int(self._clock()), version + 1), **wanted},
+                               ensure_ascii=False)  # the gateway does not know escapes
         except OSError as err:
             log.error("cannot save the Detect settings: %s", type(err).__name__)
 

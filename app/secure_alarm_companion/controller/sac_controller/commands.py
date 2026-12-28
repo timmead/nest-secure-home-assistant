@@ -12,6 +12,7 @@ from .controller import InvalidRequest, ProvisionError
 from .guard_options import GuardOptions
 from .jobs import Jobs
 from .people import People
+from .rooms import Rooms
 
 STATE_VERSION = 1
 
@@ -37,9 +38,9 @@ _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or f
 
 class Commands:
     def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions,
-                 people: People, alarm: Alarm):
+                 people: People, rooms: Rooms, alarm: Alarm):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
-        self._options, self._people = options, people
+        self._options, self._people, self._rooms = options, people, rooms
         self.table: dict[str, Command] = {
             "setup/get": Command(self._setup_get),
             "setup/provision": Command(self._provision, {"guard_node_id": str, "fabric_id": str},
@@ -61,6 +62,10 @@ class Commands:
             "people/remove_other": Command(people.remove_other, {"guard_user": str}),
             "people/sync": Command(people.sync, {"people": list, "persons_known": bool, "digest": str},
                                    internal=True),
+            "rooms/list": Command(rooms.list),
+            "rooms/set": Command(rooms.set, {"device": str, "area": str}),
+            "rooms/sync": Command(self._sync_rooms, {"areas": list, "devices": list, "done": list, "digest": str},
+                                  internal=True),
             "alarm/arm": Command(alarm.arm, {"mode": str, "admin": bool}, {"pin": str}, caller=True, internal=True),
             "alarm/disarm": Command(alarm.disarm, {"admin": bool}, {"pin": str}, caller=True, internal=True),
         }
@@ -87,7 +92,8 @@ class Commands:
     def state(self) -> dict:
         """Everything a client shows about setup. Sent whole, so a missed change does no harm."""
         return {"version": STATE_VERSION, "setup": self._setup_state(), "settings": self._outbox.status(),
-                "job": self._jobs.latest(), "people": self._people.state()}
+                "job": self._jobs.latest(), "people": self._people.state(),
+                "rooms": self._rooms.state()}
 
     def _setup_state(self) -> dict:
         snapshot = self._controller.snapshot()
@@ -109,6 +115,11 @@ class Commands:
         saved = self._options.set(revision, values)
         self._outbox.refresh()
         return saved
+
+    def _sync_rooms(self, **what: Any) -> dict:
+        answer = self._rooms.sync(**what)
+        self._outbox.refresh()
+        return answer
 
     def _retry(self) -> dict:
         self._outbox.retry_now()

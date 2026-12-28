@@ -32,7 +32,6 @@ struct OptionsScreen: View {
             ("microphone_enabled", "Guard microphone"), ("home_glass_break_enabled", "Sets off the alarm, Home"),
             ("away_glass_break_enabled", "Sets off the alarm, Away"),
         ], footer: "The Guard hears breaking glass only with its microphone on."),
-        Group(id: "place", title: "Place", options: [("where_id", "The Guard's room")]),
     ]
 
     var body: some View {

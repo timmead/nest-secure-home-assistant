@@ -10,7 +10,7 @@ For Home Assistant with the Secure Alarm Companion integration 0.3.1 or later. W
 | `CompanionKit/Sources/AlarmCore` | What the screens show and do, and the demo alarm |
 | `UITests/` | Walks through the app with the demo alarm, and signs in to a small fake Home Assistant |
 
-Administrators find *People and PINs* and *Alarm options* under *Settings*. Both need version 0.9.0 or later of the Home Assistant app.
+Administrators find *People and PINs*, *Rooms* and *Alarm options* under *Settings*. They need version 0.9.0 or later of the Home Assistant app, and *Rooms* 0.10.0 with integration 0.4.0.
 
 ## Build
 

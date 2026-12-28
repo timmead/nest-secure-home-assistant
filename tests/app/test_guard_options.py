@@ -45,8 +45,8 @@ def test_get(options):
 
 def test_set_sends_only_the_changes(options, api):
     before = options.get()
-    after = options.set(before["revision"], {"exit_allowance_sec": 30, "where_id": 4})
-    assert api.puts == [{"exit_allowance_sec": 30, "where_id": 4}]
+    after = options.set(before["revision"], {"exit_allowance_sec": 30, "prealarm_home_sec": 15})
+    assert api.puts == [{"exit_allowance_sec": 30, "prealarm_home_sec": 15}]
     assert after["values"]["exit_allowance_sec"] == 30 and after["revision"] != before["revision"]
 
 
@@ -69,7 +69,7 @@ def test_other_saved_things_do_not_change_the_revision(options, api):
     ({"exit_allowance_sec": True}, "exit_allowance_sec"),
     ({"prealarm_home_sec": 10}, "prealarm_home_sec"),
     ({"microphone_enabled": 1}, "microphone_enabled"),
-    ({"where_id": None}, "where_id"), ({"where_id": 17}, "where_id"),
+    ({"exit_allowance_sec": None}, "exit_allowance_sec"),
     ({"guard_label": "x"}, "values"),
     ({"microphone_enabled": False, "home_glass_break_enabled": True}, "home_glass_break_enabled"),
 ])
@@ -90,8 +90,7 @@ def test_not_before_setup_and_not_without_the_api(options, api):
 def test_the_choices_are_upstreams():
     api = load_upstream("owner-service/wyse_guard_api.py", "wyse_guard_api")
     assert mod.EXIT_S == api.VALID_EXIT_DELAYS_SEC and mod.ENTRY_S == api.VALID_PREALARM_DELAYS_SEC
-    assert mod.ROOMS == api.PREDEFINED_WHERES
-    assert set(api.DEFAULT_GUARD_OPTIONS) - set(FIELDS) == {"guard_room", "guard_label"}
+    assert set(api.DEFAULT_GUARD_OPTIONS) - set(FIELDS) == {"where_id", "guard_room", "guard_label"}
     for name, value in api.DEFAULT_GUARD_OPTIONS.items():
         if name in FIELDS and value is not None:
             assert mod._allowed(name, value), name

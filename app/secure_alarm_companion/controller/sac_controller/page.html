@@ -118,6 +118,12 @@
   <div id="peopleothers"></div>
   <span id="peopleresult" class="note"></span>
 </div>
+<div id="rooms" class="panel" role="group" aria-labelledby="roomstitle" hidden>
+  <strong id="roomstitle">Rooms</strong>
+  <span class="note">These are Home Assistant's areas, so a change here or on the device's page there is the same. The Guard and the Detects can only say the names Nest recorded; a similar one is used if there is one. To choose it yourself, add a Nest name, such as "Den", to the area's aliases in Home Assistant.</span>
+  <div id="roomlist"></div>
+  <span id="roomresult" class="note"></span>
+</div>
 <div id="delivery" class="panel" role="group" aria-labelledby="deliverytitle" hidden>
   <strong id="deliverytitle">Settings on the Guard</strong>
   <span class="note">Changes reach the Guard by themselves. "On the Guard" means that the Guard confirmed it.</span>
@@ -184,7 +190,7 @@ function render(s) {
   const was = enrolled;
   enrolled = s.state === "ENROLLED";
   showLocks();
-  if (enrolled && !was) { pollLocks(); loadPeople(); }
+  if (enrolled && !was) { pollLocks(); loadPeople(); loadRooms(); }
 }
 async function load() {
   try {
@@ -332,7 +338,7 @@ const OPTION_LABELS = { exit_allowance_sec: "Arming countdown", prealarm_home_se
   away_motion_enabled: "Motion sets off the alarm, Away", pet_rejection_enabled: "Reduced motion sensitivity (pets)",
   bypass_feature_enabled: "Quiet Open", microphone_enabled: "Guard microphone",
   home_glass_break_enabled: "Breaking glass sets off the alarm, Home",
-  away_glass_break_enabled: "Breaking glass sets off the alarm, Away", where_id: "The Guard's room" };
+  away_glass_break_enabled: "Breaking glass sets off the alarm, Away" };
 let optionData = null;       // as last loaded or saved
 let optionInputs = new Map();
 const optionValue = (name) => {
@@ -580,6 +586,51 @@ $("personsave").addEventListener("click", savePerson);
 $("personview").addEventListener("click", viewPin);
 $("personsuggest").addEventListener("click", suggestPin);
 $("personclose").addEventListener("click", closePerson);
+// The areas of Home Assistant, and which one each device is in.
+let roomsShown = "";
+function roomNote(device, areas) {
+  if (device.pending) return "Waiting for Home Assistant.";
+  const area = areas.find((a) => a.id === device.area);
+  if (!area) return "";
+  if (!area.spoken) return "No Nest name fits, so this name is not spoken.";
+  return area.spoken === area.name ? "" : `Spoken as "${area.spoken}".`;
+}
+function renderRooms(data) {
+  $("rooms").hidden = false;
+  const shown = JSON.stringify(data);
+  if (shown === roomsShown) return;  // a list that is replaced loses the focus
+  roomsShown = shown;
+  if (!data.known) {
+    $("roomlist").replaceChildren(element("div", { textContent: "Waiting for the areas from Home Assistant. This needs version 0.4.0 of the integration." }));
+    return;
+  }
+  $("roomlist").replaceChildren(...data.devices.map((d) => {
+    const row = element("div", {}), label = element("label", {}), select = element("select", {});
+    select.replaceChildren(element("option", { value: "", textContent: "No area" }),
+      ...data.areas.map((a) => element("option", { value: a.id, textContent: a.name })));
+    select.value = d.area || "";
+    select.addEventListener("change", () => setRoom(d.id, select.value));
+    label.append(`${d.name} `, select);
+    row.append(label, " ", element("span", { className: "note", textContent: roomNote(d, data.areas) }));
+    return row;
+  }));
+}
+async function setRoom(device, area) {
+  try {
+    renderRooms(await command("rooms/set", { device, area }));
+    $("roomresult").textContent = "";
+  } catch (err) {
+    $("roomresult").textContent = err.message;
+    roomsShown = "";  // shows again what is saved
+    loadRooms();
+  }
+}
+async function loadRooms() {
+  if (!enrolled) { $("rooms").hidden = true; return; }
+  try {
+    renderRooms(await command("rooms/list"));
+  } catch (err) { /* the next one may work */ }
+}
 let enrolled = false;
 let lockData = null;     // the last status; null until there is one, or if the app has no lock link
 let lockSaving = false;
@@ -723,6 +774,7 @@ setInterval(pollLocks, 5000);
 delivery(); setInterval(delivery, 5000);
 loadOptions(); setInterval(loadOptions, 5000);
 setInterval(loadPeople, 5000);
+setInterval(loadRooms, 5000);
 load(); setInterval(load, 5000);
 </script>
 </body>

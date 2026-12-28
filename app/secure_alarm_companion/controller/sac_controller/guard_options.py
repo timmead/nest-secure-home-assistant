@@ -16,11 +16,6 @@ from .guard_api import GuardApi, GuardApiError
 
 EXIT_S = (0, 10, 15, 30, 45, 60, 120, 180, 300)
 ENTRY_S = (0, 15, 30, 45, 60, 120, 180, 300)
-ROOMS = {
-    0: "Entryway", 1: "Basement", 2: "Hallway", 3: "Den", 4: "Attic", 5: "Master Bedroom", 6: "Downstairs",
-    7: "Garage", 8: "Kids Room", 9: "Bathroom", 10: "Kitchen", 11: "Family Room", 12: "Living Room",
-    13: "Bedroom", 14: "Office", 15: "Upstairs", 16: "Dining Room", 22: "Shed",
-}
 _SWITCH: dict[str, Any] = {"type": "boolean"}
 FIELDS: dict[str, dict] = {
     "exit_allowance_sec": {"type": "choice", "choices": list(EXIT_S)},
@@ -35,8 +30,6 @@ FIELDS: dict[str, dict] = {
     "microphone_enabled": _SWITCH,
     "home_glass_break_enabled": {"type": "boolean", "requires": "microphone_enabled"},
     "away_glass_break_enabled": {"type": "boolean", "requires": "microphone_enabled"},
-    "where_id": {"type": "choice", "choices": list(ROOMS),
-                 "labels": {str(k): v for k, v in ROOMS.items()}},
 }
 
 

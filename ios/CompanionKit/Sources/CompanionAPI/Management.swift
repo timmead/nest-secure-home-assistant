@@ -213,6 +213,45 @@ public struct Options: Decodable, Equatable, Sendable {
     }
 }
 
+/// The areas of Home Assistant, and the one each device is in.
+public struct Rooms: Decodable, Equatable, Sendable {
+    public struct Area: Decodable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        /// What the Guard and the Detects say for it. Nil: nothing.
+        public var spoken: String?
+        public init(id: String, name: String, spoken: String? = nil) {
+            self.id = id
+            self.name = name
+            self.spoken = spoken
+        }
+    }
+
+    public struct Device: Decodable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        /// The ID of an area.
+        public var area: String?
+        public init(id: String, name: String, area: String? = nil) {
+            self.id = id
+            self.name = name
+            self.area = area
+        }
+    }
+
+    /// False until the integration has sent the first list.
+    public var known: Bool
+    public var areas: [Area]
+    /// The Guard first.
+    public var devices: [Device]
+
+    public init(known: Bool = true, areas: [Area], devices: [Device]) {
+        self.known = known
+        self.areas = areas
+        self.devices = devices
+    }
+}
+
 /// How far saved changes have got on their way to the Guard. `Settings` in the contract.
 public struct Delivery: Decodable, Equatable, Sendable {
     public enum State: String, ContractEnum { case pending, sending, refused, delivered, unknown }
@@ -272,6 +311,9 @@ public protocol AlarmManagement: Sendable {
     func remove(_ other: People.Other) async throws -> People
     func options() async throws -> Options
     func setOptions(_ values: [String: OptionValue], revision: String) async throws -> Options
+    func rooms() async throws -> Rooms
+    /// Changes the area of the device in Home Assistant itself. Nil takes it out of any.
+    func setArea(_ area: Rooms.Area.ID?, of device: Rooms.Device.ID) async throws -> Rooms
     /// Send again what the Guard refused or has not confirmed.
     func retryDelivery() async throws
 }

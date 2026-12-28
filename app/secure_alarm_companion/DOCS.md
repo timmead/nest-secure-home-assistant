@@ -55,6 +55,17 @@ The app keeps the Guard's settings the same as the saved ones. You never need to
 
 The options are on the app's page under *Guard options*. Breaking glass can only be sensed while the Guard's microphone is on.
 
+### Rooms
+
+The room of the Guard and of each Detect is the area of its device in Home Assistant. You can set it on the device's page there, on the app's page under *Rooms*, or in the iOS app. Add or rename areas in Home Assistant, under *Settings*, *Areas*.
+
+The Guard and the Detects can only say the names Nest recorded: Attic, Basement, Bathroom, Bedroom, Den, Dining Room, Downstairs, Entryway, Family Room, Garage, Guest House, Guest Room, Hallway, Kids Room, Kitchen, Living Room, Master Bedroom, Office, Shed and Upstairs. For any other area, the app looks for one in this order:
+
+1. A Nest name among the area's aliases. Add one to decide for yourself.
+2. A similar name from the app's list, such as *Lounge* for "Living Room", also with a number, an owner or another word in front: *Bedroom 2*, *Ann's Bedroom* and *Blue Bedroom* are "Bedroom".
+
+If nothing fits, the name is sent as text and is not spoken.
+
 The app's page lists every user and every group of settings under *Settings on the Guard*. "On the Guard" means that the Guard confirmed it. Until the Guard confirms a removal, the page says that the PIN may still work. If a PIN change is refused, or is not confirmed within 15 minutes, Home Assistant shows a repair issue.
 
 A setting the Guard refuses is tried again only when it changes or when you press *Try again now*. *Send everything again* is for when the Guard's settings seem wrong although the page says that all of them arrived. After an update from 0.5.3 or older, everything is sent once, because the app does not know what the Guard has.

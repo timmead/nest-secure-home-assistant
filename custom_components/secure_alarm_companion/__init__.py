@@ -15,6 +15,7 @@ from .companion import async_get_hub
 from .const import CONF_CONTROLLER_PORT, CONF_SERVICE_USER, CONF_TOKEN, DOMAIN, LOGGER
 from .coordinator import AppStateCoordinator, SacCoordinator
 from .people import PeopleSync
+from .rooms import RoomSync
 from .service_user import ServiceUser, async_delete_on_removal, drop_entry_lock
 from .sign_in import SignInView
 from .websocket import async_register_commands
@@ -66,6 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SacConfigEntry) -> bool:
     if app_state is not None:
         app_state.async_start_stream()
         PeopleSync(hass, entry, client, app_state).async_start()
+        RoomSync(hass, entry, client, coordinator, app_state).async_start()
     async_get_hub(hass).attach(entry)
 
     async def _ensure_quietly() -> None:

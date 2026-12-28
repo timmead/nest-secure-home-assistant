@@ -35,9 +35,17 @@ targets:
         NSBonjourServices: [_home-assistant._tcp]
         NSLocalNetworkUsageDescription: Finds Home Assistant on your network and talks to it.
         NSCameraUsageDescription: Reads the Entry Key from the back of a Detect. No picture is kept.
+        NFCReaderUsageDescription: Reads a Tag, so that it can turn off the alarm.
+        # What a Tag calls itself. TagReader has it too.
+        com.apple.developer.nfc.readersession.iso7816.select-identifiers: [FF4E657374417574680002]
         NSFaceIDUsageDescription: Checks that it is you before it disarms the alarm or shows a PIN.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    entitlements:
+      path: build/SecureAlarmCompanion.entitlements
+      properties:
+        # Needs a paid membership of Apple's developer programme.
+        com.apple.developer.nfc.readersession.formats: [TAG]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.timmead.SecureAlarmCompanion

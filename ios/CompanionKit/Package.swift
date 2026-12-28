@@ -23,11 +23,11 @@ let package = Package(
         // Home Assistant's sign-in and websocket.
         .target(name: "HAClient", dependencies: ["CompanionAPI"] + crypto),
         // What the alarm screen shows and does, and a demo to show it with.
-        .target(name: "AlarmCore", dependencies: ["CompanionAPI"]),
+        .target(name: "AlarmCore", dependencies: ["CompanionAPI"] + crypto),
         // Runs the client against a real Home Assistant: tests/ios.
         .executableTarget(name: "companion-probe", dependencies: ["CompanionAPI", "HAClient", "AlarmCore"]),
         .testTarget(name: "CompanionAPITests", dependencies: ["CompanionAPI"]),
         .testTarget(name: "HAClientTests", dependencies: ["HAClient"]),
-        .testTarget(name: "AlarmCoreTests", dependencies: ["AlarmCore"]),
+        .testTarget(name: "AlarmCoreTests", dependencies: ["AlarmCore"] + crypto),
     ]
 )

@@ -61,6 +61,9 @@ struct SettingsScreen: View {
                             }
                         } message: { Text("The alarm itself does not change.") }
                 }
+                #if DEBUG
+                Section { NavigationLink { TagTestScreen() } label: { Text(verbatim: "Tag test") } }
+                #endif
                 Section {
                     LabeledContent("Version") { Text(verbatim: version) }
                 } footer: {

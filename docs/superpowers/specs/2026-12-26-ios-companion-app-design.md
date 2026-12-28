@@ -67,6 +67,8 @@ Rules that follow:
 - Third-party guides show the original Nest app scanning the Tag's QR code, naming it, then holding it to the Guard. One forum user reports entering a 6-digit key instead of scanning. So a code on the label was enough for *Nest's servers*. The likely explanation is that they looked up the public key, which we cannot do. **[UNVERIFIED]**
 - A Tag gives its public key to any reader that asks; upstream's Android, iOS and USB readers all get it without a password. The Guard's reader could therefore do the same. Whether its firmware can report the key of an unknown Tag is **[UNVERIFIED]**.
 
+**Read from a real Tag on 2026-12-28 (T1):** its QR code is OpenWeave's list of fields: vendor, product, revision, date, serial number and device ID (`1V:…$P:…$R:…$D:…$S:…$E:…$`). There is no public key and no pairing code. The printed text is the serial number alone. So the label can name a Tag, but it cannot replace NFC unless the Guard accepts an ID without a key (T3).
+
 To keep the alternatives open, the contract treats Tag enrolment as one job with a named method. Only `nfc` exists at first. A new method is added as a capability, without a breaking change.
 
 **The Guard cannot be the main source of truth today.** The gateway sees live state from the Guard (arm state, alarms, sensors, the facts it reports about its Detects), but it does not subscribe to the settings traits. It only writes them. Section 6 has the working model; spike I9 tests how much can be read back.

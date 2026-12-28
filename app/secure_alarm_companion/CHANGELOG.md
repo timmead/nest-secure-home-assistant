@@ -1,9 +1,19 @@
 # Changelog
 
+## 0.11.0
+
+- **The app's page is now an app of its own.** It opens on the alarm: what the Guard is doing, its sensors, and buttons for *Off*, *Home* and *Away*. *People and PINs*, *Rooms*, *Alarm options* and *Locks* each have a screen under *Settings*, as in the iOS app.
+- **Setup is one step at a time.** A step that is done disappears, and the next one is shown.
+- The colours and symbols follow the Guard: a light ring that is blue when armed, green while arming, yellow when it is time to disarm and red in an alarm. During a countdown the ring runs down.
+- *Alarm options* are saved as soon as you change them.
+- *Settings on the Guard* is gone. If a change does not reach the Guard, the screen it belongs to says so and lets you try again. *Send the settings again* is under *Support*.
+- The devices are called *Guard* and *Detect*, without the maker's name.
+- The page has a dark mode, and works at the width of a phone.
+
 ## 0.10.0
 
 - **The Guard's room is now its area in Home Assistant,** and the same goes for each Detect. Set it on the device's page in Home Assistant, on the app's page under *Rooms*, or in the iOS app: it is the same setting everywhere. This needs integration 0.4.0. *The Guard's room* is gone from *Guard options*.
-- The Guard and the Detects can only say the room names Nest recorded. An area with a similar name gets the one that fits: *Entry* is spoken as "Entryway" and *Ensuite* as "Bathroom". To choose it yourself, add a Nest name, such as *Den*, to the area's aliases in Home Assistant. An area with no fitting name, such as *Laundry*, is sent as text and is not spoken. That last part is not yet tested with a real Guard.
+- The Guard and the Detects can only say certain room names. An area with a similar name gets the one that fits: *Entry* is spoken as "Entryway" and *Ensuite* as "Bathroom". To choose it yourself, add one of those names, such as *Den*, to the area's aliases in Home Assistant. An area with no fitting name, such as *Laundry*, is sent as text and is not spoken. That last part is not yet tested with a real Guard.
 - If you had already chosen the Guard's room, it becomes the Guard's area once, if there is an area of that name and the Guard has none yet.
 - Fixed: a room name with letters such as "é" or with a quotation mark would have reached a Detect garbled.
 - Fixed: the page showed version 0.8.0 since that version.

@@ -90,7 +90,7 @@ def provisioner(controller):
             return None
 
     return Commands(controller=controller, enrolment=Rest(), setup=Rest(), jobs=NoJobs(), outbox=Rest(),
-                    options=Rest(), people=mock.Mock(), rooms=mock.Mock(), alarm=mock.Mock())
+                    options=Rest(), people=mock.Mock(), rooms=mock.Mock(), alarm=mock.Mock(), home=mock.Mock())
 
 
 PROVISION = "/controller/v2/commands/setup/provision"
@@ -319,7 +319,7 @@ def test_page_has_enrol_form(serve):
     assert 'id="enrol"' in body and 'id="guardcode"' in body and 'autocomplete="off"' in body
     # Safari offers saved logins for anything that looks like a login form, whatever
     # autocomplete says: no form element, no password field, no masked text.
-    enrol = body[body.index('id="enrol"'):body.index("</div>", body.index('id="enrol"'))]
+    enrol = body[body.index('id="enrol"'):body.index('id="setup"')]
     assert body.count("<form") == 1 and '<form id="provision"' in body  # only the IDs form
     assert 'type="password"' not in body and "text-security" not in body
     assert 'type="button"' in enrol
@@ -327,15 +327,15 @@ def test_page_has_enrol_form(serve):
 
 def test_page_has_setup_panel_without_login_signals(serve):
     _, _, body = call(serve(ingress=True) + "/")
-    panel = body[body.index('id="setup"'):body.index("</div>", body.index('id="setup"'))]
+    panel = body[body.index('id="setup"'):body.index('id="ready"')]
     assert 'id="ownername"' in panel and 'id="ownerpin"' in panel and 'inputmode="numeric"' in panel
     assert "<form" not in panel and 'type="password"' not in body and "text-security" not in body
 
 
 def test_page_setup_checklist(serve):
     _, _, body = call(serve(ingress=True) + "/")
-    assert "not needed if an owner exists" in body
-    assert "Then test the Master Passcode at the Guard's keypad." in body
+    assert "Not needed if there is an owner already" in body
+    assert "Now test the Master Passcode at the Guard's keypad." in body
     assert "Guard left setup mode" in body and "All settings accepted" in body
 
 

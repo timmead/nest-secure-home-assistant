@@ -10,6 +10,7 @@ from typing import Any, Callable, NamedTuple, Optional
 from .alarm import Alarm
 from .controller import InvalidRequest, ProvisionError
 from .guard_options import GuardOptions
+from .home import Home
 from .jobs import Jobs
 from .people import People
 from .rooms import Rooms
@@ -30,7 +31,7 @@ class Command(NamedTuple):
     params: dict[str, type] = {}
     optional: dict[str, type] = {}
     caller: bool = False    # also gets the ID of the Home Assistant user who asks
-    internal: bool = False  # for the integration itself; clients cannot call it
+    internal: bool = False  # for the page or the integration itself; the integration's clients cannot call it
 
 
 _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or false", list: "a list"}
@@ -38,7 +39,7 @@ _TYPE_NAMES = {str: "text", dict: "an object", int: "a number", bool: "true or f
 
 class Commands:
     def __init__(self, *, controller, enrolment, setup, jobs: Jobs, outbox, options: GuardOptions,
-                 people: People, rooms: Rooms, alarm: Alarm):
+                 people: People, rooms: Rooms, alarm: Alarm, home: Home):
         self._controller, self._setup, self._jobs, self._outbox = controller, setup, jobs, outbox
         self._options, self._people, self._rooms = options, people, rooms
         self.table: dict[str, Command] = {
@@ -66,6 +67,7 @@ class Commands:
             "rooms/set": Command(rooms.set, {"device": str, "area": str}),
             "rooms/sync": Command(self._sync_rooms, {"areas": list, "devices": list, "done": list, "digest": str},
                                   internal=True),
+            "alarm/get": Command(home.get, internal=True),
             "alarm/arm": Command(alarm.arm, {"mode": str, "admin": bool}, {"pin": str}, caller=True, internal=True),
             "alarm/disarm": Command(alarm.disarm, {"admin": bool}, {"pin": str}, caller=True, internal=True),
         }

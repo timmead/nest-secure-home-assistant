@@ -128,7 +128,7 @@ def test_the_commands_are_the_same_everywhere():
     class Anything:
         def __getattr__(self, name):
             return None
-    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "alarm")}
+    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "alarm", "home")}
     table = {name: c for name, c in Commands(**parts).table.items() if not c.internal}
     assert set(table) == set(FORWARDED)
     for name, command in table.items():

@@ -235,7 +235,7 @@ async def test_a_room(hass, entry, web):
                 await asyncio.sleep(0.05)
         assert answer["spoken"] == "Bathroom"
         await client.until(rooms='Ensuite, ["Entryway"]')
-        guard = next(d for d in dr.async_entries_for_config_entry(devices, entry.entry_id) if d.name == "Nest Guard")
+        guard = next(d for d in dr.async_entries_for_config_entry(devices, entry.entry_id) if d.name == "Guard")
         assert guard.area_id == "ensuite"
         assert (await ask("room 1 laundry"))["spoken"] == "none"
         await client.until(rooms='Ensuite, ["Laundry"]')

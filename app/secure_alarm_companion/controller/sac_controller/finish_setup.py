@@ -177,4 +177,4 @@ class FinishSetup:
                         if g["reason"] != AFTER_PASSCODES) or "Nothing was sent"
         core_left = not groups or any(g["name"] == CORE for g in left)
         return ("failed" if core_left else "partial",
-                f"{why}. The app keeps trying; see Settings on the Guard")
+                f"{why}. The app keeps trying")

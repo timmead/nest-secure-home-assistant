@@ -39,7 +39,7 @@ def async_rooms(hass: HomeAssistant, entry: ConfigEntry, status: dict[str, Any] 
     devices = []
     for node, kind in ((guard, "guard"), *((n, "detect") for n in sorted(detects))):
         if device := async_device(hass, entry, node):
-            devices.append({"id": node, "name": device.name_by_user or device.name or "Nest device", "kind": kind,
+            devices.append({"id": node, "name": device.name_by_user or device.name or kind.capitalize(), "kind": kind,
                             "area": device.area_id if device.area_id in known else None})
     out = {"areas": [{"id": a.id, "name": a.name, "aliases": sorted(a.aliases)} for a in areas],
            "devices": devices}

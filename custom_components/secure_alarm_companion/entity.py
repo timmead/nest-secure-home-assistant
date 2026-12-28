@@ -11,8 +11,9 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, MANUFACTURER
+from .const import DOMAIN
 from .coordinator import SacCoordinator
+from .mapping import plain
 
 
 def guard_node_id(status: dict[str, Any] | None) -> str | None:
@@ -53,9 +54,9 @@ class GuardEntity(SacEntity):
         self._attr_unique_id = f"{self._node_id}_{key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._node_id)},
-            manufacturer=MANUFACTURER,
-            model=dev.get("model_label") or "Nest Guard",
-            name=dev.get("guard_label") or "Nest Guard",
+            manufacturer=None,
+            model=plain(dev.get("model_label")) or "Guard",
+            name=plain(dev.get("guard_label")) or "Guard",
             serial_number=dev.get("serial_number"),
             sw_version=dev.get("sw_version"),
         )
@@ -77,9 +78,9 @@ class DetectEntity(SacEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._node_id)},
             via_device=(DOMAIN, coordinator.data["device"]["node_id"]),
-            manufacturer=MANUFACTURER,
-            model="Nest Detect",
-            name=detect.get("fixture_label") or detect.get("where_label") or "Nest Detect",
+            manufacturer=None,
+            model="Detect",
+            name=plain(detect.get("fixture_label")) or detect.get("where_label") or "Detect",
             serial_number=detect.get("serial_number"),
             sw_version=detect.get("sw_version"),
             suggested_area=detect.get("where_label") or None,

@@ -44,7 +44,7 @@ def test_inline_script_parses(tmp_path):
     "Not found in Home Assistant",
     "Listening for unlocks",
     "Anyone with a working lock code can disarm the alarm.",
-    "form[hidden], .panel[hidden] { display: none; }",  # their own display would show them
+    "[hidden] { display: none !important; }",  # their own display would show them
     "#locklist .note { display: block; }",  # below the lock's name, not beside it
 ])
 def test_the_page_has_the_lock_panel(text):
@@ -57,18 +57,26 @@ const assert = require("assert");
 class El {
   constructor() {
     Object.assign(this, { children: [], listeners: {}, textContent: "", value: "", className: "",
-                          checked: false, disabled: false, hidden: false });
+                          checked: false, disabled: false, hidden: false,
+                          attributes: {}, properties: {}, style: { setProperty: (k, v) => { this.properties[k] = v; } } });
   }
   replaceChildren(...c) { this.children = c; }
   append(...c) { this.children.push(...c); }
   addEventListener(name, f) { this.listeners[name] = f; }
   querySelector() { return this.button ||= new El(); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   set innerHTML(x) { throw new Error("innerHTML"); }
 }
 const elements = {};
-const document = { activeElement: null, createElement: () => new El(),
+const document = { activeElement: null, createElement: () => new El(), createElementNS: () => new El(),
                    getElementById: (id) => elements[id] ||= new El() };
-const window = {};
+const listeners = {};
+const window = { addEventListener: (name, f) => { listeners[name] = f; } };
+let hash = "";
+const location = { get hash() { return hash; },
+                   set hash(to) { hash = to.startsWith("#") ? to : `#${to}`; listeners.hashchange?.(); } };
 const intervals = [];
 const setInterval = (f, ms) => intervals.push([f, ms]);
 const timers = new Map();
@@ -89,7 +97,7 @@ const reply = (status, body) =>
 const lock = (device_id, name, more = {}) =>
   ({ device_id, name, area: null, supported: true, linked: false, found: true, ...more });
 const server = {
-  job: null, answers: {}, commands: [], down: false,
+  job: null, setup: {}, answers: {}, commands: [], down: false,
   state: "ENROLLED", route: 200, get: null, post: null, hold: null, posts: [], gets: 0,
   locks: {
     listening: true, reason: null, phone: null, phones: ["mobile_app_tims_i_phone"], job: null,
@@ -107,7 +115,7 @@ const fetch = async (url, options = {}) => {
     const name = url.slice(23);
     const params = JSON.parse(options.body);
     if (name === "setup/get") {
-      return reply(200, { result: { setup: { state: server.state, problems: [], version: "1", checklist: {} },
+      return reply(200, { result: { setup: { state: server.state, problems: [], version: "1", checklist: {}, ...server.setup },
                                     job: server.job } });
     }
     server.commands.push([name, params]);
@@ -430,43 +438,199 @@ def test_page_copy_matches_the_spec():
 
 
 PANELS = """
-const lines = (id) => elements[id].children.map((li) => li.textContent);
+const rowTexts = (id) => elements[id].children.map((li) => li.textContent);
+const all = (e) => [e.textContent, ...e.children.flatMap(all)].filter(Boolean);
+const said = (id) => elements[id].hidden ? null : all(elements[id]).join(" | ");
 const calls = (prefix) => server.commands.filter(([name]) => name.startsWith(prefix) && !name.endsWith("/get"));
 """
 
 
-def test_the_settings_panel(tmp_path):
+def test_what_has_not_arrived_is_shown_only_where_it_matters(tmp_path):
     in_stub_browser(tmp_path, PANELS + """
-const group = (name, state, reason = null, detail = "") => ({ name, state, reason, detail });
+const group = (name, state, reason = null) => ({ name, state, reason, detail: "Guard answered x" });
+const screens = ["peopleconcern", "roomsconcern", "optionsconcern"];
+const see = async (groups, pins = {}) => {
+  server.answers["settings/get"] = { state: "pending", groups, users: [], detects: [], pins };
+  await delivery();
+  return screens.map(said);
+};
 run(async () => {
   server.answers["settings/get"] = { state: "inactive", groups: [], users: [], detects: [], pins: null };
   await delivery();
-  assert.strictEqual(elements.delivery.hidden, true);
-  const pending = { state: "pending", pins: {},
-    users: [],
-    groups: [group("passcodes", "delivered"), group("motion", "pending", "armed"), group("chimes", "sending"),
-             group("location", "refused", null, "Guard answered x"), group("detects", "pending"),
-             group("new_one", "pending", "retrying", "No answer")],
-    detects: [["Den Door", "delivered", null], ["Hall Window", "pending", "detect_offline"],
-              ["Attic", "pending", null], ["Porch", "refused", null]]
-      .map(([name, state, reason]) => ({ id: name, name, state, reason })) };
-  server.answers["settings/get"] = server.answers["settings/retry"] = server.answers["settings/resend"] = pending;
-  await delivery();
-  assert.strictEqual(elements.delivery.hidden, false);
-  assert.deepStrictEqual(lines("deliverygroups"), ["PINs and keys: on the Guard",
-    "Guard motion sensing: waiting until the alarm is off", "Chimes: sending",
-    "Rooms and names: the Guard refused it (Guard answered x)", "List of Detects: about to be sent",
-    "new_one: will try again (No answer)"]);
-  assert.deepStrictEqual(lines("deliverydetects"), ["Den Door: has its settings",
-    "Hall Window: waiting for it to connect", "Attic: gets its settings when it next wakes",
-    "Porch: refused its settings"]);
-  elements.deliveryretry.listeners.click(); await settle();
+  assert.strictEqual(elements.resendrow.hidden, true);
+  assert.deepStrictEqual(screens.map(said), [null, null, null]);
+  // on its way, or of no concern to anyone
+  assert.deepStrictEqual(await see([group("passcodes", "delivered"), group("motion", "sending"),
+    group("location", "pending", "retrying"), group("chimes", "refused"), group("detects", "pending")]), [null, null, null]);
+  assert.strictEqual(elements.resendrow.hidden, false);
+  assert.deepStrictEqual(await see([group("passcodes", "pending", "guard_offline"), group("location", "refused"),
+    group("motion", "pending", "armed")]), [
+    "The Guard is offline. Changes to PINs reach it when it is back.",
+    "The Guard did not accept the last change. | Try again", "Changes reach the Guard once the alarm is off."]);
+  assert.match((await see([], { overdue: true }))[0], /^The Guard has not confirmed the last change.*Try again$/);
+  assert.match((await see([], { refused: true, overdue: true }))[0], /^The Guard did not accept .*Old PINs may still work/);
+
+  server.answers["settings/retry"] = server.answers["settings/resend"] = server.answers["settings/get"];
+  elements.peopleconcern.children[2].listeners.click(); await settle();
   elements.deliveryresend.listeners.click(); await settle();
   assert.deepStrictEqual(calls("settings/"), [["settings/retry", {}], ["settings/resend", {}]]);
-  assert.strictEqual(text("deliveryerror"), "");
+  assert.strictEqual(text("deliveryresult"), "The settings are being sent again.");
   server.down = true;
-  elements.deliveryretry.listeners.click(); await settle();
-  assert.strictEqual(text("deliveryerror"), "Could not reach the app. Try again.");
+  elements.deliveryresend.listeners.click(); await settle();
+  assert.strictEqual(text("deliveryresult"), "Could not reach the app. Try again.");
+});
+""")
+
+
+def test_nothing_lists_the_groups_of_settings():
+    page = page_text()
+    assert "Settings on the Guard" not in page and "deliverygroups" not in page
+
+
+HOME = """
+const detect = (id, more = {}) => ({ id, name: "Detect " + id, room: null, placement: "door", online: true, open: false,
+                                     last_motion: null, tampered: false, battery: "ok", ...more });
+const alarm = (more = {}) => ({ id: "g", name: "Guard", online: true, stale: false, mode: "disarmed", phase: "disarmed",
+  countdown_ends: null, pin_to_arm: false, tampered: false, power: { mains: true, battery_pct: 90, battery: "ok" },
+  problems: [], detects: [], ...more });
+const see = async (more) => {
+  server.answers["alarm/get"] = { server_time: Date.now(), guard: more && alarm(more) };
+  await loadHome();
+  return [elements.dial.className, text("headline"), text("detail")];
+};
+const enabled = () => ["disarmed", "home", "away"].filter((m) => !elements[`mode-${m}`].disabled);
+const press = async (id) => { elements[id].listeners.click(); await settle(); await settle(); };
+const key = async (k) => { elements.pinkeys.children[KEYS.indexOf(k)].listeners.click(); await settle(); await settle(); };
+"""
+
+
+def test_the_home_screen(tmp_path):
+    in_stub_browser(tmp_path, PANELS + HOME + """
+run(async () => {
+  assert.deepStrictEqual(await see(null), ["dial old", "Waiting", "for the Guard to connect"]);
+  assert.deepStrictEqual(enabled(), []);
+  assert.deepStrictEqual(await see({}), ["dial disarmed", "Off", "Disarmed"]);
+  assert.deepStrictEqual(enabled(), ["home", "away"]);
+  assert.strictEqual((await see({ detects: [detect("a")] }))[2], "Everything is closed");
+  assert.strictEqual((await see({ detects: [detect("a", { open: true })] }))[2], "1 open");
+  assert.deepStrictEqual(await see({ mode: "home", phase: "armed" }), ["dial armed", "Home", "Armed"]);
+  assert.deepStrictEqual(enabled(), ["disarmed", "away"]);
+
+  // the ring starts whole and runs down with the time that is left
+  const ends = Date.now() + 60000;
+  assert.deepStrictEqual(await see({ mode: "away", phase: "arming", countdown_ends: ends }),
+    ["dial arming", "Arming", "Leave within 60 s"]);
+  assert(parseFloat(elements.dial.properties["--left"]) > 99);
+  countdown.whole = 120000; renderDial();
+  assert(Math.abs(parseFloat(elements.dial.properties["--left"]) - 50) < 1);
+  assert.deepStrictEqual(await see({ mode: "away", phase: "entry_delay" }),
+    ["dial entry_delay", "Disarm now", "The alarm is about to sound"]);
+  assert.strictEqual(elements.dial.properties["--left"], "100.0%");
+  assert.strictEqual(elements["mode-disarmed"].className, "urgent");
+  assert.deepStrictEqual(enabled(), ["disarmed"]);  // arming again could end the entry delay
+  assert.deepStrictEqual(await see({ mode: "away", phase: "alarm" }), ["dial alarm", "Alarm", "The siren is sounding"]);
+
+  // the worst sensors first; problems on their own
+  await see({ tampered: true, power: { mains: false }, problems: [{ label: "Mains power disconnected" }, { label: "Odd" }],
+    detects: [detect("a"), detect("b", { open: true, room: "Den" }), detect("c", { online: false }), detect("d", { battery: "low" })] });
+  assert.deepStrictEqual(elements.sensors.children.map((r) => all(r).join(" ")),
+    ["Detect c Offline", "Detect b Den Open", "Detect d Battery low Closed", "Detect a Closed"]);
+  assert.strictEqual(said("attention"), "The Guard has been tampered with | The Guard is running on its battery | Odd");
+
+  // the last known state is not shown as the present one, and nothing can be sent
+  assert.strictEqual((await see({ online: false, mode: "away", phase: "armed" }))[0], "dial old");
+  assert.strictEqual(text("oldreason"), "The Guard is offline. This is its last known state.");
+  assert.deepStrictEqual(enabled(), []);
+  await see({ mode: "away", phase: "armed" });
+  server.down = true; await loadHome();
+  assert.deepStrictEqual([elements.dial.className, text("headline"), elements.oldstate.hidden], ["dial old", "Away", false]);
+  assert.deepStrictEqual(enabled(), []);
+});
+""")
+
+
+def test_arming_and_disarming_on_the_page(tmp_path):
+    in_stub_browser(tmp_path, PANELS + HOME + """
+const PIN = { error: { code: "pin_required", message: "Enter a PIN" } };
+run(async () => {
+  await see({});
+  server.answers["alarm/arm"] = { ok: true, outcome: "OK", detail: null };
+  await press("mode-away"); await press("mode-home");
+  assert.deepStrictEqual(calls("alarm/"), [["alarm/arm", { admin: true, mode: "AWAY_AND_GUARDING" }],
+                                           ["alarm/arm", { admin: true, mode: "HOME_AND_GUARDING" }]]);
+  assert.strictEqual(text("notice"), "");
+  // a PIN is asked for only if one is needed, and does not stay on the page
+  await see({ mode: "away", phase: "armed" });
+  server.answers["alarm/disarm"] = ({ pin }) => pin ? { ok: false, outcome: "INVALID_PIN", detail: null } : PIN;
+  await press("mode-disarmed");
+  assert.strictEqual(elements.pinask.open, true);
+  for (const k of "123") await key(k);
+  await key("✓");
+  assert.strictEqual(elements.pinask.open, true);  // too short
+  await key("4");
+  assert.strictEqual(text("pindots"), "••••");
+  await key("✓");
+  assert.deepStrictEqual([elements.pinask.open, text("pindots"), text("notice")], [false, "", "That PIN is not right."]);
+  assert.deepStrictEqual(calls("alarm/disarm").at(-1), ["alarm/disarm", { admin: true, pin: "1234" }]);
+  const sent = calls("alarm/disarm").length;
+  await press("mode-disarmed"); await key("7"); await key("✕");
+  assert.deepStrictEqual([elements.pinask.open, text("pindots")], [true, ""]);  // first it clears
+  await key("✕");
+  assert.strictEqual(calls("alarm/disarm").length, sent + 1);  // only the first question
+  assert.strictEqual(text("notice"), "");
+  // a refusal is certain; no answer is not
+  server.answers["alarm/disarm"] = { ok: false, outcome: "FAILED", detail: "guard_not_connected" };
+  await press("mode-disarmed");
+  assert.strictEqual(text("notice"), "The Guard is offline.");
+  const unsure = "The Guard has not confirmed that it is disarmed. It may still do so.";
+  server.answers["alarm/disarm"] = { ok: false, outcome: "FAILED", detail: "timeout" };
+  await press("mode-disarmed");
+  assert.strictEqual(text("notice"), unsure);
+  server.down = true;
+  await press("mode-disarmed");
+  assert.strictEqual(text("notice"), unsure);
+});
+""")
+
+
+def test_one_screen_at_a_time(tmp_path):
+    in_stub_browser(tmp_path, PANELS + """
+const at = () => Object.keys(SCREENS).filter((name) => !elements[`view-${name}`].hidden).join();
+const steps = () => ["provision", "enrol", "setup", "ready"].filter((id) => !elements[id].hidden).join();
+const go = (to) => { location.hash = to; return at(); };
+run(async () => {
+  assert.strictEqual(at(), "home");
+  assert.deepStrictEqual(["/settings", "/rooms", "/support", "/nowhere", "/setup", "/person"].map(go),
+    ["settings", "rooms", "support", "home", "home", "people"]);
+  assert.strictEqual(text("backto"), "Settings");
+  // before the setup is over there is only the setup, one step at a time
+  for (const [state, step, shown] of [["UNPROVISIONED", "provision", "provision"], ["PROVISIONED", "enrol", "enrol"],
+                                      ["ENROLLED", "finish", "setup"]]) {
+    server.state = state; server.setup = { step };
+    await load();
+    assert.deepStrictEqual([at(), steps()], ["setup", shown]);
+    assert.deepStrictEqual(["/home", "/people", "/settings"].map(go), ["setup", "setup", "settings"]);
+    assert.strictEqual(elements.alarmnav.hidden, true);
+    go("/home");
+  }
+  assert.strictEqual(text("stepname"), "Step 3 of 3");
+  // the owner is saved before the rest has reached the Guard
+  const job = (state) => ({ id: "j", kind: "finish_setup", state, error: null, steps: [] });
+  server.setup = { step: "done" }; server.job = job("running");
+  await load();
+  assert.deepStrictEqual([at(), steps(), elements.setupskip.hidden], ["setup", "setup", true]);
+  server.job = job("failed"); await load();
+  assert.deepStrictEqual([steps(), elements.setupskip.hidden], ["setup", false]);
+  server.job = job("succeeded"); await load();
+  assert.deepStrictEqual([at(), steps()], ["setup", "ready"]);
+  elements.readydone.listeners.click();
+  assert.strictEqual(at(), "home");
+  await load();
+  assert.strictEqual(at(), "home");
+  // a fault has no step; its reason is above every screen
+  server.state = "FAULT"; server.setup = { step: null, problems: ["The address changed"] }; await load();
+  assert.strictEqual(at(), "support");
+  assert.strictEqual(said("problems"), "The address changed");
 });
 """)
 
@@ -477,7 +641,8 @@ const pin = (more = {}) => ({ state: "active", enabled: true, guard_owner: false
 const who = (id, name, more = {}) => ({ id, name, owner: false, admin: false, active: true, disarm: "no",
                                         can_sign_in: true, revision: "r-" + id, pin: null, ...more });
 const press = async (id) => { (elements[id].onclick || elements[id].listeners.click)(); await settle(); };
-const row = (i) => elements.peoplelist.children[i].children;
+const row = (i) => all(elements.peoplelist.children[i]);
+const open = (i) => elements.peoplelist.children[i].listeners.click();
 """
 
 
@@ -493,22 +658,24 @@ run(async () => {
   server.answers["people/list"] = list;
   await loadPeople();
   assert.strictEqual(elements.people.hidden, false);
-  assert.strictEqual(row(0)[0], "Tina (owner): PIN works; may disarm from Home Assistant ");
-  assert.strictEqual(row(1)[0], "<b>Jo</b>: the old PIN may still work; may not disarm from Home Assistant; deactivated in Home Assistant; "
-    + "Mon, Tue 09:00 to 00:00, until 2027-02-01 ");
-  assert.strictEqual(row(2)[0], "Sam: no PIN; may not disarm from Home Assistant ");
-  assert.strictEqual(row(3)[0], "Cat: no PIN ");
-  assert.match(elements.peoplelist.children[4].textContent, /^Old: removed, but the PIN may still work/);
+  assert.deepStrictEqual(row(0), ["Tina", "Owner"]);
+  assert.deepStrictEqual(row(1), ["<b>Jo</b>", "PIN is off · May not disarm in Home Assistant", "The old PIN may still work"]);
+  assert.deepStrictEqual(row(2), ["Sam", "No PIN · May not disarm in Home Assistant"]);
+  assert.deepStrictEqual(row(3), ["Cat", "No PIN"]);
+  assert.deepStrictEqual(row(4), ["Old", "Removed, but the PIN may still work on the Guard"]);
+  assert.strictEqual(personNotes({ ...list.people[1], active: true }),
+    "PIN Mon, Tue 09:00 to 00:00, until 2027-02-01 · May not disarm in Home Assistant");
   const before = elements.peoplelist.children;
   await loadPeople();
   assert.strictEqual(elements.peoplelist.children, before);  // unchanged rows keep the focus
 
   // the owner cannot be limited or removed
-  row(0)[1].listeners.click();
-  assert(elements.personlimits.hidden && elements.personclear.hidden && !elements.personview.hidden);
+  open(0);
+  assert(elements.personlimits.hidden && elements.personclear.hidden && !elements.personpinrow.hidden);
+  assert.deepStrictEqual([location.hash, text("title"), elements["view-person"].hidden], ["#/person", "Tina", false]);
 
   // an existing schedule comes back as it was
-  row(1)[1].listeners.click();
+  open(1);
   assert(!elements.personlimits.hidden && !elements.personschedule.hidden);
   elements.personend.value = "18:30";
   let sent;
@@ -517,38 +684,39 @@ run(async () => {
   assert.deepStrictEqual(sent, { id: "jo", revision: "r-jo", values: { enabled: true, schedule:
     { days: [1, 2], start_min: 540, end_min: 1110, start_date: null, end_date: "2027-02-01" } } });
   assert(elements.personedit.hidden);
+  assert.strictEqual(location.hash, "#/people");
 
   // view, and hide again
   server.answers["people/view_pin"] = { pin: "1234" };
-  row(1)[1].listeners.click();
+  open(1);
   await press("personview");
   assert.strictEqual(text("personshown"), "1234");
-  row(2)[1].listeners.click();
+  open(2);
   assert.strictEqual(text("personshown"), "");
 
   // a new PIN; a refusal keeps what was typed
-  assert(elements.personview.hidden && elements.personclear.hidden);
+  assert(elements.personpinrow.hidden && elements.personclear.hidden);
   server.answers["people/suggest_pin"] = { pin: "482915" };
   await press("personsuggest");
   server.answers["people/set"] = { error: { code: "pin_not_unique", message: "Choose another one." } };
   await press("personsave");
-  assert.strictEqual(text("peopleresult"), "Choose another one.");
+  assert.strictEqual(text("personresult"), "Choose another one.");
   assert.strictEqual(elements.personpin.value, "482915");
   await press("personclose");
   assert.strictEqual(elements.personpin.value, "");
 
   // the right to disarm alone, for somebody without a PIN; nobody signs in as Cat
-  row(2)[1].listeners.click();
+  open(2);
   assert.strictEqual(elements.persondisarm.value, "no");
   elements.persondisarm.value = "pin";
   server.answers["people/set"] = (params) => { sent = params; return list; };
   await press("personsave");
   assert.deepStrictEqual(sent, { id: "sam", revision: "r-sam", values: { disarm: "pin" } });
-  row(3)[1].listeners.click();
+  open(3);
   assert.strictEqual(elements.personright.hidden, true);
 
   // removing takes two presses
-  row(1)[1].listeners.click();
+  open(1);
   server.answers["people/clear"] = list;
   await press("personclear");
   assert.deepStrictEqual(calls("people/clear"), []);
@@ -612,12 +780,12 @@ run(async () => {
   elements.setupbutton.listeners.click(); await settle();
   assert.strictEqual(elements.ownerpin.value, "");
   assert.strictEqual(elements.setupbutton.disabled, true);
-  assert.deepStrictEqual(lines("setupsteps"),
-    ["send: running", "This was already running, so what you just entered was not used."]);
+  assert.deepStrictEqual(rowTexts("setupsteps"),
+    ["Send the settings to the Guard …", "This was already running, so what you just entered was not used."]);
   server.job = { ...running, id: "j-2", state: "failed", steps: [{ name: "send", state: "failed", detail: "" }],
                  error: { code: "interrupted", message: "The app restarted" } };
   await load();
-  assert.deepStrictEqual(lines("setupsteps"), ["send: failed", "The app restarted"]);
+  assert.deepStrictEqual(rowTexts("setupsteps"), ["Send the settings to the Guard ✗", "The app restarted"]);
   assert.strictEqual(elements.setupbutton.disabled, false);
 });
 """)
@@ -640,28 +808,29 @@ run(async () => {
   server.answers["options/get"] = options("r1", {});
   await loadOptions();
   assert.strictEqual(elements.options.hidden, false);
-  assert.deepStrictEqual(input("exit_allowance_sec").children.map((o) => o.textContent), ["none", "30 seconds", "1 min"]);
+  assert.deepStrictEqual(input("exit_allowance_sec").children.map((o) => o.textContent), ["None", "30 seconds", "1 min"]);
   assert.strictEqual(input("prealarm_home_sec").value, "");
-  await saveOptions();
-  assert.strictEqual(text("optionresult"), "Nothing was changed.");
-  // switching the microphone off takes the glass sensing with it
-  input("microphone_enabled").checked = false; input("microphone_enabled").listeners.change();
-  assert.strictEqual(input("home_glass_break_enabled").disabled, true);
-  // a refresh leaves an edit alone
-  server.answers["options/get"] = options("r2", { exit_allowance_sec: 30 });
-  await loadOptions();
-  assert.strictEqual(input("microphone_enabled").checked, false);
-  server.answers["options/set"] = { error: { code: "conflict", message: "Changed in the meantime" } };
-  await saveOptions();
+  assert.strictEqual(optionInputs.has("from_a_newer_app"), false);
+  // each change is saved at once; switching the microphone off takes the glass sensing with it
+  const change = async (name, set) => { Object.assign(input(name), set); input(name).listeners.change(); await settle(); };
+  server.answers["options/set"] = ({ values }) => options("r2", values);
+  await change("microphone_enabled", { checked: false });
   assert.deepStrictEqual(calls("options/"), [["options/set", { revision: "r1",
     values: { microphone_enabled: false, home_glass_break_enabled: false } }]]);
+  assert.deepStrictEqual([input("home_glass_break_enabled").disabled, input("exit_allowance_sec").disabled], [true, false]);
+  // changed elsewhere: shows what is saved
+  server.answers["options/set"] = { error: { code: "conflict", message: "Changed in the meantime" } };
+  server.answers["options/get"] = options("r3", { exit_allowance_sec: 30 });
+  await change("exit_allowance_sec", { value: "0" });
   assert.strictEqual(text("optionresult"), "Changed in the meantime");
-  assert.strictEqual(input("exit_allowance_sec").value, "30");  // now shows what is saved
-  input("prealarm_home_sec").value = "15";
-  server.answers["options/set"] = ({ values }) => options("r3", { exit_allowance_sec: 30, ...values });
-  await saveOptions();
-  assert.strictEqual(input("prealarm_home_sec").value, "15");
-  assert.strictEqual(elements.optionsave.disabled, false);
+  assert.strictEqual(input("exit_allowance_sec").value, "30");
+  // refused: shows the old value again
+  server.answers["options/set"] = { error: { code: "invalid", message: "No" } };
+  await change("exit_allowance_sec", { value: "0" });
+  assert.deepStrictEqual([text("optionresult"), input("exit_allowance_sec").value], ["No", "30"]);
+  server.answers["options/set"] = ({ values }) => options("r4", values);
+  await change("prealarm_home_sec", { value: "15" });
+  assert.deepStrictEqual([text("optionresult"), input("prealarm_home_sec").value], ["", "15"]);
 });
 """)
 
@@ -672,8 +841,8 @@ const areas = [{ id: "ens", name: "Ensuite", spoken: "Bathroom" }, { id: "hall",
                { id: "util", name: "<b>Utility</b>", spoken: null }];
 const device = (id, area, pending = false) => ({ id, name: "Device " + id, kind: "detect", area, pending });
 const list = (...devices) => ({ known: true, areas, devices });
-const choice = (i) => elements.roomlist.children[i].children[0].children[1];
-const says = (i) => elements.roomlist.children[i].children[2].textContent;
+const choice = (i) => elements.roomlist.children[i].children[1];
+const says = (i) => all(elements.roomlist.children[i].children[0])[1] || "";
 run(async () => {
   server.answers["rooms/list"] = { known: false, areas: [], devices: [] };
   await loadRooms();
@@ -682,7 +851,7 @@ run(async () => {
   await loadRooms();
   assert.strictEqual(elements.rooms.hidden, false);
   assert.deepStrictEqual([0, 1, 2, 3].map(says),
-    ['Spoken as "Bathroom".', "", "No Nest name fits, so this name is not spoken.", ""]);
+    ['Spoken as "Bathroom"', "", "Not spoken", ""]);
   assert.deepStrictEqual([0, 3].map((i) => choice(i).value), ["ens", ""]);
   assert.deepStrictEqual(choice(0).children.map((o) => o.textContent), ["No area", "Ensuite", "Hallway", "<b>Utility</b>"]);
   const before = elements.roomlist.children;
@@ -695,7 +864,7 @@ run(async () => {
   choice(0).listeners.change();
   await settle();
   assert.deepStrictEqual(sent, { device: "a", area: "hall" });
-  assert.strictEqual(says(0), "Waiting for Home Assistant.");
+  assert.strictEqual(says(0), "Waiting for Home Assistant");
 
   // a refusal shows what is saved
   server.answers["rooms/set"] = { error: { code: "not_found", message: "There is no such area" } };

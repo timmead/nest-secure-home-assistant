@@ -74,6 +74,6 @@ async def test_guard_device_info_is_restored(hass):
     devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, GUARD)},
                                 name="Door Sensor", model="Nest Detect")
     devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, GUARD)},
-                                name="Nest Guard", model="Nest Guard")
+                                name="Guard", model="Guard")
     (dev,) = dr.async_entries_for_config_entry(devices, entry.entry_id)
-    assert (dev.name, dev.model) == ("Nest Guard", "Nest Guard")
+    assert (dev.name, dev.model) == ("Guard", "Guard")

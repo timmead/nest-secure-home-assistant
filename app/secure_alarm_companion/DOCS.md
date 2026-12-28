@@ -27,6 +27,10 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
 - `ENROLLED`: the Guard has connected.
 - `FAULT`: something is wrong; the reason is shown on the app's page.
 
+Once the Guard is set up, the page opens on the alarm. *Support*, under the settings symbol at the top right, shows this state, the addresses and the version.
+
+Arming and disarming on the page follow the same rules as a dashboard: *Off* asks for a PIN if you may only disarm with one.
+
 ## Setting up the Guard
 
 1. **Wi-Fi and IDs, over Bluetooth, from a Mac or Linux computer near the Guard.** From a clone of this repository (with `scripts/fetch-upstream.sh` run once):
@@ -37,9 +41,9 @@ The app listens on ports 11095 to 11097, TCP and UDP, on the LAN. Never forward 
    ```
 
    It asks for your Wi-Fi name and password and the Guard's Entry Key before it connects, and prints `NSR_GUARD_NODE_ID` and `NSR_FABRIC_ID` at the end. If the scan does not find the Guard, add `--scan-seconds 30`. A Guard that says "there was a problem setting up Wi-Fi" at the end may still have joined: check your router's device list.
-2. **IDs.** Enter both IDs on the app's page and press *Provision*. The app saves them once.
-3. **Enrol.** When the page shows `PROVISIONED`, enter the Guard's IP address (from your router) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include its contents in a bug report; they never contain the Entry Key.
-4. **Finish setup.** When the page shows `ENROLLED`, enter the owner's name and a Master Passcode (4 to 8 digits) under *Finish setup* and press it. The app saves the Guard's settings with Home Assistant's time zone, copies the Guard's keypad secret, creates the owner, and waits for the settings to reach the Guard. The Guard then stops asking for the Nest app, and the Master Passcode works at its keypad. Test it at the Guard's keypad afterwards.
+2. **IDs.** Enter both IDs on the app's page and press *Continue*. The app saves them once.
+3. **Enrol.** In the next step, enter the Guard's IP address (from your router) and the Entry Key, and press *Enrol*. It can take two minutes. If it fails, open *Details* and include its contents in a bug report; they never contain the Entry Key.
+4. **Finish setup.** In the last step, enter the owner's name and a Master Passcode (4 to 8 digits) and press *Finish setup*. The app saves the Guard's settings with Home Assistant's time zone, copies the Guard's keypad secret, creates the owner, and waits for the settings to reach the Guard. The Guard then stops asking for its original app, and the Master Passcode works at its keypad. Test it at the Guard's keypad afterwards.
 
    If the step gives up, because the Guard is not connected, is armed or refused something, the reason is shown and the app keeps trying by itself.
 
@@ -53,22 +57,22 @@ The app keeps the Guard's settings the same as the saved ones. You never need to
 - **Other settings** wait until the alarm is off.
 - **Nothing** is sent during the arming countdown, an entry delay or an alarm, or while the Guard is not connected. It goes out afterwards.
 
-The options are on the app's page under *Guard options*. Breaking glass can only be sensed while the Guard's microphone is on.
+The options are on the app's page under *Settings*, *Alarm options*. Each change is saved at once. Breaking glass can only be sensed while the Guard's microphone is on.
 
 ### Rooms
 
-The room of the Guard and of each Detect is the area of its device in Home Assistant. You can set it on the device's page there, on the app's page under *Rooms*, or in the iOS app. Add or rename areas in Home Assistant, under *Settings*, *Areas*.
+The room of the Guard and of each Detect is the area of its device in Home Assistant. You can set it on the device's page there, on the app's page under *Settings*, *Rooms*, or in the iOS app. Add or rename areas in Home Assistant, under *Settings*, *Areas*.
 
-The Guard and the Detects can only say the names Nest recorded: Attic, Basement, Bathroom, Bedroom, Den, Dining Room, Downstairs, Entryway, Family Room, Garage, Guest House, Guest Room, Hallway, Kids Room, Kitchen, Living Room, Master Bedroom, Office, Shed and Upstairs. For any other area, the app looks for one in this order:
+The Guard and the Detects can only say the names that were recorded for them: Attic, Basement, Bathroom, Bedroom, Den, Dining Room, Downstairs, Entryway, Family Room, Garage, Guest House, Guest Room, Hallway, Kids Room, Kitchen, Living Room, Master Bedroom, Office, Shed and Upstairs. For any other area, the app looks for one in this order:
 
-1. A Nest name among the area's aliases. Add one to decide for yourself.
+1. One of these names among the area's aliases. Add one to decide for yourself.
 2. A similar name from the app's list, such as *Lounge* for "Living Room", also with a number, an owner or another word in front: *Bedroom 2*, *Ann's Bedroom* and *Blue Bedroom* are "Bedroom".
 
 If nothing fits, the name is sent as text and is not spoken.
 
-The app's page lists every user and every group of settings under *Settings on the Guard*. "On the Guard" means that the Guard confirmed it. Until the Guard confirms a removal, the page says that the PIN may still work. If a PIN change is refused, or is not confirmed within 15 minutes, Home Assistant shows a repair issue.
+The app's page says so only when something needs attention, on the screen it is about. Until the Guard confirms a removal or a change, *People and PINs* says that the old PIN may still work. If a PIN change is refused, or is not confirmed within 15 minutes, Home Assistant shows a repair issue.
 
-A setting the Guard refuses is tried again only when it changes or when you press *Try again now*. *Send everything again* is for when the Guard's settings seem wrong although the page says that all of them arrived. After an update from 0.5.3 or older, everything is sent once, because the app does not know what the Guard has.
+A setting the Guard refuses is tried again only when it changes or when you press *Try again* there. *Send the settings again*, under *Support*, is for when the Guard's settings seem wrong although the page reports no problem. After an update from 0.5.3 or older, everything is sent once, because the app does not know what the Guard has.
 
 The Guard's built-in Google Assistant setting is never sent: Assistant cannot work without Google's servers, and sending it made the Guard restart its connection.
 
@@ -76,7 +80,7 @@ The Guard's built-in Google Assistant setting is never sent: Assistant cannot wo
 
 **This is new in 0.5.0. Test it with your own lock and Guard before you rely on it:** arm the Guard, unlock with a code, and check at the Guard that the alarm is off.
 
-Unlocking a door with a keypad code can disarm the Guard, whether it is armed Home or Away. On the app page, once the Guard is enrolled, tick the lock under *Locks that disarm the Guard*. No lock is ticked at first. Only locks connected through Home Assistant's Z-Wave JS integration work for now; other locks are listed but cannot be ticked.
+Unlocking a door with a keypad code can disarm the Guard, whether it is armed Home or Away. On the app page, once the Guard is enrolled, tick the lock under *Settings*, *Locks*. No lock is ticked at first. Only locks connected through Home Assistant's Z-Wave JS integration work for now; other locks are listed but cannot be ticked.
 
 - **What does not disarm:** unlocking from inside, with a key or from Home Assistant.
 - **Who can disarm:** anyone with a working code for a ticked lock can disarm the alarm. They do not need a Guard passcode, and the lockout after wrong passcodes does not stop them.
@@ -115,7 +119,7 @@ If you unlock with a code while an arm from Home Assistant is still waiting to b
 
 ## The Guard's logs
 
-The Guard uploads its own log files to the app from time to time. The gateway keeps them under `owner-service-v2/state/bdx/` in the app's data. The app page's *Diagnostics* section downloads the newest 20 as a zip. They come from the Guard itself and may include your network details, so look before sharing them.
+The Guard uploads its own log files to the app from time to time. The gateway keeps them under `owner-service-v2/state/bdx/` in the app's data. *Support* on the app page downloads the newest 20 as a zip. They come from the Guard itself and may include your network details, so look before sharing them.
 
 ## Wrong passcodes
 

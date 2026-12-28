@@ -59,7 +59,7 @@ struct SettingsScreen: View {
                 Section {
                     LabeledContent("Version") { Text(verbatim: version) }
                 } footer: {
-                    Text("Works with Nest Secure hardware. Not affiliated with or endorsed by Google.")
+                    Text("An independent app. Not affiliated with or endorsed by Google.")
                 }
             }
             .navigationTitle("Settings")

@@ -18,9 +18,13 @@ struct SignInScreen: View {
             List {
                 Section {
                     VStack(spacing: 12) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 56))
+                        Image(systemName: "shield.fill")
+                            .font(.system(size: 40))
                             .foregroundStyle(.tint)
+                            .frame(width: 112, height: 112)
+                            .background(Theme.surface(radius: 56), in: .circle)
+                            .overlay { LightRing(color: Theme.armed, left: 1, pulses: false) }
+                            .shadow(color: Theme.armed.opacity(0.4), radius: 10)
                             .accessibilityHidden(true)
                         Text("Your alarm, through your own Home Assistant")
                             .font(.title2.bold())

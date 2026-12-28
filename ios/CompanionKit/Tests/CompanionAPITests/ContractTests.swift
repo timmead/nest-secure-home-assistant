@@ -78,7 +78,7 @@ private let notReadYet = ["Job", "StartedJob", "SetupAndJob"]
 
 @Test func roomsAreReadCompletely() throws {
     let rooms: Rooms = try example("rooms.json")
-    #expect(rooms.known && rooms.devices.map(\.name) == ["Nest Guard", "Door Sensor"])
+    #expect(rooms.known && rooms.devices.map(\.name) == ["Guard", "Door Sensor"])
     #expect(rooms.devices.map(\.area) == [nil, "entryway"])
     #expect(rooms.areas.map(\.spoken) == ["Bathroom", "Entryway", nil])
 }

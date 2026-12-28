@@ -6,7 +6,6 @@ import logging
 
 DOMAIN = "secure_alarm_companion"
 TITLE = "Secure Alarm Companion"
-MANUFACTURER = "Nest"  # descriptive only: identifies the supported hardware (spec naming rule)
 LOGGER = logging.getLogger(__package__)
 
 CONF_TOKEN = "token"

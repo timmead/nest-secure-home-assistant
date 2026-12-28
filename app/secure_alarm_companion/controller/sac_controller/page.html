@@ -5,154 +5,383 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Secure Alarm Companion</title>
 <style>
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; max-width: 640px; }
-  h1 { font-size: 20px; margin: 0 0 16px; }
-  .state { display: inline-block; padding: 2px 10px; border-radius: 12px; font-weight: 600; background: #e5e7eb; }
-  .FAULT { background: #fee2e2; color: #991b1b; } .ENROLLED { background: #dcfce7; color: #166534; }
-  .problems li { color: #991b1b; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
-  dt { color: #6b7280; } dd { margin: 0; font-family: ui-monospace, monospace; }
-  form, .panel { margin-top: 24px; display: grid; gap: 8px; max-width: 360px; }
-  input { font: inherit; padding: 6px 8px; } button { font: inherit; padding: 6px 12px; width: max-content; }
-  .note { color: #6b7280; font-size: 13px; }
-  pre { background: #f3f4f6; padding: 8px; overflow-x: auto; font-size: 12px; }
-  .code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
-  form[hidden], .panel[hidden] { display: none; }
+  :root {
+    color-scheme: light dark;
+    /* The Guard: a pale disc, a rim of light, round keys and warm white digits. */
+    --ground: light-dark(#eceeef, #14171a); --card: light-dark(#fbfcfc, #20252a); --raised: light-dark(#e1e4e6, #333b41);
+    --ink: light-dark(#22292d, #f1f3f4); --soft: light-dark(#58636a, #a9b4bb); --line: light-dark(#dfe3e5, #343c42);
+    --accent: light-dark(#00748f, #45c3e0); --disc: light-dark(#ffffff, #343c42); --rim: light-dark(#e1e4e5, #20262b);
+    --unlit: light-dark(#d0d5d8, #434c53);
+    --cyan: #18a8cc; --mint: light-dark(#3fc48a, #7fe3b2); --amber: #f7b500; --red: #f0404e;
+    --key: #48535a; --digit: #ffeed6; --alarm: #cf1f2e;
+    --warn: light-dark(#955100, #ffbf5e); --bad: light-dark(#c01823, #ff8f88);
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  body { font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: var(--ground); color: var(--ink); }
+  [hidden] { display: none !important; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--soft); margin: 24px 16px 6px; }
+  p { margin: 0; }
+  header { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+           min-height: 56px; padding: 0 12px; background: var(--ground); }
+  header a { color: var(--accent); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 10px; }
+  #gear { justify-self: end; }
+  main { max-width: 640px; margin: 0 auto; padding: 4px 16px 40px; }
+  main.wide { max-width: 940px; }
+  .icon { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .card { background: var(--card); border-radius: 16px; overflow: hidden; }
+  .card > :not([hidden]) ~ * { border-top: 1px solid var(--line); }
+  .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 9px 16px; text-align: start;
+         color: inherit; text-decoration: none; font: inherit; background: none; border: 0 solid var(--line); border-radius: 0; }
+  .row > .grow, .grow { flex: 1; }
+  .row .sub { display: block; font-size: 14px; color: var(--soft); }
+  .row .warn { display: block; font-size: 14px; color: var(--warn); }
+  .chevron::after { content: ""; flex: none; width: 8px; height: 8px; border: solid var(--soft); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+  .note { color: var(--soft); font-size: 14px; }
+  .foot { margin: 8px 16px 0; }
+  .error { color: var(--bad); font-size: 14px; }
+  .error:not(:empty) { margin: 10px 16px 0; display: block; }
+  button, .button { font: inherit; font-weight: 600; min-height: 44px; padding: 8px 18px; border: 0; border-radius: 22px;
+           background: var(--raised); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+  button.main { background: var(--accent); color: light-dark(#fff, #06222a); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .row:focus-visible { outline-offset: -3px; }
+  input, select { font: inherit; color: inherit; }
+  input:not([type=checkbox]), select { min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--ground); max-width: 100%; }
+  .row select { border-color: transparent; background: transparent; color: var(--soft); max-width: 60%; padding-inline-end: 4px; }
+  .row label { white-space: nowrap; } .row input.code { width: 8.4em; } input::placeholder { letter-spacing: 0; font-family: system-ui, sans-serif; } .row button { flex: none; }
+  .row select option { color: var(--ink); background: var(--card); }
+  input[type=checkbox] { appearance: none; flex: none; width: 50px; height: 30px; margin: 0; border-radius: 15px; background: var(--raised);
+          position: relative; transition: background .15s; cursor: pointer; }
+  input[type=checkbox]::before { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform .15s; }
+  input[type=checkbox]:checked { background: var(--accent); } input[type=checkbox]:checked::before { transform: translateX(20px); }
+  input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+  .banner { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 16px; border-radius: 16px; background: var(--card); border-inline-start: 0; }
+  .banner .icon { color: var(--warn); }
+  .code { font-family: ui-monospace, monospace; letter-spacing: .1em; }
+  #guardcode { text-transform: uppercase; }
+  pre { background: var(--ground); padding: 10px; overflow-x: auto; font-size: 12px; border-radius: 10px; }
+
+  /* Home: the Guard seen from above. Its light ring says what it is doing. */
+  .dial { position: relative; width: min(74vw, 272px); aspect-ratio: 1; margin: 12px auto 28px; border-radius: 50%; display: grid; place-content: center;
+          justify-items: center; gap: 4px; padding: 36px; text-align: center; --light: var(--unlit); --left: 100%;
+          background: radial-gradient(circle at 50% 42%, var(--disc) 35%, var(--rim) 100%); box-shadow: 0 10px 30px #0002; }
+  .dial::before, .dial::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; }
+  .dial::before { border: 7px solid var(--unlit); opacity: .55; }
+  .dial::after { background: conic-gradient(var(--light) var(--left), transparent 0);
+          -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); mask: radial-gradient(closest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); }
+  .dial .icon { width: 46px; height: 46px; stroke-width: 1.4; }
+  .dial strong { font-size: 27px; font-weight: 600; line-height: 1.15; }
+  .dial.armed { --light: var(--cyan); } .dial.arming { --light: var(--mint); } .dial.entry_delay { --light: var(--amber); }
+  .dial.alarm { --light: var(--red); } .dial.old { color: var(--soft); }
+  .dial.armed .icon { color: var(--accent); } .dial.alarm .icon, .dial.alarm strong { color: var(--bad); }
+  .dial.armed, .dial.arming, .dial.entry_delay, .dial.alarm { box-shadow: 0 10px 30px #0002, 0 0 26px color-mix(in srgb, var(--light) 45%, transparent); }
+  .dial.alarm::after { animation: pulse .7s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: .3; } }
+  .modes { display: flex; justify-content: center; gap: 26px; margin-bottom: 20px; }
+  .modes button { flex-direction: column; gap: 8px; padding: 0; background: none; border-radius: 12px; font-size: 14px; }
+  .modes button > span { width: 72px; height: 72px; border-radius: 50%; display: grid; place-content: center; background: radial-gradient(circle at 50% 35%, var(--disc), var(--rim));
+          box-shadow: 0 2px 5px #0003, inset 0 1px 0 light-dark(#fff, #fff1); }
+  .modes button .icon { width: 30px; height: 30px; }
+  .modes button[aria-pressed=true] { color: var(--accent); opacity: 1; }
+  .modes button[aria-pressed=true] > span { box-shadow: 0 2px 5px #0003, 0 0 0 2.5px var(--cyan); }
+  .modes button.urgent { opacity: 1; color: var(--bad); } .modes button.urgent > span { background: var(--alarm); color: #fff; }
+  .modes button.busy { opacity: 1; } .modes button.busy .icon { animation: breathe .6s ease-in-out infinite alternate; }
+  @keyframes breathe { to { opacity: .25; } }
+  .state { font-size: 14px; font-weight: 600; color: var(--soft); } .state.warn { color: var(--warn); } .state.bad { color: var(--bad); }
+  #problems { list-style: none; margin: 0 0 16px; padding: 0; } #problems:empty { display: none; }
+  @media (min-width: 800px) { .columns { display: grid; grid-template-columns: 340px 1fr; gap: 32px; align-items: start; } }
+
+  /* Setup: one step at a time. */
+  .steps { display: flex; gap: 6px; margin: 8px 0 20px; } .steps span { flex: 1; height: 5px; border-radius: 3px; background: var(--raised); }
+  .steps span.on { background: var(--accent); }
+  .step { display: grid; gap: 14px; background: var(--card); border-radius: 16px; padding: 22px 20px; }
+  .step strong { font-size: 22px; line-height: 1.2; } .step button { justify-self: start; }
+  .step ul, .step ol { margin: 0; padding-inline-start: 20px; } #setupchecklist { list-style: none; padding: 0; }
+  .field { display: grid; gap: 5px; } .field input { width: 100%; }
+  #enrolresult:empty, #result:empty, #setupsteps:empty { display: none; }
+  #persondays { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+  #persondays label { display: grid; justify-items: center; gap: 4px; font-size: 13px; }
+  #persondays input { width: 38px; height: 38px; border-radius: 50%; }
+  #persondays input::before { inset: 11px 13px 14px; width: 12px; height: 7px; border-radius: 0; background: none; box-shadow: none; transform: rotate(-45deg); }
+  #persondays input:checked::before { border: solid light-dark(#fff, #06222a); border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
+  dl { margin: 0; } dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 16px; } dl > div + div { border-top: 1px solid var(--line); }
+  dd { margin: 0; color: var(--soft); text-align: end; overflow-wrap: anywhere; }
+  #locklist > div { padding: 11px 16px; } #locklist > div + div { border-top: 1px solid var(--line); }
+  #locklist label { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 12px; }
   #locklist .note { display: block; }
-  #optionlist label, #personedit label, #peoplelist div, #peopleothers div { display: block; margin: 4px 0; }
+  #lockstatus:empty, #lockjob:empty, #locklast:empty, #locknone:empty { display: none; }
+  dialog { border: 0; border-radius: 20px; padding: 22px; width: min(340px, 90vw); background: var(--card); color: var(--ink); } dialog::backdrop { background: #0008; }
+  dialog { text-align: center; }
+  #pindots { min-height: 34px; margin: 14px 0; font-size: 26px; letter-spacing: .3em; padding-inline-start: .3em; }
+  #pindots:empty::before { content: "–"; color: var(--soft); }
+  .keys { display: grid; grid-template-columns: repeat(3, 64px); gap: 14px 22px; justify-content: center; }
+  .keys button { width: 64px; height: 64px; padding: 0; border-radius: 50%; background: var(--key); color: var(--digit); font-size: 25px; font-weight: 500; box-shadow: 0 2px 4px #0005; }
+  .keys button.mark { color: #5fd3ee; } .keys button:active { filter: brightness(1.25); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<h1>Secure Alarm Companion</h1>
-<p>State: <span id="state" class="state">…</span></p>
-<ul id="problems" class="problems"></ul>
-<dl>
-  <dt>Guard node ID</dt><dd id="node">–</dd>
-  <dt>Fabric ID</dt><dd id="fabric">–</dd>
-  <dt>Advertised host</dt><dd id="host">–</dd>
-  <dt>Guard address</dt><dd id="guardip">–</dd>
-  <dt>Guard connected</dt><dd id="connected">–</dd>
-  <dt>Version</dt><dd id="version">–</dd>
-</dl>
-<form id="provision" hidden>
-  <strong>Enter the Guard's IDs</strong>
-  <span class="note">From upstream's BLE provisioning output. Both are hexadecimal.</span>
-  <input name="guard_node_id" placeholder="Guard node ID, e.g. 18b4300000000001" required>
-  <input name="fabric_id" placeholder="Fabric ID" required>
-  <p id="hostconfirm" class="note"></p>
-  <button type="submit">Provision</button>
-  <span id="result" class="note"></span>
-</form>
-<!-- Deliberately not a form element, and the code field is neither a password field nor
-     masked: Safari ignores autocomplete="off" and offers saved logins for any form
-     that looks like a login (a text field followed by a hidden-text field). The
-     Entry Key is printed on the Guard and never stored, so it is shown as typed. -->
-<div id="enrol" class="panel" role="group" aria-labelledby="enroltitle" hidden>
-  <strong id="enroltitle">Enrol the Guard</strong>
-  <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list. The app keeps track of it after enrolment.</span>
-  <input id="guardaddr" type="text" inputmode="decimal" aria-label="Guard IP address" placeholder="Guard IP address, e.g. 192.168.1.50"
-         autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-  <input id="guardcode" type="text" class="code" aria-label="Entry Key" placeholder="Entry Key (6 characters, back of the Guard)"
-         maxlength="6" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"
-         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-  <span class="note">The Entry Key is sent to the Guard once and never stored.</span>
-  <button id="enrolbutton" type="button">Enrol</button>
-  <span id="enrolresult" class="note"></span>
-  <details id="enroldetails" hidden><summary>Details</summary><pre id="enrollog"></pre></details>
-</div>
-<div id="setup" class="panel" role="group" aria-labelledby="setuptitle" hidden>
-  <strong id="setuptitle">Finish setup</strong>
-  <span class="note">Saves the Guard's settings (with Home Assistant's time zone), copies its keypad secret, creates the owner, and waits for the settings to reach the Guard. The Guard then leaves setup mode and accepts the Master Passcode at its keypad.</span>
-  <ul id="setupchecklist" class="note"></ul>
-  <input id="ownername" type="text" aria-label="Owner's name" placeholder="Owner's name" maxlength="32"
-         autocomplete="off" autocorrect="off" spellcheck="false"
-         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-  <input id="ownerpin" type="text" inputmode="numeric" class="code" aria-label="Master Passcode"
-         placeholder="Master Passcode (4 to 8 digits; not needed if an owner exists)" maxlength="8"
-         autocomplete="off" autocorrect="off" spellcheck="false"
-         data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-  <span class="note">Shown as you type, so check nobody is watching. It is cleared when you press Finish setup.</span>
-  <button id="setupbutton" type="button">Finish setup</button>
-  <ol id="setupsteps" class="note"></ol>
-</div>
-<div id="options" class="panel" role="group" aria-labelledby="optionstitle" hidden>
-  <strong id="optionstitle">Guard options</strong>
-  <div id="optionlist"></div>
-  <button id="optionsave" type="button">Save options</button>
-  <span id="optionresult" class="note"></span>
-</div>
-<div id="people" class="panel" role="group" aria-labelledby="peopletitle" hidden>
-  <strong id="peopletitle">People</strong>
-  <span class="note">Everyone in Home Assistant can have a PIN for the Guard's keypad. Add, rename or delete people in Home Assistant, under Settings, People. Deleting someone there also removes their PIN. For everyone with a login you can also choose whether they may disarm from Home Assistant, that is from a dashboard or the phone. This does not change what a PIN does at the keypad.</span>
-  <div id="peoplelist"></div>
-  <div id="personedit" class="panel" role="group" aria-labelledby="personname" hidden>
-    <strong id="personname"></strong>
-    <label>New PIN <input id="personpin" type="text" inputmode="numeric" maxlength="8" placeholder="4 to 8 digits"
-      autocomplete="off" autocorrect="off" spellcheck="false"
-      data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
-    <button id="personsuggest" type="button">Suggest a PIN</button>
-    <div id="personright"><label>Disarm from Home Assistant <select id="persondisarm">
-      <option value="no">No</option>
-      <option value="pin">With a PIN</option>
-      <option value="yes">Yes, without a PIN</option>
-    </select></label></div>
-    <div id="personlimits">
-      <label><input id="personenabled" type="checkbox"> PIN works</label>
-      <label><input id="personscheduled" type="checkbox"> Only at certain times</label>
-      <div id="personschedule">
-        <div id="persondays"></div>
-        <label>From <input id="personstart" type="time"></label>
-        <label>until <input id="personend" type="time"></label>
-        <label>First day <input id="personfirst" type="date"></label>
-        <label>Last day <input id="personlast" type="date"></label>
-        <span class="note">If Home Assistant is off when the time ends, the PIN keeps working until it is back.</span>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-off" viewBox="0 0 24 24"><path d="M12 3 5 5.600v5.900c0 4.500 2.900 7.700 7 9.300 4.100-1.600 7-4.800 7-9.300V5.600z"/><path d="m3.500 4.500 17 15.500"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3 5 5.600v5.900c0 4.500 2.900 7.700 7 9.300 4.100-1.600 7-4.800 7-9.300V5.600z"/></symbol>
+  <symbol id="i-away" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 5 5.600v5.900c0 4.500 2.900 7.700 7 9.300 4.100-1.600 7-4.800 7-9.300V5.600z"/></symbol>
+  <symbol id="i-house" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7"/><path d="M6 9.500V20h12V9.500"/><path d="M10 20v-5.500h4V20"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.500" r="7.500"/><path d="M12 9.500v4l2.500 1.500M9.500 3h5"/></symbol>
+  <symbol id="i-alarm" viewBox="0 0 24 24"><path d="M7 19v-6a5 5 0 0 1 10 0v6M5 19h14M12 5V2.500M5 7 3.500 5.500M19 7l1.500-1.500"/></symbol>
+  <symbol id="i-unknown" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .8-1 1.700M12 16.500v.1"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4 2.500 20h19zM12 10v4.500M12 17v.1"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/></symbol>
+  <symbol id="i-door" viewBox="0 0 24 24"><path d="M6 21V3h12v18M3.500 21h17M14.500 12v.1"/></symbol>
+  <symbol id="i-window" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM12 3v18M5 12h14"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><circle cx="9" cy="5" r="2"/><path d="m6 21 2.500-6L7 12l1-3.500h3l2 3h3M10.500 14l2.500 2.500V21"/><path d="M18 5c1.500 1 1.500 3 0 4"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.800-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2.200.800 3.500 2.700 3.500 5.500"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7.500a4 4 0 0 1 8 0V11"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><path d="M14.500 6a4.500 4.500 0 0 1 5.500-2l-3 3 .500 2.500L20 10l1-2.500c1 3-1.500 6-4.500 6-.8 0-1.300-.1-2-.400L8 20a2.100 2.100 0 0 1-3-3l7-6.500c-.3-1.700.500-3.500 2.500-4.500z"/></symbol>
+</svg>
+<header>
+  <a id="back" href="#/home" hidden>‹ <span id="backto">Home</span></a><span id="noback"></span>
+  <h1 id="title">Secure Alarm</h1>
+  <a id="gear" href="#/settings" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></a>
+</header>
+<main id="main">
+<div id="lost" class="banner" role="status" hidden><svg class="icon"><use href="#i-warning"/></svg><p>Could not reach the app. What is shown may be out of date.</p></div>
+<ul id="problems" class="card" aria-label="Problems"></ul>
+
+<section id="view-home" hidden>
+  <div id="oldstate" class="banner" role="status" hidden><svg class="icon"><use href="#i-warning"/></svg><p id="oldreason"></p></div>
+  <div class="columns">
+    <div>
+      <div id="dial" class="dial old"><svg class="icon"><use id="dialicon" href="#i-unknown"/></svg><strong id="headline">…</strong><span id="detail"></span></div>
+      <div class="modes" role="group" aria-label="Arm or disarm">
+        <button id="mode-disarmed" type="button" aria-label="Disarm" disabled><span><svg class="icon"><use href="#i-off"/></svg></span>Off</button>
+        <button id="mode-home" type="button" aria-label="Arm Home" disabled><span><svg class="icon"><use href="#i-home"/></svg></span>Home</button>
+        <button id="mode-away" type="button" aria-label="Arm Away" disabled><span><svg class="icon"><use href="#i-away"/></svg></span>Away</button>
       </div>
+      <p id="notice" class="error" role="alert"></p>
     </div>
-    <button id="personsave" type="button">Save</button>
-    <button id="personview" type="button">View the PIN</button>
-    <span id="personshown" class="code"></span>
-    <button id="personclear" type="button">Remove the PIN</button>
-    <button id="personclose" type="button">Close</button>
+    <div>
+      <div id="attention" class="card" style="margin-bottom:16px" hidden></div>
+      <div id="sensors" class="card" hidden></div>
+      <p id="nosensors" class="note foot" hidden>No Detects yet. Pairing them is not possible with this version.</p>
+    </div>
   </div>
-  <div id="peopleothers"></div>
-  <span id="peopleresult" class="note"></span>
-</div>
-<div id="rooms" class="panel" role="group" aria-labelledby="roomstitle" hidden>
-  <strong id="roomstitle">Rooms</strong>
-  <span class="note">These are Home Assistant's areas, so a change here or on the device's page there is the same. The Guard and the Detects can only say the names Nest recorded; a similar one is used if there is one. To choose it yourself, add a Nest name, such as "Den", to the area's aliases in Home Assistant.</span>
-  <div id="roomlist"></div>
-  <span id="roomresult" class="note"></span>
-</div>
-<div id="delivery" class="panel" role="group" aria-labelledby="deliverytitle" hidden>
-  <strong id="deliverytitle">Settings on the Guard</strong>
-  <span class="note">Changes reach the Guard by themselves. "On the Guard" means that the Guard confirmed it.</span>
-  <ul id="deliverygroups" class="note"></ul>
-  <ul id="deliverydetects" class="note"></ul>
-  <button id="deliveryretry" type="button">Try again now</button>
-  <button id="deliveryresend" type="button">Send everything again</button>
-  <span id="deliveryerror" class="note"></span>
-</div>
-<div id="locks" class="panel" role="group" aria-labelledby="lockstitle" hidden>
-  <strong id="lockstitle">Locks that disarm the Guard</strong>
-  <span class="note">Unlocking with a code disarms the Guard. Unlocking from inside, with a key or from Home Assistant does not.</span>
-  <span class="note">Anyone with a working lock code can disarm the alarm.</span>
-  <div id="locklist"></div>
-  <span id="locknone" class="note"></span>
-  <label>Notify <select id="locknotify"></select></label>
-  <span id="lockstatus"></span>
-  <span id="lockjob"></span>
-  <span id="locklast"></span>
-  <span id="lockerror" class="note"></span>
-</div>
-<div class="panel" role="group" aria-labelledby="diagtitle">
-  <strong id="diagtitle">Diagnostics</strong>
-  <span class="note">The Guard uploads its own logs to the app. <a href="controller/v1/guard-logs.zip" download="guard-logs.zip">Download the Guard's logs</a> (the newest 20 files, plus the app's connection log, as a zip). They come from the Guard itself and may include your network details, so look before sharing them.</span>
-</div>
-<p class="note">Not affiliated with Google. "Nest" names identify the supported hardware only.</p>
+</section>
+
+<section id="view-setup" hidden>
+  <p id="stepname" class="note"></p>
+  <div id="stepbar" class="steps" aria-hidden="true"><span></span><span></span><span></span></div>
+  <form id="provision" class="step" hidden>
+    <strong>Connect the Guard</strong>
+    <p class="note">The Bluetooth setup, which puts the Guard on your Wi-Fi, prints two IDs at its end. Enter them here.</p>
+    <div class="field"><label for="guard_node_id">Guard node ID</label>
+      <input id="guard_node_id" name="guard_node_id" placeholder="18b4300000000001" autocomplete="off" spellcheck="false" required></div>
+    <div class="field"><label for="fabric_id">Fabric ID</label>
+      <input id="fabric_id" name="fabric_id" autocomplete="off" spellcheck="false" required></div>
+    <p id="hostconfirm" class="note"></p>
+    <button type="submit" class="main">Continue</button>
+    <span id="result" class="error"></span>
+  </form>
+  <!-- Deliberately not a form element, and the code field is neither a password field nor
+       masked: Safari ignores autocomplete="off" and offers saved logins for any form
+       that looks like a login (a text field followed by a hidden-text field). The
+       Entry Key is printed on the Guard and never stored, so it is shown as typed. -->
+  <div id="enrol" class="step" role="group" aria-labelledby="enroltitle" hidden>
+    <strong id="enroltitle">Enrol the Guard</strong>
+    <span class="note">The Guard must be on your Wi-Fi (set up over Bluetooth). Its address is in your router's device list. The app keeps track of it after enrolment.</span>
+    <div class="field"><label for="guardaddr">Guard's IP address</label>
+      <input id="guardaddr" type="text" inputmode="decimal" placeholder="192.168.1.50"
+             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
+    <div class="field"><label for="guardcode">Entry Key</label>
+      <input id="guardcode" type="text" class="code" maxlength="6"
+             autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+      <span class="note">6 characters, on the back of the Guard.</span></div>
+    <span class="note">The Entry Key is sent to the Guard once and never stored.</span>
+    <button id="enrolbutton" type="button" class="main">Enrol</button>
+    <span id="enrolresult" class="note" role="status"></span>
+    <details id="enroldetails" hidden><summary>Details</summary><pre id="enrollog"></pre></details>
+  </div>
+  <div id="setup" class="step" role="group" aria-labelledby="setuptitle" hidden>
+    <strong id="setuptitle">Finish setup</strong>
+    <span class="note">Choose the Master Passcode, the owner's PIN for the Guard's keypad. The app then sends the Guard its settings, and the Guard leaves setup mode.</span>
+    <div class="field"><label for="ownername">Owner's name</label>
+      <input id="ownername" type="text" maxlength="32"
+             autocomplete="off" autocorrect="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
+    <div class="field"><label for="ownerpin">Master Passcode</label>
+      <input id="ownerpin" type="text" inputmode="numeric" class="code" maxlength="8"
+             autocomplete="off" autocorrect="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+      <span class="note">4 to 8 digits. Not needed if there is an owner already.</span></div>
+    <span class="note">Shown as you type, so check nobody is watching. It is cleared when you press Finish setup.</span>
+    <button id="setupbutton" type="button" class="main">Finish setup</button>
+    <ol id="setupsteps" class="note" role="status"></ol>
+    <a id="setupskip" class="button" href="#/home" hidden>Show the alarm</a>
+    <details><summary>What this does</summary><ul id="setupchecklist" class="note"></ul></details>
+  </div>
+  <div id="ready" class="step" hidden>
+    <strong>The Guard is set up</strong>
+    <p>Now test the Master Passcode at the Guard's keypad. You can give others a PIN under Settings.</p>
+    <a id="readydone" class="button" href="#/home">Show the alarm</a>
+  </div>
+</section>
+
+<section id="view-settings" hidden>
+  <h2 id="alarmtitle">Alarm</h2>
+  <nav id="alarmnav" class="card" aria-label="Alarm">
+    <a class="row chevron" href="#/people"><svg class="icon"><use href="#i-people"/></svg><span class="grow">People and PINs</span></a>
+    <a class="row chevron" href="#/rooms"><svg class="icon"><use href="#i-house"/></svg><span class="grow">Rooms</span></a>
+    <a class="row chevron" href="#/options"><svg class="icon"><use href="#i-settings"/></svg><span class="grow">Alarm options</span></a>
+    <a id="lockslink" class="row chevron" hidden href="#/locks"><svg class="icon"><use href="#i-lock"/></svg><span class="grow">Locks</span></a>
+  </nav>
+  <h2>App</h2>
+  <nav class="card" aria-label="App">
+    <a class="row chevron" href="#/support"><svg class="icon"><use href="#i-help"/></svg><span class="grow">Support</span></a>
+  </nav>
+  <p class="note foot">An independent project. Not affiliated with or endorsed by Google.</p>
+</section>
+
+<section id="view-people" hidden>
+  <div id="people" hidden>
+    <div id="peopleconcern" class="banner" role="status" hidden></div>
+    <div id="peoplelist" class="card"></div>
+    <p class="note foot">Add, rename or remove people in Home Assistant, under Settings, People. Removing someone there also removes their PIN.</p>
+    <div id="othersgroup" hidden>
+      <h2>Not in Home Assistant</h2>
+      <div id="peopleothers" class="card"></div>
+      <p class="note foot">These PINs work on the Guard, but belong to nobody in Home Assistant. Connect each to its person, or remove it.</p>
+    </div>
+  </div>
+  <span id="peopleresult" class="error" role="alert"></span>
+</section>
+
+<section id="view-person" hidden>
+  <div id="personedit" role="group" aria-labelledby="title" hidden>
+    <h2>PIN for the Guard's keypad</h2>
+    <div class="card">
+      <div id="personpinrow" class="row"><span class="grow">Current PIN</span><span id="personshown" class="code"></span><button id="personview" type="button">View</button></div>
+      <div class="row"><label for="personpin" class="grow">New PIN</label>
+        <input id="personpin" class="code" type="text" inputmode="numeric" maxlength="8" placeholder="4–8 digits"
+            autocomplete="off" autocorrect="off" spellcheck="false"
+            data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+        <button id="personsuggest" type="button">Suggest</button></div>
+    </div>
+    <p id="personviewed" class="note foot"></p>
+    <div id="personlimits">
+      <h2>When it works</h2>
+      <div class="card">
+        <label class="row"><span class="grow">PIN works</span><input id="personenabled" type="checkbox"></label>
+        <label class="row"><span class="grow">Only at certain times</span><input id="personscheduled" type="checkbox"></label>
+        <div id="personschedule">
+          <div id="persondays" role="group" aria-label="Days"></div>
+          <label class="row"><span class="grow">From</span><input id="personstart" type="time"></label>
+          <label class="row"><span class="grow">Until</span><input id="personend" type="time"></label>
+          <label class="row"><span class="grow">First day</span><input id="personfirst" type="date"></label>
+          <label class="row"><span class="grow">Last day</span><input id="personlast" type="date"></label>
+        </div>
+      </div>
+      <p class="note foot">If Home Assistant is off when the time ends, the PIN keeps working until it is back.</p>
+    </div>
+    <div id="personright">
+      <h2>In Home Assistant and on the phone</h2>
+      <div class="card"><label class="row"><span class="grow">May disarm</span><select id="persondisarm">
+        <option value="no">No</option>
+        <option value="pin">With a PIN</option>
+        <option value="yes">Yes, without a PIN</option>
+      </select></label></div>
+      <p class="note foot">This does not change what the PIN does at the keypad.</p>
+    </div>
+    <span id="personresult" class="error" role="alert"></span>
+    <div class="buttons">
+      <button id="personsave" type="button" class="main">Save</button>
+      <button id="personclose" type="button">Cancel</button>
+      <button id="personclear" type="button" class="danger">Remove the PIN</button>
+    </div>
+  </div>
+</section>
+
+<section id="view-rooms" hidden>
+  <div id="rooms" hidden>
+    <div id="roomsconcern" class="banner" role="status" hidden></div>
+    <div id="roomlist" class="card"></div>
+    <p class="note foot">These are Home Assistant's areas. Add or rename them there. The Guard and the Detects can only say certain names, so they use a similar one if there is one. To choose it yourself, add one of those names, such as "Den", to the area's aliases.</p>
+    <span id="roomresult" class="error" role="alert"></span>
+  </div>
+</section>
+
+<section id="view-options" hidden>
+  <div id="options" hidden>
+    <div id="optionsconcern" class="banner" role="status" hidden></div>
+    <span id="optionresult" class="error" role="alert"></span>
+    <div id="optionlist"></div>
+  </div>
+</section>
+
+<section id="view-locks" hidden>
+  <div id="locks" role="group" aria-labelledby="lockstitle" hidden>
+    <h2 id="lockstitle">Locks that disarm the Guard</h2>
+    <div id="locklist" class="card"></div>
+    <p id="locknone" class="note foot"></p>
+    <p class="note foot">Unlocking with a code disarms the Guard. Unlocking from inside, with a key or from Home Assistant does not.</p>
+    <p class="note foot">Anyone with a working lock code can disarm the alarm.</p>
+    <h2>Messages</h2>
+    <div class="card"><label class="row"><span class="grow">Notify</span><select id="locknotify"></select></label></div>
+    <p id="lockstatus" class="note foot"></p>
+    <p id="lockjob" class="note foot"></p>
+    <p id="locklast" class="note foot"></p>
+    <span id="lockerror" class="error" role="alert"></span>
+  </div>
+</section>
+
+<section id="view-support" hidden>
+  <h2>Connection</h2>
+  <dl class="card">
+    <div><dt>State</dt><dd id="state">…</dd></div>
+    <div><dt>Guard connected</dt><dd id="connected">–</dd></div>
+    <div><dt>Guard address</dt><dd id="guardip">–</dd></div>
+    <div><dt>Address of this app</dt><dd id="host">–</dd></div>
+    <div><dt>Guard node ID</dt><dd id="node">–</dd></div>
+    <div><dt>Fabric ID</dt><dd id="fabric">–</dd></div>
+    <div><dt>Version</dt><dd id="version">–</dd></div>
+  </dl>
+  <h2>If something is wrong</h2>
+  <div class="card">
+    <div class="row"><span class="grow">Guard's logs<span class="sub">The newest 20 files and the app's connection log. They may include your network details, so look before sharing them.</span></span>
+      <a class="button" href="controller/v1/guard-logs.zip" download="guard-logs.zip">Download</a></div>
+    <div id="resendrow" class="row" hidden><span class="grow">Send the settings again<span class="sub">Sends the Guard and the Detects everything, for when they do not do what is set here.</span></span>
+      <button id="deliveryresend" type="button">Send</button></div>
+  </div>
+  <p id="deliveryresult" class="note foot" role="status"></p>
+</section>
+</main>
+<dialog id="pinask" aria-labelledby="pinasktitle">
+  <strong id="pinasktitle"></strong>
+  <div id="pindots" role="status"></div>
+  <div id="pinkeys" class="keys"></div>
+</dialog>
 <script>
 const $ = (id) => document.getElementById(id);
 const element = (tag, properties) => Object.assign(document.createElement(tag), properties);
+const SVG = "http://www.w3.org/2000/svg";
+function icon(name) {
+  const svg = document.createElementNS(SVG, "svg"), use = document.createElementNS(SVG, "use");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+function lines(title, sub, warning) {
+  const box = element("span", { className: "grow", textContent: title });
+  if (sub) box.append(element("span", { className: "sub", textContent: sub }));
+  if (warning) box.append(element("span", { className: "warn", textContent: warning }));
+  return box;
+}
 const LOST = "Could not reach the app. Try again.";
 // Runs one of the app's commands. Fails with the app's own message, and its code.
 async function command(name, params = {}) {
@@ -170,9 +399,65 @@ async function command(name, params = {}) {
   const error = body.error || {};
   throw Object.assign(new Error(error.message || "That did not work. Try again."), { code: error.code });
 }
+
+// -- screens --
+
+const SCREENS = { home: ["Secure Alarm"], setup: ["Set up the Guard"], settings: ["Settings", "home"],
+  people: ["People and PINs", "settings"], person: ["Person", "people"], rooms: ["Rooms", "settings"],
+  options: ["Alarm options", "settings"], locks: ["Locks", "settings"], support: ["Support", "settings"] };
+const ALWAYS = ["settings", "support"];   // the others need a Guard that is set up
+let screen = null;
+let step = null;          // of the setup: provision, enrol, finish or done; null before the first answer or in a fault
+let known = false;        // whether there has been an answer
+let finishing = false;    // setup was finished here, and what to do next is still shown
+function wantedScreen() {
+  const asked = location.hash.slice(2);
+  if (step !== "done" || finishing) {
+    if (ALWAYS.includes(asked)) return asked;
+    return step === null ? (known ? "support" : null) : "setup";
+  }
+  if (!SCREENS[asked] || asked === "setup" || (asked === "person" && !editing)) return asked === "person" ? "people" : "home";
+  return asked === "locks" && $("lockslink").hidden ? "settings" : asked;
+}
+function showScreen() {
+  const now = wantedScreen();
+  if (now === null) return;
+  const changed = now !== screen;
+  if (changed && screen === "person") closePerson();
+  screen = now;
+  for (const name of Object.keys(SCREENS)) $(`view-${name}`).hidden = name !== now;
+  const [title, parent] = SCREENS[now];
+  $("title").textContent = now === "person" ? editing.name : title;
+  $("back").hidden = !parent; $("noback").hidden = !!parent;
+  if (parent) {
+    const setup = parent === "home" && step !== "done";
+    $("back").href = `#/${parent}`;
+    $("backto").textContent = setup ? "Setup" : parent === "home" ? "Home" : SCREENS[parent][0];
+  }
+  $("alarmtitle").hidden = $("alarmnav").hidden = step !== "done" || finishing;
+  $("gear").hidden = now !== "home" && now !== "setup";
+  $("main").className = now === "home" ? "wide" : "";
+  if (changed) { refreshScreen(); window.scrollTo?.(0, 0); }
+}
+const LOADERS = { home: () => loadHome(), people: () => loadPeople(), rooms: () => loadRooms(), options: () => loadOptions() };
+function refreshScreen() {
+  LOADERS[screen]?.();
+  if (screen !== "home") delivery();
+}
+window.addEventListener?.("hashchange", showScreen);
+
+// -- the app and its setup --
+
+let enrolled = false;
+const STATES = { UNPROVISIONED: "Not set up", PROVISIONED: "Not enrolled yet", ENROLLED: "Ready", FAULT: "Needs attention" };
+const STEPS = ["provision", "enrol", "finish"];
 function render(s) {
-  $("state").textContent = s.state; $("state").className = "state " + s.state;
-  $("problems").replaceChildren(...s.problems.map((p) => { const li = document.createElement("li"); li.textContent = p; return li; }));
+  $("state").textContent = STATES[s.state] || s.state;
+  $("problems").replaceChildren(...s.problems.map((p) => {
+    const li = element("li", { className: "row" });
+    li.append(icon("warning"), lines(p));
+    return li;
+  }));
   $("node").textContent = s.guard_node_id || "–"; $("fabric").textContent = s.fabric_id || "–";
   $("host").textContent = s.advertise_host || "–";
   const gsrc = { tunnel: "learned from the Guard's connection", enrol: "entered at Enrol" }[s.guard_ip_source];
@@ -183,24 +468,42 @@ function render(s) {
     : "This host's address is unknown, so the Guard cannot be set up yet.";
   $("provision").querySelector("button").disabled = !s.advertise_host;
   window.currentHost = s.advertise_host;
-  $("connected").textContent = s.guard_connected ? "yes" : "no";
-  $("version").textContent = s.version; $("provision").hidden = s.state !== "UNPROVISIONED";
-  $("enrol").hidden = s.state !== "PROVISIONED";
-  $("setup").hidden = s.state !== "ENROLLED";
+  $("connected").textContent = s.guard_connected ? "Yes" : "No";
+  $("version").textContent = s.version;
+  known = true;
+  step = s.step !== undefined ? s.step : { UNPROVISIONED: "provision", PROVISIONED: "enrol", ENROLLED: "done" }[s.state] ?? null;
   const was = enrolled;
   enrolled = s.state === "ENROLLED";
   showLocks();
-  if (enrolled && !was) { pollLocks(); loadPeople(); loadRooms(); }
+  if (enrolled && !was) pollLocks();
 }
+function renderStep(job) {
+  // The last step has saved the owner, and is still sending: it is not over yet.
+  const last = job && job.kind === "finish_setup" ? job.state : null;
+  if (last === "running") finishing = true;
+  const shown = !finishing ? step : ["succeeded", "partial"].includes(last) ? "ready" : "finish";
+  $("setupskip").hidden = !(finishing && step === "done" && last !== "running");  // the app keeps trying by itself
+  $("provision").hidden = shown !== "provision"; $("enrol").hidden = shown !== "enrol";
+  $("setup").hidden = shown !== "finish"; $("ready").hidden = shown !== "ready";
+  const at = shown === "ready" ? 3 : STEPS.indexOf(shown);
+  $("stepname").textContent = at < 0 || at > 2 ? "" : `Step ${at + 1} of 3`;
+  [...$("stepbar").children].forEach((bar, i) => { bar.className = i <= at ? "on" : ""; });
+}
+for (const id of ["readydone", "setupskip"]) $(id).addEventListener("click", () => { finishing = false; showScreen(); });
+let lost = false;
 async function load() {
   try {
     show(await command("setup/get"));
-  } catch (err) { /* the next one may work */ }
+    lost = false;
+  } catch (err) { lost = true; }
+  $("lost").hidden = !lost;
 }
 let loadTimer = null;
 function show(answer) {
   render(answer.setup);
   renderJob(answer.setup, answer.job);
+  renderStep(answer.job);
+  showScreen();
 }
 function followJob(ms) {  // more often than the regular refresh while something is running
   if (loadTimer) return;
@@ -209,12 +512,11 @@ function followJob(ms) {  // more often than the regular refresh while something
 $("provision").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  $("result").textContent = "Provisioning…";
+  $("result").textContent = "";
   const params = { guard_node_id: f.get("guard_node_id"), fabric_id: f.get("fabric_id") };
   if (window.currentHost) params.advertise_host = window.currentHost;
   try {
     show(await command("setup/provision", params));
-    $("result").textContent = "";
   } catch (err) {
     $("result").textContent = err.message;
   }
@@ -272,15 +574,18 @@ for (const id of ["guardaddr", "guardcode"]) {
 const CHECK_LABELS = { settings_saved: "Settings saved", fabric_secret: "Keypad secret copied",
   owner: "Owner created", config_done: "Guard left setup mode", pincodes_configured: "Passcodes sent to the Guard",
   settings_accepted: "All settings accepted" };
+const STEP_LABELS = { settings: "Save the settings", fabric_secret: "Copy the keypad secret", owner: "Create the owner",
+  send: "Send the settings to the Guard" };
+const STEP_STATES = { running: "…", done: "✓", skipped: "✓", failed: "✗", partial: "✓" };
 function renderSetup(checklist, job, said) {
   const c = checklist || {};
   const items = Object.entries(CHECK_LABELS).map(([k, label]) =>
     element("li", { textContent: `${c[k] === true ? "✓" : c[k] === false ? "✗" : "–"} ${label}` }));
-  const hint = element("li", { textContent: "Then test the Master Passcode at the Guard's keypad." });
-  $("setupchecklist").replaceChildren(...items, hint);
+  $("setupchecklist").replaceChildren(...items);
   if (!job) return;
   const steps = job.steps.map((st) =>
-    element("li", { textContent: `${st.name}: ${st.state}${st.detail ? " (" + st.detail + ")" : ""}` }));
+    element("li", { textContent: `${STEP_LABELS[st.name] || st.name} ${STEP_STATES[st.state] || st.state}`
+      + (st.detail && ["failed", "partial"].includes(st.state) ? ` ${st.detail}` : "") }));
   if (job.error && job.error.code === "interrupted") steps.push(element("li", { textContent: job.error.message }));
   if (said) steps.push(element("li", { textContent: said.trim() }));
   $("setupsteps").replaceChildren(...steps);
@@ -296,59 +601,248 @@ $("setupbutton").addEventListener("click", finishSetup);
 for (const id of ["ownername", "ownerpin"]) {
   $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finishSetup(); } });
 }
-const GROUP_LABELS = { passcodes: "PINs and keys", nest_tags: "Tags", time_zone: "Time zone",
-  arm_settings: "Arming countdown", alarm_settings: "Entry delays", motion: "Guard motion sensing",
-  intrusion: "What sets off the alarm", detects: "List of Detects", security_030c: "Quiet Open",
-  location: "Rooms and names", chimes: "Chimes" };
-const REASONS = { guard_offline: "waiting for the Guard to connect", armed: "waiting until the alarm is off",
-  busy: "waiting for the Guard to be free", retrying: "will try again", after_passcodes: "after the PINs" };
-function groupText(g) {
-  const state = { delivered: "on the Guard", sending: "sending", refused: "the Guard refused it" }[g.state]
-    || REASONS[g.reason] || "about to be sent";
-  return `${GROUP_LABELS[g.name] || g.name}: ${state}${g.detail ? ` (${g.detail})` : ""}`;
+
+// -- the alarm --
+
+const MODE_NAMES = { disarmed: "Off", home: "Home", away: "Away" };
+const HEADLINES = { alarm: "Alarm", entry_delay: "Disarm now", arming: "Arming", disarmed: "Off" };
+const LOW = (battery) => !!battery && !["ok", "good", "normal", "unknown"].includes(battery);
+// What the Guard's answer to a command means. Any other failure may still take effect.
+const REFUSALS = { INVALID_PIN: "That PIN is not right.", PIN_REQUIRED: "That PIN is not right.",
+  PIN_LOCKED_OUT: "Too many wrong PINs. Wait a while before you try again.", PASSCODE_DISABLED: "This PIN is switched off.",
+  OUTSIDE_SCHEDULE: "This PIN does not work at this time.",
+  BLOCKED_BY_ISSUES: "The Guard refused. A sensor or the Guard itself may need attention.",
+  command_rejected: "The Guard refused. A sensor or the Guard itself may need attention.",
+  guard_not_connected: "The Guard is offline.", send_failed: "The Guard is offline.",
+  command_in_flight: "The Guard is busy with something else. Try again in a moment.",
+  build_failed: "That did not work. Try again.", invalid_command_json: "That did not work. Try again." };
+let house = null;         // the Guard as last heard
+let heard = false;        // whether the last question was answered
+let clockOff = 0;         // the app's clock minus this computer's
+let acting = null;        // the mode that has been asked for
+let sensorsShown = "";
+const current = () => heard && !!house && house.online;
+function headline(g) {
+  if (g.phase === "armed") return MODE_NAMES[g.mode];
+  return HEADLINES[g.phase] || "Unknown";
 }
-function detectText(d) {
-  const state = { delivered: "has its settings", refused: "refused its settings" }[d.state]
-    || (d.reason === "detect_offline" ? "waiting for it to connect" : "gets its settings when it next wakes");
-  return `${d.name}: ${state}`;
+function dialDetail(g) {
+  const left = g.countdown_ends === null ? null : Math.max(0, Math.ceil((g.countdown_ends - Date.now() - clockOff) / 1000));
+  if (g.phase === "alarm") return "The siren is sounding";
+  if (g.phase === "entry_delay") return left === null ? "The alarm is about to sound" : `Alarm in ${left} s`;
+  if (g.phase === "arming") {
+    if (g.mode === "home") return left === null ? "Home" : `Home in ${left} s`;
+    return left === null ? "Leave now" : `Leave within ${left} s`;
+  }
+  if (g.phase === "armed") return "Armed";
+  if (g.phase !== "disarmed") return "The Guard did not say";
+  const open = g.detects.filter((d) => d.open).length;
+  return open ? `${open} open` : g.detects.length ? "Everything is closed" : "Disarmed";
+}
+let countdown = { ends: null, whole: 0 };
+/** How much of the ring is lit. The whole is what was left when the countdown was first seen. */
+function ringLeft(g) {
+  if (!g || g.countdown_ends === null) return 100;
+  const left = Math.max(0, g.countdown_ends - Date.now() - clockOff);
+  if (countdown.ends !== g.countdown_ends) countdown = { ends: g.countdown_ends, whole: Math.max(left, 1000) };
+  return Math.min(100, 100 * left / countdown.whole);
+}
+function renderDial() {
+  const g = house;
+  $("dial").style.setProperty("--left", `${ringLeft(g).toFixed(1)}%`);
+  $("dial").className = `dial ${current() ? g.phase || "old" : "old"}`;
+  $("headline").textContent = g ? headline(g) : heard ? "Waiting" : "…";
+  $("detail").textContent = g ? dialDetail(g) : heard ? "for the Guard to connect" : "";
+  const symbol = !g || !g.phase ? "unknown" : { alarm: "alarm", entry_delay: "timer", arming: "timer" }[g.phase]
+    || { disarmed: "off" }[g.mode] || g.mode;
+  $("dialicon").setAttribute("href", `#i-${symbol}`);
+}
+function renderModes() {
+  const g = house, on = current();
+  for (const mode of Object.keys(MODE_NAMES)) {
+    const button = $(`mode-${mode}`);
+    const urgent = mode === "disarmed" && on && ["entry_delay", "alarm"].includes(g.phase);
+    const possible = mode === "disarmed" ? on && g.phase !== "disarmed" : on && g.mode !== mode && ["disarmed", "armed"].includes(g.phase);
+    button.disabled = !possible || acting !== null;
+    button.className = [urgent && "urgent", acting === mode && "busy"].filter(Boolean).join(" ");
+    button.setAttribute("aria-pressed", String(on && g.mode === mode));
+  }
+}
+function sensorState(d) {
+  if (d.tampered) return ["Tampered with", "bad"];
+  if (!d.online) return ["Offline", "warn"];
+  return d.open === null ? ["", ""] : d.open ? ["Open", "warn"] : ["Closed", ""];
+}
+function sensorRow(d) {
+  const row = element("div", { className: "row" }), [state, kind] = sensorState(d);
+  row.append(icon({ door: "door", window: "window", wall: "motion" }[d.placement] || "door"),
+             lines(d.name, d.room !== d.name && d.room, LOW(d.battery) && "Battery low"),
+             element("span", { className: `state ${kind}`, textContent: state }));
+  return row;
+}
+const rank = (d) => (d.tampered || !d.online ? 0 : d.open ? 1 : LOW(d.battery) ? 2 : 3);
+function renderSensors(g) {
+  const shown = JSON.stringify([g.detects, g.tampered, g.power.mains, g.problems]);
+  if (shown === sensorsShown) return;
+  sensorsShown = shown;
+  const sorted = [...g.detects].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  $("sensors").replaceChildren(...sorted.map(sensorRow));
+  $("sensors").hidden = !sorted.length;
+  $("nosensors").hidden = !!sorted.length;
+  const problems = [g.tampered && "The Guard has been tampered with", !g.power.mains && "The Guard is running on its battery",
+    ...g.problems.map((p) => p.label).filter((l) => l && (g.power.mains || !/mains/i.test(l)))].filter(Boolean);
+  $("attention").replaceChildren(...problems.map((text) => {
+    const row = element("div", { className: "row state warn" });
+    row.append(icon("warning"), lines(text));
+    return row;
+  }));
+  $("attention").hidden = !problems.length;
+}
+function renderHome() {
+  renderDial();
+  renderModes();
+  if (house) renderSensors(house);
+  $("oldstate").hidden = !house || current();
+  $("oldreason").textContent = heard ? "The Guard is offline. This is its last known state." : "This is the last known state.";
+}
+async function loadHome() {
+  try {
+    const { guard, server_time } = await command("alarm/get");
+    clockOff = server_time - Date.now();
+    heard = !!guard || !house;  // its service may only be restarting: keep what was heard
+    house = guard || house;
+  } catch (err) { heard = false; }
+  renderHome();
+}
+// Laid out as the Guard's own keypad.
+const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "✕", "0", "✓"];
+function askPin(title) {
+  return new Promise((done) => {
+    const box = $("pinask");
+    let pin = "";
+    const say = () => {
+      $("pindots").textContent = "•".repeat(pin.length);
+      $("pindots").setAttribute("aria-label", `${pin.length} digits`);
+    };
+    const finish = (entered) => { pin = ""; say(); box.onclose = box.onkeydown = null; box.close(); done(entered); };
+    const press = (key) => {
+      if (key === "✕" && !pin) return finish(null);
+      if (key === "✓") return pin.length >= 4 && finish(pin);
+      if (key === "✕") pin = "";
+      else if (pin.length < 8) pin += key;
+      return say();
+    };
+    $("pinasktitle").textContent = title;
+    $("pinkeys").replaceChildren(...KEYS.map((key) => {
+      const button = element("button", { type: "button", textContent: key, className: "✕✓".includes(key) ? "mark" : "" });
+      button.setAttribute("aria-label", { "✕": "Clear or cancel", "✓": "Done" }[key] || key);
+      button.addEventListener("click", () => press(key));
+      return button;
+    }));
+    box.onkeydown = (e) => {
+      if (/^[0-9]$/.test(e.key)) press(e.key);
+      else if (e.key === "Backspace") { pin = pin.slice(0, -1); say(); }
+      else if (e.key === "Enter" && e.target.tagName !== "BUTTON") press("✓");
+    };
+    box.onclose = () => finish(null);
+    say();
+    box.showModal();
+  });
+}
+async function act(mode) {
+  const params = { admin: true, ...(mode === "disarmed" ? {} : { mode: `${mode.toUpperCase()}_AND_GUARDING` }) };
+  const name = mode === "disarmed" ? "alarm/disarm" : "alarm/arm";
+  const said = mode === "disarmed" ? "is disarmed" : "is arming";
+  acting = mode;
+  $("notice").textContent = "";
+  renderModes();
+  try {
+    let answer;
+    try {
+      answer = await command(name, params);
+    } catch (err) {
+      if (err.code !== "pin_required") throw err;
+      const pin = await askPin(mode === "disarmed" ? "Enter a PIN to disarm" : "Enter a PIN to arm");
+      if (!pin) return;
+      answer = await command(name, { ...params, pin });
+    }
+    if (!answer.ok) {
+      $("notice").textContent = REFUSALS[answer.detail] || REFUSALS[answer.outcome]
+        || `The Guard has not confirmed that it ${said}. It may still do so.`;
+    }
+  } catch (err) {
+    $("notice").textContent = err.code === "lost" ? `The Guard has not confirmed that it ${said}. It may still do so.` : err.message;
+  } finally {
+    acting = null;
+    await loadHome();
+  }
+}
+for (const mode of Object.keys(MODE_NAMES)) $(`mode-${mode}`).addEventListener("click", () => act(mode));
+
+// -- what has not reached the Guard: only if it needs attention, on the screen it is about --
+
+const CONCERNS = {
+  people: { refused: "The Guard did not accept the last change to the PINs. Old PINs may still work.",
+    late: "The Guard has not confirmed the last change to the PINs. Old PINs may still work.",
+    guard_offline: "The Guard is offline. Changes to PINs reach it when it is back.",
+    armed: "Changes to PINs reach the Guard once the alarm is off." },
+  other: { refused: "The Guard did not accept the last change.",
+    guard_offline: "The Guard is offline. Changes reach it when it is back.",
+    armed: "Changes reach the Guard once the alarm is off." } };
+const OPTION_GROUPS = ["arm_settings", "alarm_settings", "motion", "intrusion", "security_030c"];
+function concern(groups) {
+  if (groups.some((g) => g.state === "refused")) return "refused";
+  const reasons = groups.filter((g) => g.state === "pending").map((g) => g.reason);
+  return ["guard_offline", "armed"].find((r) => reasons.includes(r)) || null;
+}
+function showConcern(id, what, texts) {
+  const box = $(id), key = what || "";
+  if (box.shown === key) return;  // a button that is replaced loses the focus
+  box.shown = key;
+  box.hidden = !what;
+  const rows = [icon("warning"), element("p", { className: "grow", textContent: texts[what] || "" })];
+  if (what === "refused" || what === "late") {
+    const again = element("button", { type: "button", textContent: "Try again" });
+    again.addEventListener("click", () => delivery("retry"));
+    rows.push(again);
+  }
+  box.replaceChildren(...rows);
 }
 function renderDelivery(d) {
-  $("delivery").hidden = d.state === "inactive";
-  const items = (list, text) => list.map((x) => {
-    const li = document.createElement("li");
-    li.textContent = text(x);
-    return li;
-  });
-  $("deliverygroups").replaceChildren(...items(d.groups, groupText));
-  $("deliverydetects").replaceChildren(...items(d.detects, detectText));
+  $("resendrow").hidden = d.state === "inactive";
+  const of = (...names) => d.groups.filter((g) => names.includes(g.name));
+  const pins = d.pins || {}, waiting = concern(of("passcodes"));
+  showConcern("peopleconcern", pins.refused ? "refused" : pins.overdue ? "late" : waiting === "refused" ? null : waiting, CONCERNS.people);
+  showConcern("roomsconcern", concern(of("location")), CONCERNS.other);
+  showConcern("optionsconcern", concern(of(...OPTION_GROUPS)), CONCERNS.other);
 }
 async function delivery(action = "get") {
   try {
     renderDelivery(await command(`settings/${action}`));
-    if (action !== "get") $("deliveryerror").textContent = "";
+    if (action === "resend") $("deliveryresult").textContent = "The settings are being sent again.";
   } catch (err) {
-    if (action !== "get") $("deliveryerror").textContent = err.message;
+    if (action !== "get") $("deliveryresult").textContent = err.message;
   }
 }
-$("deliveryretry").addEventListener("click", () => delivery("retry"));
 $("deliveryresend").addEventListener("click", () => delivery("resend"));
-const OPTION_LABELS = { exit_allowance_sec: "Arming countdown", prealarm_home_sec: "Entry delay, Home",
-  prealarm_away_sec: "Entry delay, Away", arming_requires_auth: "Ask for a PIN to arm",
-  motion_detection_enabled: "Guard motion sensing", home_motion_enabled: "Motion sets off the alarm, Home",
-  away_motion_enabled: "Motion sets off the alarm, Away", pet_rejection_enabled: "Reduced motion sensitivity (pets)",
-  bypass_feature_enabled: "Quiet Open", microphone_enabled: "Guard microphone",
-  home_glass_break_enabled: "Breaking glass sets off the alarm, Home",
-  away_glass_break_enabled: "Breaking glass sets off the alarm, Away" };
+
+// -- the Guard's options --
+
+const OPTIONS = [
+  { title: "Countdowns", foot: "How long you have before the Guard is armed, and before the alarm sounds after a door opens.",
+    names: { exit_allowance_sec: "To leave after arming", prealarm_home_sec: "To disarm, Home", prealarm_away_sec: "To disarm, Away" } },
+  { title: "Arming", names: { arming_requires_auth: "Ask for a PIN to arm", bypass_feature_enabled: "Quiet Open" } },
+  { title: "Motion", names: { motion_detection_enabled: "Guard senses motion", home_motion_enabled: "Sets off the alarm, Home",
+    away_motion_enabled: "Sets off the alarm, Away", pet_rejection_enabled: "Reduced motion sensitivity (pets)" } },
+  { title: "Breaking glass", foot: "The Guard hears breaking glass only with its microphone on.",
+    names: { microphone_enabled: "Guard microphone", home_glass_break_enabled: "Sets off the alarm, Home",
+      away_glass_break_enabled: "Sets off the alarm, Away" } },
+];
 let optionData = null;       // as last loaded or saved
 let optionInputs = new Map();
-const optionValue = (name) => {
-  const input = optionInputs.get(name);
-  return input.type === "checkbox" ? input.checked : input.value === "" ? null : Number(input.value);
-};
-const optionChanges = () => Object.fromEntries([...optionInputs.keys()]
-  .filter((name) => optionValue(name) !== optionData.values[name]).map((name) => [name, optionValue(name)]));
+let optionSaving = false;
 function seconds(value) {
-  return value === 0 ? "none" : value % 60 ? `${value} seconds` : `${value / 60} min`;
+  return value === 0 ? "None" : value % 60 ? `${value} seconds` : `${value / 60} min`;
 }
 function optionInput(name, field, value) {
   if (field.type === "boolean") return element("input", { type: "checkbox", checked: value === true });
@@ -361,69 +855,75 @@ function optionInput(name, field, value) {
   select.value = value === null ? "" : String(value);
   return select;
 }
-function requireInputs() {
-  for (const [name, input] of optionInputs) {
-    const needs = optionData.fields[name].requires;
-    if (!needs) continue;
-    input.disabled = !optionValue(needs);
-    if (input.disabled) input.checked = false;
-  }
-}
+const optionAvailable = (name) => {
+  const needs = optionData.fields[name].requires;
+  return !needs || optionData.values[needs] === true;
+};
 function renderOptions(data) {
   optionData = data;
   optionInputs = new Map();
-  const rows = Object.entries(data.fields).filter(([name]) => OPTION_LABELS[name]).map(([name, field]) => {
-    const input = optionInput(name, field, data.values[name]);
-    input.addEventListener("change", requireInputs);
-    optionInputs.set(name, input);
-    const label = element("label", {});
-    label.append(...(field.type === "boolean" ? [input, ` ${OPTION_LABELS[name]}`]
-                                              : [`${OPTION_LABELS[name]} `, input]));
-    return label;
-  });
-  $("optionlist").replaceChildren(...rows);
-  requireInputs();
+  $("optionlist").replaceChildren(...OPTIONS.flatMap((group) => {
+    const names = Object.keys(group.names).filter((name) => data.fields[name]);
+    if (!names.length) return [];
+    const card = element("div", { className: "card" });
+    card.append(...names.map((name) => {
+      const input = optionInput(name, data.fields[name], data.values[name]);
+      input.disabled = !optionAvailable(name);
+      input.addEventListener("change", () => saveOption(name));
+      optionInputs.set(name, input);
+      const label = element("label", { className: "row" });
+      label.append(element("span", { className: "grow", textContent: group.names[name] }), input);
+      return label;
+    }));
+    return [element("h2", { textContent: group.title }), card,
+            ...(group.foot ? [element("p", { className: "note foot", textContent: group.foot })] : [])];
+  }));
   $("options").hidden = false;
 }
 async function loadOptions() {
-  if (optionData && Object.keys(optionChanges()).length) return;  // someone is editing
+  if (optionSaving) return;
   try {
     const data = await command("options/get");
-    if (!optionData || (data.revision !== optionData.revision && !Object.keys(optionChanges()).length)) {
-      renderOptions(data);
-    }
+    if (!optionSaving && (!optionData || data.revision !== optionData.revision)) renderOptions(data);
   } catch (err) {
     if (err.code === "not_ready") { $("options").hidden = true; optionData = null; }
   }
 }
-async function saveOptions() {
-  const values = optionChanges();
-  if (!Object.keys(values).length) { $("optionresult").textContent = "Nothing was changed."; return; }
-  $("optionsave").disabled = true;
+// Each change is saved at once, as on the phone.
+async function saveOption(name) {
+  const input = optionInputs.get(name);
+  const value = input.type === "checkbox" ? input.checked : Number(input.value);
+  const values = { [name]: value };
+  if (value === false) {  // what cannot work without it goes off too
+    for (const [other, field] of Object.entries(optionData.fields)) {
+      if (field.requires === name && optionData.values[other]) values[other] = false;
+    }
+  }
+  optionSaving = true;
+  for (const other of optionInputs.values()) other.disabled = true;
+  let saved = optionData;
   try {
-    renderOptions(await command("options/set", { revision: optionData.revision, values }));
-    $("optionresult").textContent = "Saved. See below for when the Guard has it.";
-    delivery();
+    saved = await command("options/set", { revision: optionData.revision, values });
+    $("optionresult").textContent = "";
   } catch (err) {
     $("optionresult").textContent = err.message;
-    if (err.code === "conflict") {
-      try { renderOptions(await command("options/get")); } catch (again) { /* still shows the old ones */ }
+    if (err.code === "conflict" || err.code === "lost") {
+      try { saved = await command("options/get"); } catch (again) { /* still shows the old ones */ }
     }
-  } finally {
-    $("optionsave").disabled = false;
   }
+  optionSaving = false;
+  renderOptions(saved);
+  optionInputs.get(name)?.focus?.();
+  delivery();
 }
-$("optionsave").addEventListener("click", saveOptions);
+
 // The people of Home Assistant and their PINs.
-const PIN_STATES = { active: "PIN works", off: "PIN is off", not_yet_active: "PIN does not work yet",
-  changing: "the old PIN may still work" };
-const RIGHTS = { no: "may not disarm from Home Assistant", pin: "may disarm from Home Assistant with a PIN",
-  yes: "may disarm from Home Assistant" };
+const PIN_WARNINGS = { changing: "The old PIN may still work", not_yet_active: "The PIN does not work yet" };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const dayBoxes = DAYS.map((name) => {
   const box = element("input", { type: "checkbox" });
   const label = element("label", {});
-  label.append(box, ` ${name}`);
+  label.append(name, box);
   $("persondays").append(label);
   return box;
 });
@@ -436,17 +936,17 @@ function scheduleText(s) {
   const dates = [s.start_date && `from ${s.start_date}`, s.end_date && `until ${s.end_date}`].filter(Boolean);
   return [`${days} ${clock(s.start_min)} to ${clock(s.end_min)}`, ...dates].join(", ");
 }
-function personText(p) {
-  const parts = [p.owner ? `${p.name} (owner)` : p.name];
-  parts.push(p.pin ? PIN_STATES[p.pin.state] || p.pin.state : "no PIN");
-  if (p.disarm) parts.push(RIGHTS[p.disarm]);
-  if (!p.pin) return `${parts[0]}: ${parts.slice(1).join("; ")}`;
-  if (!p.active) parts.push("deactivated in Home Assistant");
-  if (p.pin.schedule) parts.push(scheduleText(p.pin.schedule));
-  if (p.pin.viewed) {
-    parts.push(`PIN last viewed ${when(Date.parse(p.pin.viewed.at) / 1000)}${p.pin.viewed.by ? ` by ${p.pin.viewed.by}` : ""}`);
-  }
-  return `${parts[0]}: ${parts.slice(1).join("; ")}`;
+function personNotes(p) {
+  const notes = [p.owner && "Owner"];
+  if (!p.pin) notes.push("No PIN");
+  else if (p.pin.state === "off" || !p.pin.enabled || !p.active) notes.push("PIN is off");
+  else if (p.pin.schedule) notes.push(`PIN ${scheduleText(p.pin.schedule)}`);
+  if (p.disarm === "no") notes.push("May not disarm in Home Assistant");
+  return notes.filter(Boolean).join(" · ");
+}
+function viewedText(pin) {
+  if (!pin || !pin.viewed) return "";
+  return `Last viewed ${when(Date.parse(pin.viewed.at) / 1000)}${pin.viewed.by ? ` by ${pin.viewed.by}` : ""}.`;
 }
 // Removing asks for a second press, because a PIN cannot be brought back.
 function twice(button, label, act) {
@@ -460,7 +960,7 @@ function twice(button, label, act) {
   };
 }
 function otherRow(user, people) {
-  const row = element("div", {});
+  const row = element("div", { className: "row" });
   const select = element("select", {});
   const free = people.filter((p) => !p.pin && (!user.guard_owner || p.owner));
   select.replaceChildren(element("option", { value: "", textContent: "Choose a person" }),
@@ -469,7 +969,7 @@ function otherRow(user, people) {
   const connect = element("button", { type: "button", textContent: "Connect" });
   connect.addEventListener("click", () => select.value
     && changePeople("people/connect", { id: select.value, guard_user: user.id }));
-  row.append(`${user.name}: not in Home Assistant, ${PIN_STATES[user.state] || user.state} `, select, connect);
+  row.append(lines(user.name, "", PIN_WARNINGS[user.state]), select, connect);
   if (!user.guard_owner) {
     const remove = element("button", { type: "button" });
     twice(remove, "Remove", () => changePeople("people/remove_other", { guard_user: user.id }));
@@ -484,14 +984,16 @@ function renderPeople(data) {
   if (shown === peopleShown) return;  // rows that are replaced lose the focus and a half-made choice
   peopleShown = shown;
   $("peoplelist").replaceChildren(...data.people.map((p) => {
-    const row = element("div", {});
-    const edit = element("button", { type: "button", textContent: p.pin || p.disarm ? "Edit" : "Give a PIN" });
-    edit.addEventListener("click", () => editPerson(p));
-    row.append(`${personText(p)} `, edit);
+    const row = element("button", { type: "button", className: "row chevron" });
+    row.append(lines(p.name, personNotes(p), p.pin && PIN_WARNINGS[p.pin.state]));
+    row.addEventListener("click", () => editPerson(p));
     return row;
-  }), ...data.removing.map((r) =>
-    element("div", { textContent: `${r.name}: removed, but the PIN may still work at the Guard` })),
-  ...(data.known ? [] : [element("div", { textContent: "Waiting for the list from Home Assistant. This needs version 0.3.0 of the integration." })]));
+  }), ...data.removing.map((r) => {
+    const row = element("div", { className: "row" });
+    row.append(lines(r.name, "", "Removed, but the PIN may still work on the Guard"));
+    return row;
+  }), ...(data.known ? [] : [element("div", { className: "row", textContent: "Waiting for the list from Home Assistant. This needs version 0.3.0 of the integration." })]));
+  $("othersgroup").hidden = !data.others.length;
   $("peopleothers").replaceChildren(...data.others.map((u) => otherRow(u, data.people)));
 }
 function forgetPin() {
@@ -501,7 +1003,7 @@ function forgetPin() {
 function editPerson(p) {
   editing = p;
   forgetPin();
-  $("personname").textContent = p.name;
+  $("personviewed").textContent = viewedText(p.pin);
   $("personpin").value = "";
   const has = !!p.pin, s = p.pin && p.pin.schedule;
   $("personright").hidden = !p.disarm;  // nobody signs in as this person
@@ -514,18 +1016,20 @@ function editPerson(p) {
   $("personend").value = clock(s ? s.end_min : 1020);
   $("personfirst").value = (s && s.start_date) || "";
   $("personlast").value = (s && s.end_date) || "";
-  $("personview").hidden = $("personclear").hidden = !has;
+  $("personpinrow").hidden = $("personclear").hidden = !has;
   if (has && p.pin.guard_owner) $("personclear").hidden = true;
   twice($("personclear"), "Remove the PIN", () => changePeople("people/clear", { id: editing.id }));
   showSchedule();
   $("personedit").hidden = false;
-  $("peopleresult").textContent = "";
+  $("personresult").textContent = $("peopleresult").textContent = "";
+  location.hash = "/person";
 }
 function closePerson() {
   editing = null;
   forgetPin();
   $("personpin").value = "";
   $("personedit").hidden = true;
+  if (location.hash === "#/person") location.hash = "/people";
 }
 function showSchedule() { $("personschedule").hidden = !$("personscheduled").checked; }
 function personSchedule() {
@@ -538,10 +1042,11 @@ async function changePeople(name, params) {
   try {
     renderPeople(await command(name, params));
     closePerson();
-    $("peopleresult").textContent = "Saved. The list shows when the Guard has it.";
+    $("peopleresult").textContent = "";
+    delivery();
   } catch (err) {
-    $("peopleresult").textContent = err.message;
     if (err.code === "conflict") { closePerson(); loadPeople(); }
+    $(editing ? "personresult" : "peopleresult").textContent = err.message;
   }
 }
 function savePerson() {
@@ -564,7 +1069,7 @@ async function viewPin() {
     clearTimeout(hidePin);
     hidePin = setTimeout(forgetPin, 30000);
   } catch (err) {
-    $("peopleresult").textContent = err.message;
+    $("personresult").textContent = err.message;
   }
 }
 async function suggestPin() {
@@ -572,7 +1077,7 @@ async function suggestPin() {
     const { pin } = await command("people/suggest_pin");
     if (editing) $("personpin").value = pin;
   } catch (err) {
-    $("peopleresult").textContent = err.message;
+    $("personresult").textContent = err.message;
   }
 }
 async function loadPeople() {
@@ -586,14 +1091,15 @@ $("personsave").addEventListener("click", savePerson);
 $("personview").addEventListener("click", viewPin);
 $("personsuggest").addEventListener("click", suggestPin);
 $("personclose").addEventListener("click", closePerson);
+
 // The areas of Home Assistant, and which one each device is in.
 let roomsShown = "";
 function roomNote(device, areas) {
-  if (device.pending) return "Waiting for Home Assistant.";
+  if (device.pending) return "Waiting for Home Assistant";
   const area = areas.find((a) => a.id === device.area);
   if (!area) return "";
-  if (!area.spoken) return "No Nest name fits, so this name is not spoken.";
-  return area.spoken === area.name ? "" : `Spoken as "${area.spoken}".`;
+  if (!area.spoken) return "Not spoken";
+  return area.spoken === area.name ? "" : `Spoken as "${area.spoken}"`;
 }
 function renderRooms(data) {
   $("rooms").hidden = false;
@@ -601,17 +1107,16 @@ function renderRooms(data) {
   if (shown === roomsShown) return;  // a list that is replaced loses the focus
   roomsShown = shown;
   if (!data.known) {
-    $("roomlist").replaceChildren(element("div", { textContent: "Waiting for the areas from Home Assistant. This needs version 0.4.0 of the integration." }));
+    $("roomlist").replaceChildren(element("div", { className: "row", textContent: "Waiting for the areas from Home Assistant. This needs version 0.4.0 of the integration." }));
     return;
   }
   $("roomlist").replaceChildren(...data.devices.map((d) => {
-    const row = element("div", {}), label = element("label", {}), select = element("select", {});
+    const row = element("label", { className: "row" }), select = element("select", {});
     select.replaceChildren(element("option", { value: "", textContent: "No area" }),
       ...data.areas.map((a) => element("option", { value: a.id, textContent: a.name })));
     select.value = d.area || "";
     select.addEventListener("change", () => setRoom(d.id, select.value));
-    label.append(`${d.name} `, select);
-    row.append(label, " ", element("span", { className: "note", textContent: roomNote(d, data.areas) }));
+    row.append(lines(d.name, roomNote(d, data.areas)), select);
     return row;
   }));
 }
@@ -631,7 +1136,7 @@ async function loadRooms() {
     renderRooms(await command("rooms/list"));
   } catch (err) { /* the next one may work */ }
 }
-let enrolled = false;
+
 let lockData = null;     // the last status; null until there is one, or if the app has no lock link
 let lockSaving = false;
 let lockSaves = 0;       // so that a reply asked for before a save is ignored
@@ -643,7 +1148,7 @@ const OUTCOMES = {
   order_unknown: "left armed, because the Guard may have been armed since the unlock",
   expired: "the Guard could not be disarmed",
 };
-function showLocks() { $("locks").hidden = !(enrolled && lockData); }
+function showLocks() { $("locks").hidden = $("lockslink").hidden = !(enrolled && lockData); }
 function when(seconds) {
   const at = new Date(seconds * 1000);
   const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -771,10 +1276,9 @@ async function saveLocks(change) {
 }
 $("locknotify").addEventListener("change", () => saveLocks({ phone: $("locknotify").value || null }));
 setInterval(pollLocks, 5000);
-delivery(); setInterval(delivery, 5000);
-loadOptions(); setInterval(loadOptions, 5000);
-setInterval(loadPeople, 5000);
-setInterval(loadRooms, 5000);
+setInterval(refreshScreen, 5000);
+setInterval(() => { if (screen === "home" && !document.hidden) loadHome(); }, 1500);
+setInterval(() => { if (screen === "home" && house && house.countdown_ends !== null) renderDial(); }, 250);
 load(); setInterval(load, 5000);
 </script>
 </body>

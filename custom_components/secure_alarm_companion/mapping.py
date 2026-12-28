@@ -1,11 +1,17 @@
 """Pure mappings from the API's status to Home Assistant values (spec §6.2)."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from homeassistant.components.alarm_control_panel import AlarmControlPanelState
 
 from .const import ARM_AWAY, ARM_HOME
+
+
+def plain(text: Any) -> str:
+    """Upstream puts the maker's trademark before the names of the devices. We only say "Guard"."""
+    return re.sub(r"\bNest (?=(Guard|Detect|Tag)\b)", "", str(text or ""))
 
 
 def panel_state(status: dict[str, Any]) -> AlarmControlPanelState | None:
@@ -36,5 +42,5 @@ def mains(status: dict[str, Any]) -> bool:
 
 def problems(status: dict[str, Any]) -> list[dict[str, Any]]:
     """The Guard's own issues, and mains loss, which it does not list among them."""
-    issues = list(status.get("blocking_issues") or [])
+    issues = [{**i, "label": plain(i.get("label")) or None} for i in status.get("blocking_issues") or []]
     return issues if mains(status) else [*issues, MAINS_LOST]

@@ -30,10 +30,8 @@ final class DemoTests: XCTestCase {
         let app = launch("home", right: "pin")
         app.buttons["mode.disarmed"].tap()
         for (pin, isRight) in [("0000", false), ("1234", true)] {
-            let field = app.secureTextFields["pin"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
-            field.tap()
-            field.typeText(pin)
+            XCTAssertTrue(app.descendants(matching: .any)["pin"].waitForExistence(timeout: 5))
+            for digit in pin { app.buttons[String(digit)].tap() }
             app.buttons["enter"].tap()
             if !isRight { XCTAssertTrue(app.staticTexts["That PIN is not right."].waitForExistence(timeout: 5)) }
         }
@@ -76,5 +74,21 @@ final class DemoTests: XCTestCase {
             _ = app.descendants(matching: .any)["dial"].waitForExistence(timeout: 5)
             try app.performAccessibilityAudit(for: [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait])
         }
+    }
+
+    @MainActor func testTheAccessibilityOfTheKeypad() throws {
+        let app = launch("home", right: "pin")
+        app.buttons["mode.disarmed"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["pin"].waitForExistence(timeout: 5))
+        for digit in ["1", "2", "3"] { app.buttons[digit].tap() }
+        XCTAssertFalse(app.buttons["enter"].isEnabled)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "keypad"
+        picture.lifetime = .keepAlways
+        add(picture)
+        try app.performAccessibilityAudit(for: [.dynamicType, .elementDetection, .hitRegion, .sufficientElementDescription, .trait])
+        app.buttons["Clear"].tap()
+        app.buttons["Cancel"].tap()
+        expect(app, dial: "Home")
     }
 }

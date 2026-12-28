@@ -14,11 +14,12 @@ enum Wording {
         }
     }
 
+    /// The symbols on the Guard itself.
     static func symbol(_ mode: Mode?) -> String {
         switch mode {
         case .disarmed: "shield.slash"
-        case .home: "house.fill"
-        case .away: "lock.shield.fill"
+        case .home: "shield"
+        case .away: "shield.fill"
         case .unknown, nil: "questionmark"
         }
     }
@@ -54,7 +55,7 @@ enum Wording {
     static func how(_ how: ActivityEntry.How) -> LocalizedStringResource? {
         switch how {
         case .keypad: "Keypad"
-        case .tag: "Nest Tag"
+        case .tag: "Tag"
         case .app: "Home Assistant"
         case .unknown: nil
         }

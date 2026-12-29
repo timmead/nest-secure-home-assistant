@@ -4,11 +4,10 @@ import OSLog
 
 /// Finds Guards nearby and connects to one of them.
 @MainActor final class GuardBluetooth: NSObject {
-    struct Nearby: Identifiable {
+    struct Nearby: Identifiable, Sendable {
         let found: FoundGuard
         /// In dBm: the nearer to 0, the closer.
         let signal: Int
-        fileprivate let peripheral: CBPeripheral
         var id: UInt64 { found.node }
     }
 
@@ -21,6 +20,7 @@ import OSLog
     /// Made when it is first needed, because iOS asks for permission then.
     private lazy var central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false])
     private var nearby: [UInt64: Nearby] = [:]
+    private var peripherals: [UInt64: CBPeripheral] = [:]
     private var searching: AsyncThrowingStream<[Nearby], any Error>.Continuation?
 
     private var peripheral: CBPeripheral?
@@ -76,7 +76,7 @@ import OSLog
 
     /// One connection at a time.
     func radio(for nearby: Nearby) -> any GuardRadio {
-        peripheral = nearby.peripheral
+        peripheral = peripherals[nearby.id]
         return self
     }
 
@@ -164,7 +164,8 @@ extension GuardBluetooth: @preconcurrency CBCentralManagerDelegate {
         // 127: not known. Small changes would only make a list restless.
         let signal = rssi.intValue == 127 ? -100 : rssi.intValue
         if let known = nearby[found.node], known.found == found, abs(known.signal - signal) < 10 { return }
-        nearby[found.node] = Nearby(found: found, signal: signal, peripheral: peripheral)
+        nearby[found.node] = Nearby(found: found, signal: signal)
+        peripherals[found.node] = peripheral
         searching?.yield(nearby.values.sorted { $0.signal > $1.signal })
     }
 

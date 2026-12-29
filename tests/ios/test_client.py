@@ -17,6 +17,7 @@ from homeassistant import auth
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.setup import async_setup_component
 
+from contract.simulator.fixtures import TAGS
 from tests.integration.conftest import make_entry
 
 PROBE = os.environ["SAC_PROBE"]
@@ -266,6 +267,30 @@ async def test_pairing_a_detect(hass, entry, web):
         await client.until(phase="disarmed", pending=None)
         assert (await ask("detect Pantry remove", "detect"))["values"] == "gone"
         await client.until(rooms='-, ["-"]')
+
+
+async def test_tags(hass, entry, web):
+    await user(hass, admin=True)
+    async with signed_in(web) as client:
+        await client.until(connection="live", phase="disarmed")
+
+        async def ask(line: str) -> tuple:
+            await client.write(line)
+            answer = await client.saying("tag")
+            return answer["problem"], answer["tags"]
+
+        async with asyncio.timeout(20):  # until the app knows who the Guard's owner is
+            while not (await entry.runtime_data.client.command("tags/list", {}))["people"]:
+                await asyncio.sleep(0.05)
+        read = [" ".join(t[k] for k in ("id", "public_key", "challenge", "signature", "serial")) for t in TAGS]
+        assert await ask(f"tag Keys add {read[0]}") == ("none", "Keys true")
+        assert await ask(f"tag Keys add {read[0]}") == ("none", "Keys true")  # as after a lost answer
+        problem, _ = await ask(f"tag Other add {read[0]}")
+        assert "already_done" in problem
+        assert await ask(f"tag Bag add {read[1]}") == ("none", "Bag true, Keys true")
+        assert await ask("tag Bag enabled false") == ("none", "Bag false, Keys true")
+        assert await ask("tag Bag name Car") == ("none", "Car false, Keys true")
+        assert await ask("tag Car remove") == ("none", "Keys true")
 
 
 async def test_a_lost_app_is_not_a_current_state(hass, entry, web, app_sim):  # noqa: F811

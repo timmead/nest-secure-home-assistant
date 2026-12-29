@@ -71,7 +71,7 @@ async def _info(hass: HomeAssistant, hub: CompanionHub, user: Any, params: dict)
         "instance_id": await instance_id.async_get(hass),
         "contract": {"version": CONTRACT_VERSION, "oldest": CONTRACT_OLDEST},
         "capabilities": ["alarm", "activity", *(("setup", "options", "settings") if document else ()),
-                         *(name for name in ("people", "rooms", "detects") if document and name in document)],
+                         *(name for name in ("people", "rooms", "detects", "tags") if document and name in document)],
         "versions": {"integration": str(integration.version), "app": (state or {}).get("version")},
         "app": app,
         "may": hub.rights(user),
@@ -199,7 +199,8 @@ def _forward(name: str) -> Callable[..., Awaitable[dict]]:
 FORWARDED = ("setup/get", "setup/provision", "setup/enrol", "setup/finish", "options/get", "options/set",
              "settings/get", "settings/retry", "settings/resend", "jobs/get", "people/list", "people/set",
              "people/clear", "people/view_pin", "people/suggest_pin", "people/connect", "people/remove_other",
-             "rooms/list", "rooms/set", "detects/list", "detects/set", "detects/pair", "detects/remove")
+             "rooms/list", "rooms/set", "detects/list", "detects/set", "detects/pair", "detects/remove",
+             "tags/list", "tags/add", "tags/set", "tags/remove")
 # Every command and who may call it. Compared with contract/companion/commands.yaml by a test.
 COMMANDS: dict[str, tuple[str, Callable[..., Awaitable[dict]] | None]] = {
     "info": (POLICY_READ, _info),

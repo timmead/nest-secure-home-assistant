@@ -19,6 +19,8 @@ from custom_components.secure_alarm_companion.websocket import ADMIN, COMMANDS, 
 from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.helpers import area_registry as ar
 
+from contract.simulator.fixtures import TAGS
+
 from .conftest import OWNER_PIN, make_entry
 
 REPO = Path(__file__).resolve().parents[2]
@@ -128,7 +130,7 @@ def test_the_commands_are_the_same_everywhere():
     class Anything:
         def __getattr__(self, name):
             return None
-    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "detects", "alarm", "home")}
+    parts = {k: Anything() for k in ("controller", "enrolment", "setup", "jobs", "outbox", "options", "people", "rooms", "detects", "tags", "alarm", "home")}
     table = {name: c for name, c in Commands(**parts).table.items() if not c.internal}
     assert set(table) == set(FORWARDED)
     for name, command in table.items():
@@ -322,6 +324,38 @@ async def test_detects(client, app_sim, caplog):
     assert (await client.call("detects/remove", {"id": new}))["code"] == "not_found"
     examples.check()
     no_secrets(client, caplog, app_sim, ENTRY_KEY, "BADKEY", OWNER_PIN)
+
+
+async def test_tags(hass_admin_user, client, app_sim, caplog):
+    examples = Examples()
+    hass_admin_user.is_owner = True
+    await client.call("subscribe")
+    await client.until(lambda s: s["guard"] and s.get("settings") and s["settings"]["state"] == "delivered")
+    await until_people(client, lambda p: any(x["pin"] for x in p["people"]))
+    [owner] = (await client.call("tags/list"))["people"]
+    first, second = ({**tag, "person": owner["id"], "name": name} for tag, name in zip(TAGS, ("Keys", "Spare")))
+    assert (await client.call("tags/add", {**first, "signature": second["signature"]}))["code"] == "invalid"
+    await client.call("tags/add", first)
+    assert (await client.call("tags/add", first))["code"] == "already_done"
+    # as a PIN, it goes to the Guard also while the alarm is on
+    await client.call("arm", {"mode": "home", "pin": OWNER_PIN})
+    listed = await client.call("tags/add", second)
+    await client.until(lambda s: all(g["state"] == "delivered" for g in s["settings"]["groups"] if g["name"] == "nest_tags"))
+    await client.call("disarm", {"pin": OWNER_PIN})
+    spare = next(t for t in listed["tags"] if t["name"] == "Spare")
+    change = {"id": spare["id"], "revision": spare["revision"], "values": {"enabled": False}}
+    listed = await client.call("tags/set", change)
+    for person in (*listed["people"], *listed["tags"]):
+        key = "person" if "person" in person else "id"
+        assert person[key] == owner["id"]
+    shown = {**listed, "tags": [{**t, "person": "user:1", "revision": f"r{i}"} for i, t in enumerate(listed["tags"], 1)],
+             "people": [{**owner, "id": "user:1"}]}  # they differ in every run
+    examples.take("tags", "Tags", shown)
+    assert (await client.call("tags/set", change))["code"] == "conflict"
+    assert [t["name"] for t in (await client.call("tags/remove", {"id": spare["id"]}))["tags"]] == ["Keys"]
+    assert (await client.call("tags/remove", {"id": spare["id"]}))["code"] == "not_found"
+    examples.check()
+    no_secrets(client, caplog, app_sim, OWNER_PIN)
 
 
 async def until_people(client, predicate):

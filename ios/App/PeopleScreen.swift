@@ -123,7 +123,7 @@ private struct OtherRow: View {
         }
         .confirmationDialog("Remove this PIN?", isPresented: $asksToRemove, titleVisibility: .visible) {
             Button("Remove the PIN", role: .destructive, action: remove)
-        } message: { Text("It cannot be brought back.") }
+        } message: { Text("It cannot be brought back. This person's Tags are removed too.") }
     }
 }
 
@@ -158,7 +158,7 @@ private struct PersonScreen: View {
                                 Button("Remove the PIN", role: .destructive) {
                                     Task { finish(await store.removePIN(of: person)) }
                                 }
-                            } message: { Text("It cannot be brought back.") }
+                            } message: { Text("It cannot be brought back. This person's Tags are removed too.") }
                     }
                 }
             }

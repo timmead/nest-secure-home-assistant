@@ -56,12 +56,18 @@ final class Reporter {
     }
 }
 
+func bytes(_ hex: String) -> Data {
+    let digits = hex.compactMap(\.hexDigitValue)
+    return Data(stride(from: 0, to: digits.count - 1, by: 2).map { UInt8(digits[$0] * 16 + digits[$0 + 1]) })
+}
+
 let alarm = HomeAssistantAlarm(session: session, http: http)
 let store = AlarmStore(service: alarm)
 let people = PeopleStore(service: alarm)
 let options = OptionsStore(service: alarm)
 let rooms = RoomsStore(service: alarm)
 let detects = DetectsStore(service: alarm)
+let tags = TagsStore(service: alarm)
 let reporter = Reporter(store: store)
 Task { await store.run() }
 Task { await reporter.watch() }
@@ -127,6 +133,22 @@ for await line in commands {
             : await detects.set(words[2], ["true", "false"].contains(words[3]) ? .flag(words[3] == "true") : .text(words[3]), of: item)
         say("detect", ["problem": problem.map { "\($0)" } ?? "none",
                        "values": detects.item(item.id).map { $0.values[words[2]].map { "\($0)" } ?? "none" } ?? "gone"])
+    case "tag":  // tag <name> name|enabled <value>, or tag <name> remove, or tag <name> add <id> <key> <challenge> <signature> <serial>
+        await tags.load()
+        let problem: ManagementProblem?
+        if words[2] == "add" {
+            let read = TagIdentity(id: words[3], serial: words[7], publicKey: bytes(words[4]), challenge: bytes(words[5]),
+                                   signature: bytes(words[6]))
+            problem = await tags.add(read, name: words[1], person: tags.tags?.people.first?.id ?? "")
+        } else if let item = tags.tags?.tags.first(where: { $0.name == words[1] }) {
+            switch words[2] {
+            case "remove": problem = await tags.remove(item)
+            case "enabled": problem = await tags.change(item, .init(enabled: words[3] == "true"))
+            default: problem = await tags.change(item, .init(name: words[3]))
+            }
+        } else { break }
+        say("tag", ["problem": problem.map { "\($0)" } ?? "none",
+                    "tags": (tags.tags?.tags ?? []).map { "\($0.name) \($0.enabled)" }.joined(separator: ", ")])
     case "revoke": await revoke(session, http: http)
     default: say("unknown_command")
     }

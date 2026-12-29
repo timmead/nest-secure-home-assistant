@@ -58,7 +58,7 @@
           position: relative; transition: background .15s; cursor: pointer; }
   input[type=checkbox]::before { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform .15s; }
   input[type=checkbox]:checked { background: var(--accent); } input[type=checkbox]:checked::before { transform: translateX(20px); }
-  input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+  input:disabled { opacity: .45; cursor: default; }
   .banner { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 16px; border-radius: 16px; background: var(--card); border-inline-start: 0; }
   .banner .icon { color: var(--warn); }
   .code { font-family: ui-monospace, monospace; letter-spacing: .1em; }
@@ -140,6 +140,7 @@
   <symbol id="i-window" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM12 3v18M5 12h14"/></symbol>
   <symbol id="i-motion" viewBox="0 0 24 24"><circle cx="9" cy="5" r="2"/><path d="m6 21 2.500-6L7 12l1-3.500h3l2 3h3M10.500 14l2.500 2.500V21"/><path d="M18 5c1.500 1 1.500 3 0 4"/></symbol>
   <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 2.800-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2.200.800 3.500 2.700 3.500 5.500"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="5"/><circle cx="12" cy="7.500" r="1.200"/><path d="M9.500 13.500h5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7.500a4 4 0 0 1 8 0V11"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><path d="M14.500 6a4.500 4.500 0 0 1 5.500-2l-3 3 .500 2.500L20 10l1-2.500c1 3-1.500 6-4.500 6-.8 0-1.300-.1-2-.400L8 20a2.100 2.100 0 0 1-3-3l7-6.500c-.3-1.700.500-3.500 2.500-4.500z"/></symbol>
 </svg>
@@ -237,6 +238,7 @@
   <nav id="alarmnav" class="card" aria-label="Alarm">
     <a class="row chevron" href="#/people"><svg class="icon"><use href="#i-people"/></svg><span class="grow">People and PINs</span></a>
     <a class="row chevron" href="#/detects"><svg class="icon"><use href="#i-door"/></svg><span class="grow">Detects</span></a>
+    <a class="row chevron" href="#/tags"><svg class="icon"><use href="#i-tag"/></svg><span class="grow">Tags</span></a>
     <a class="row chevron" href="#/rooms"><svg class="icon"><use href="#i-house"/></svg><span class="grow">Rooms</span></a>
     <a class="row chevron" href="#/options"><svg class="icon"><use href="#i-settings"/></svg><span class="grow">Alarm options</span></a>
     <a id="lockslink" class="row chevron" hidden href="#/locks"><svg class="icon"><use href="#i-lock"/></svg><span class="grow">Locks</span></a>
@@ -304,6 +306,7 @@
       <button id="personclose" type="button">Cancel</button>
       <button id="personclear" type="button" class="danger">Remove the PIN</button>
     </div>
+    <p id="persontags" class="note foot">Removing the PIN also removes this person's Tags.</p>
   </div>
 </section>
 
@@ -334,6 +337,30 @@
   </dl>
   <div class="buttons"><button id="detectremove" type="button" class="danger">Remove this Detect</button></div>
   <p class="note foot">Removes it from the alarm and from Home Assistant. To pair it again, reset it first.</p>
+</section>
+
+<section id="view-tags" hidden>
+  <div id="tagsconcern" class="banner" role="status" hidden></div>
+  <div id="taglist" class="card" hidden></div>
+  <p id="notags" class="note foot" hidden>No Tags yet.</p>
+  <p class="note foot">A Tag turns the alarm off when it is held to the Guard. Add one with the iPhone app, which reads it: this page cannot. Its person needs a PIN first.</p>
+  <span id="tagsresult" class="error" role="alert"></span>
+</section>
+
+<section id="view-tag" hidden>
+  <span id="tagresult" class="error" role="alert"></span>
+  <div class="card">
+    <label class="row"><span class="grow">Enabled</span><input id="tagenabled" type="checkbox"></label>
+    <div class="row"><label for="tagname" class="grow">Name</label>
+      <input id="tagname" type="text" maxlength="32" autocomplete="off" autocorrect="off" spellcheck="false"
+             data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
+    <label class="row"><span class="grow">Belongs to</span><select id="tagperson"></select></label>
+  </div>
+  <p id="tagwhy" class="note foot" hidden></p>
+  <p class="note foot">The Guard records who used it. A Tag works only at the times when its person's PIN does.</p>
+  <h2>About</h2>
+  <dl class="card"><div><dt>Serial number</dt><dd id="tagserial">–</dd></div></dl>
+  <div class="buttons"><button id="tagremove" type="button" class="danger">Remove this Tag</button></div>
 </section>
 
 <section id="view-pair" hidden>
@@ -465,6 +492,7 @@ async function command(name, params = {}) {
 const SCREENS = { home: ["Secure Alarm"], setup: ["Set up the Guard"], settings: ["Settings", "home"],
   people: ["People and PINs", "settings"], person: ["Person", "people"], rooms: ["Rooms", "settings"],
   detects: ["Detects", "settings"], detect: ["Detect", "detects"], pair: ["Add a Detect", "detects"],
+  tags: ["Tags", "settings"], tag: ["Tag", "tags"],
   options: ["Alarm options", "settings"], locks: ["Locks", "settings"], support: ["Support", "settings"] };
 const ALWAYS = ["settings", "support"];   // the others need a Guard that is set up
 let screen = null;
@@ -479,6 +507,7 @@ function wantedScreen() {
   }
   if (asked === "person" && !editing) return "people";
   if (asked === "detect" && !openDetect) return "detects";
+  if (asked === "tag" && !openTag) return "tags";
   if (!SCREENS[asked] || asked === "setup") return "home";
   return asked === "locks" && $("lockslink").hidden ? "settings" : asked;
 }
@@ -491,7 +520,8 @@ function showScreen() {
   screen = now;
   for (const name of Object.keys(SCREENS)) $(`view-${name}`).hidden = name !== now;
   const [title, parent] = SCREENS[now];
-  $("title").textContent = now === "person" ? editing.name : now === "detect" ? openDetect.values.name : title;
+  $("title").textContent = now === "person" ? editing.name : now === "detect" ? openDetect.values.name
+    : now === "tag" ? openTag.name : title;
   $("back").hidden = !parent; $("noback").hidden = !!parent;
   if (parent) {
     const setup = parent === "home" && step !== "done";
@@ -504,7 +534,8 @@ function showScreen() {
   if (changed) { refreshScreen(); window.scrollTo?.(0, 0); }
 }
 const LOADERS = { home: () => loadHome(), people: () => loadPeople(), rooms: () => loadRooms(), options: () => loadOptions(),
-  detects: () => loadDetects(), detect: () => loadDetects(), pair: () => loadPairing() };
+  detects: () => loadDetects(), detect: () => loadDetects(), pair: () => loadPairing(),
+  tags: () => loadTags(), tag: () => loadTags() };
 function refreshScreen() {
   LOADERS[screen]?.();
   if (screen !== "home") delivery();
@@ -852,6 +883,10 @@ const CONCERNS = {
     late: "The Guard has not confirmed the last change to the PINs. Old PINs may still work.",
     guard_offline: "The Guard is offline. Changes to PINs reach it when it is back.",
     armed: "Changes to PINs reach the Guard once the alarm is off." },
+  tags: { refused: "The Guard did not accept the last change to the Tags. Removed Tags may still work.",
+    late: "The Guard has not confirmed the last change to the Tags. Removed Tags may still work.",
+    guard_offline: "The Guard is offline. Changes to Tags reach it when it is back.",
+    armed: "Changes to Tags reach the Guard once the alarm is off." },
   other: { refused: "The Guard did not accept the last change.",
     guard_offline: "The Guard is offline. Changes reach it when it is back.",
     armed: "Changes reach the Guard once the alarm is off." },
@@ -861,6 +896,12 @@ function concern(groups) {
   if (groups.some((g) => g.state === "refused")) return "refused";
   const reasons = groups.filter((g) => g.state === "pending").map((g) => g.reason);
   return ["guard_offline", "armed"].find((r) => reasons.includes(r)) || null;
+}
+// The Tags go to the Guard together with the PINs, so what is wrong with those keeps them back too.
+function tagsConcern([group], pins) {
+  if (!group || group.state === "delivered") return null;
+  if (group.state === "refused" || pins.refused) return "refused";
+  return group.reason === "retrying" || pins.overdue ? "late" : concern([group]);
 }
 function showConcern(id, what, texts) {
   const box = $(id), key = what || "";
@@ -880,6 +921,7 @@ function renderDelivery(d) {
   const of = (...names) => d.groups.filter((g) => names.includes(g.name));
   const pins = d.pins || {}, waiting = concern(of("passcodes"));
   showConcern("peopleconcern", pins.refused ? "refused" : pins.overdue ? "late" : waiting === "refused" ? null : waiting, CONCERNS.people);
+  showConcern("tagsconcern", tagsConcern(of("nest_tags"), pins), CONCERNS.tags);
   showConcern("roomsconcern", concern(of("location")), CONCERNS.other);
   showConcern("optionsconcern", concern(of(...OPTION_GROUPS)), CONCERNS.other);
 }
@@ -1091,6 +1133,7 @@ function editPerson(p) {
   $("personlast").value = (s && s.end_date) || "";
   $("personpinrow").hidden = $("personclear").hidden = !has;
   if (has && p.pin.guard_owner) $("personclear").hidden = true;
+  $("persontags").hidden = $("personclear").hidden;
   twice($("personclear"), "Remove the PIN", () => changePeople("people/clear", { id: editing.id }));
   showSchedule();
   $("personedit").hidden = false;
@@ -1342,7 +1385,96 @@ async function loadDetects() {
   } catch (err) { if (!detectData) $("detectsresult").textContent = err.message; }
 }
 
-// Pairing one. It takes up to a few minutes, and another browser or phone may have started it.
+// -- the Tags --
+
+let tagData = null;       // as last loaded or saved
+let openTag = null;       // the Tag whose screen is open
+let tagsShown = "", tagShown = "";
+let tagSaving = 0, tagSaves = Promise.resolve();
+const tagWarning = (t) => (!t.enabled ? "Disabled" : !t.active ? "Off, because the PIN is" : "");
+function renderTags(data) {
+  tagData = data;
+  const shown = JSON.stringify(data.tags);
+  if (shown !== tagsShown) {
+    tagsShown = shown;
+    $("taglist").replaceChildren(...data.tags.map((t) => {
+      const row = element("button", { type: "button", className: "row chevron" });
+      row.append(icon("tag"), lines(t.name, [t.person_name, tagWarning(t)].filter(Boolean).join(" · ")));
+      row.addEventListener("click", () => showTag(t));
+      return row;
+    }));
+  }
+  $("taglist").hidden = !data.tags.length;
+  $("notags").hidden = !!data.tags.length;
+  if (!openTag) return;
+  openTag = data.tags.find((t) => t.id === openTag.id) || null;
+  if (openTag) renderTag();
+  else if (screen === "tag") location.hash = "/tags";
+}
+function showTag(t) {
+  openTag = t;
+  tagShown = "";
+  $("tagresult").textContent = "";
+  twice($("tagremove"), "Remove this Tag", removeTag);  // the first press was for another one
+  renderTag();
+  location.hash = "/tag";
+}
+function renderTag() {
+  const t = openTag;
+  if (screen === "tag") $("title").textContent = t.name;
+  const shown = JSON.stringify([t, tagData.people]);
+  if (shown === tagShown || document.activeElement === $("tagname")) return;  // it would lose the focus
+  tagShown = shown;
+  $("tagname").value = t.name;
+  // Somebody who is not in Home Assistant can keep it, but cannot be chosen.
+  const stranger = t.person === null ? [element("option", { value: "", textContent: t.person_name || "Unknown" })] : [];
+  $("tagperson").replaceChildren(...stranger, ...tagData.people.map((p) => element("option", { value: p.id, textContent: p.name })));
+  $("tagperson").value = t.person || "";
+  $("tagenabled").checked = t.enabled;
+  $("tagname").disabled = $("tagperson").disabled = !t.enabled;
+  $("tagwhy").hidden = !t.enabled || t.active;
+  $("tagwhy").textContent = `It does not work now, because ${t.person_name}'s PIN is off or outside its times.`;
+  $("tagserial").textContent = t.serial || "–";
+}
+// One after another: leaving the name saves it, and that may be by pressing the switch.
+function changeTag(change, values) {
+  const asked = openTag;
+  if (!tagSaving) $("tagresult").textContent = "";
+  tagSaving++;
+  tagSaves = tagSaves.then(async () => {
+    let data = null;
+    try {
+      const { revision } = tagData.tags.find((t) => t.id === asked.id) || asked;
+      data = await command(change, { id: asked.id, ...(values && { revision, values }) });
+    } catch (err) { $("tagresult").textContent = err.message; }
+    tagSaving--;
+    tagShown = "";  // shows again what is saved
+    if (data) renderTags(data); else await loadTags();
+    delivery();
+  });
+  return tagSaves;
+}
+const saveTag = (values) => changeTag("tags/set", values);
+const removeTag = () => changeTag("tags/remove");
+$("tagname").addEventListener("change", () => {
+  const name = $("tagname").value.trim();
+  if (openTag && name !== openTag.name) saveTag({ name });
+});
+$("tagname").addEventListener("keydown", (e) => { if (e.key === "Enter") $("tagname").blur(); });
+$("tagperson").addEventListener("change", () => $("tagperson").value && saveTag({ person: $("tagperson").value }));
+$("tagenabled").addEventListener("change", () => saveTag({ enabled: $("tagenabled").checked }));
+async function loadTags() {
+  if (tagSaving) return;
+  try {
+    const data = await command("tags/list");
+    if (tagSaving) return;
+    $("tagsresult").textContent = "";
+    renderTags(data);
+  } catch (err) { if (!tagData) $("tagsresult").textContent = err.message; }
+}
+
+// -- pairing a Detect --
+// It takes up to a few minutes, and another browser or phone may have started it.
 const PAIR_STEPS = { connect: "Reach the Guard", find: "Find the Detect", join: "Add it to the Guard's network",
   register: "Finish pairing", save: "Save it" };
 let pairSeen = null;      // the job that was running while this page was open

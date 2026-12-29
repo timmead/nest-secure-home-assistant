@@ -15,17 +15,22 @@ final class AppModel {
         let options: OptionsStore
         let rooms: RoomsStore
         let detects: DetectsStore
+        let tags: TagsStore
+        /// Nil: this device cannot read Tags.
+        let readTag: ReadTag?
         /// Nil in the demo.
         let alarm: HomeAssistantAlarm?
         let address: String?
 
         init(service: some AlarmService & AlarmManagement, alarm: HomeAssistantAlarm? = nil, address: String? = nil,
-             confirmView: @escaping () async -> Bool = confirmShowingPIN) {
+             confirmView: @escaping () async -> Bool = confirmShowingPIN, readTag: ReadTag?) {
             store = AlarmStore(service: service, confirmDisarm: confirmDisarm)
             people = PeopleStore(service: service, confirmView: confirmView)
             options = OptionsStore(service: service)
             rooms = RoomsStore(service: service)
             detects = DetectsStore(service: service)
+            tags = TagsStore(service: service)
+            self.readTag = readTag
             self.alarm = alarm
             self.address = address
         }
@@ -47,8 +52,8 @@ final class AppModel {
     }
 
     func startDemo(_ scene: DemoAlarm.Scene = .disarmed, right: Right = .yes) {
-        // Its PINs are made up.
-        home = Home(service: DemoAlarm(scene: scene, right: right), confirmView: { true })
+        // Its PINs and its Tag are made up.
+        home = Home(service: DemoAlarm(scene: scene, right: right), confirmView: { true }, readTag: { DemoAlarm.tagToRead })
     }
 
     func start(_ session: Session) throws {
@@ -60,7 +65,7 @@ final class AppModel {
         let sessions = sessions
         // The session changes when Home Assistant's address does. The app works on without saving it.
         let alarm = HomeAssistantAlarm(session: session, onChange: { try? sessions.save($0) })
-        home = Home(service: alarm, alarm: alarm, address: session.address.origin)
+        home = Home(service: alarm, alarm: alarm, address: session.address.origin, readTag: TagSession.reader)
     }
 
     func signOut() async {

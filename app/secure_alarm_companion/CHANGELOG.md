@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- **Tags:** *Settings*, *Tags* lists them. Each belongs to a person with a PIN. You can rename a Tag, give it to somebody else, disable it and remove it. The Guard gets each change within seconds, also while it is armed, as with PINs.
+- Add a Tag with the iOS app, which reads it over NFC. The app's page cannot. This needs integration 0.6.0. **A Tag that was added this way has not been tried on a real Guard yet.**
+- A Tag works at the same times as its person's PIN. It stops when the PIN is turned off or outside its times, and is removed with the PIN.
+
 ## 0.12.0
 
 - **Add a Detect:** *Settings*, *Detects*, *Add a Detect*. You need the 6-character Entry Key on its back. The page shows how far the pairing is, and what to do if it fails. The iOS app can do it too. **This has not been tried with a real Detect yet.** If it fails, please send the Guard's logs from *Support*.

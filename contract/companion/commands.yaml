@@ -35,3 +35,7 @@ detects/list:        {who: manage, from: app, since: 1, params: NoParams, result
 detects/set:         {who: manage, from: app, since: 1, params: DetectParams, result: Detects}
 detects/pair:        {who: manage, from: app, since: 1, params: PairParams, result: StartedJob}
 detects/remove:      {who: manage, from: app, since: 1, params: DetectIdParams, result: Detects}
+tags/list:           {who: manage, from: app, since: 1, params: NoParams, result: Tags}
+tags/add:            {who: manage, from: app, since: 1, params: NewTagParams, result: Tags}
+tags/set:            {who: manage, from: app, since: 1, params: TagParams, result: Tags}
+tags/remove:         {who: manage, from: app, since: 1, params: TagIdParams, result: Tags}

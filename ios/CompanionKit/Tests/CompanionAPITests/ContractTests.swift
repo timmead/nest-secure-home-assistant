@@ -32,6 +32,7 @@ private let notReadYet = ["SetupAndJob"]
         case "Options": _ = try example(name, as: Options.self)
         case "Rooms": _ = try example(name, as: Rooms.self)
         case "Detects": _ = try example(name, as: Detects.self)
+        case "Tags": _ = try example(name, as: Tags.self)
         case "Job", "StartedJob": _ = try example(name, as: Job.self)
         case "Settings": _ = try example(name, as: Delivery.self)
         case "Outcome": _ = try example(name, as: Outcome.self)
@@ -98,6 +99,23 @@ private let notReadYet = ["SetupAndJob"]
     let sent = try JSONEncoder().encode(NewDetect(entryKey: "AB12CD", placement: .wall, name: "Hall"))
     #expect(try JSONDecoder().decode([String: String].self, from: sent)
             == ["entry_key": "AB12CD", "placement": "wall", "name": "Hall"])
+}
+
+@Test func tagsAreReadCompletely() throws {
+    let tags: Tags = try example("tags.json")
+    #expect(tags.tags.map(\.name) == ["Keys", "Spare"] && tags.max == 10)
+    #expect(tags.tags.map(\.enabled) == [true, false] && tags.tags.map(\.active) == [true, false])
+    #expect(tags.people.map(\.id) == [tags.tags[0].person] && tags.people.map(\.name) == [tags.tags[0].personName])
+    #expect(tags.tags[0].serial == "SIMTAG0000000001")
+    func sent(_ value: some Encodable) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+    #expect(try sent(TagChange(name: "A")) == #"{"name":"A"}"#)
+    #expect(try sent(TagChange(enabled: false)) == #"{"enabled":false}"#)
+    #expect(try sent(NewTag(id: "1", publicKey: "2", challenge: "3", signature: "4", serial: "5", person: "6", name: "7"))
+        == #"{"challenge":"3","id":"1","name":"7","person":"6","public_key":"2","serial":"5","signature":"4"}"#)
 }
 
 @Test func onlyWhatChangesIsSent() throws {

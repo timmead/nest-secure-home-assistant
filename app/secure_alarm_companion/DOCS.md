@@ -53,7 +53,7 @@ After enrolment the app follows the Guard's address automatically. This host's a
 
 The app keeps the Guard's settings the same as the saved ones. You never need to press anything after a change: *Finish setup* is only for the first time.
 
-- **PINs** (new, changed, removed, or switched by a schedule) go out within seconds, also while the alarm is armed. The Guard takes them one push at a time, so allow a minute.
+- **PINs and Tags** (new, changed, removed, or switched by a schedule) go out within seconds, also while the alarm is armed. The Guard takes them one push at a time, so allow a minute.
 - **Other settings** wait until the alarm is off.
 - **Nothing** is sent during the arming countdown, an entry delay or an alarm, or while the Guard is not connected. It goes out afterwards.
 
@@ -71,6 +71,14 @@ Add a Detect on the app's page under *Settings*, *Detects*, or in the iOS app:
 Pairing takes up to a few minutes. If it fails, the page says at which step and what to try. The same screens change a Detect's settings and remove it. To pair a removed Detect again, reset it first, as in step 2.
 
 There is no open and close test yet. A Detect that has been reset may need one before it reports a door or window correctly.
+
+### Tags
+
+A Tag turns the alarm off when it is held to the Guard. Add one with the iOS app, under *Settings*, *Tags*, *Add a Tag*: hold it to the top of the iPhone's back, then choose whose it is and give it a name. The app's page cannot read a Tag, but it can rename it, give it to somebody else, disable it and remove it.
+
+A Tag belongs to a person who has a PIN, and the Guard records that person when it is used. It works at the same times as the PIN. Removing the PIN also removes the person's Tags. There can be up to 10 Tags.
+
+If you lose a Tag, remove it. The screen says so if the Guard has not confirmed the change; until then the Tag may still work.
 
 ### Rooms
 

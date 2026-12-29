@@ -298,6 +298,20 @@ class People:
             if err.status != 404:
                 raise
 
+    # -- who can have a Tag, for tags.py --
+
+    def holders(self) -> list[dict]:
+        """Everyone with a PIN on the Guard. `person` is None for those who belong to nobody."""
+        rec, users, out = self._rec, self._users(), []
+        directory = rec["directory"] or {}
+        links = {_now_called(rec, key): link for key, link in rec["links"].items()} if directory else {}
+        for key, person in directory.items():
+            user = _match(links.get(key), users)
+            if user:
+                out.append({"person": key, "name": person["name"], "user_id": str(user.get("user_id")).lower()})
+        return out + [{"person": None, "name": u["name"], "user_id": str(u.get("user_id")).lower()}
+                      for u in self._others(users)]
+
     # -- who may do what, for alarm.py --
 
     def guard_ready(self) -> bool:

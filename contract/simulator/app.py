@@ -115,6 +115,7 @@ class AppSimulator:
         from sac_controller.rooms import Rooms
         from sac_controller.server import make_server
         from sac_controller.settings_push import GatewayPush
+        from sac_controller.tags import Tags, within_limits
 
         layout = self.layout
         self.gateway.seed(empty=True)
@@ -141,7 +142,7 @@ class AppSimulator:
         push = GatewayPush(layout, read_state=partial(_read_json, layout.state_file), sleep=quick)
         read_settings = partial(_read_json, layout.settings_file)
         rooms = Rooms(layout, read_settings=read_settings)
-        outbox = Outbox(layout, push, read_settings=lambda: rooms.applied(read_settings()),
+        outbox = Outbox(layout, push, read_settings=lambda: within_limits(rooms.applied(read_settings())),
                         target=partial(ready_target, layout), hardware=hardware,
                         mono=lambda: time.monotonic() * 20, sleep=quick,  # its waits, 20 times faster
                         gate=make_gate(layout, push, api, hardware))
@@ -155,6 +156,7 @@ class AppSimulator:
             people=self._people, rooms=rooms,
             detects=Detects(api, jobs, hardware, outbox, rooms, ready=partial(ready_target, layout),
                             read_settings=read_settings, run_child=self._detect_child, sleep=quick),
+            tags=Tags(api, self._people, outbox, ready=partial(ready_target, layout), read_settings=read_settings),
             alarm=Alarm(api, self._people, read_settings=partial(_read_json, layout.settings_file)),
             home=Home(api, rooms))
         self._server = make_server(

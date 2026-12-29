@@ -37,6 +37,14 @@ extension Delivery {
         return waiting(groups.filter { $0.name == "passcodes" })
     }
 
+    /// The Tags go to the Guard together with the PINs, so what is wrong with those keeps them back too.
+    public var tagsConcern: DeliveryConcern? {
+        guard let group = groups.first(where: { $0.name == "nest_tags" }), group.state != .delivered else { return nil }
+        if group.state == .refused || pins?.refused == true { return .refused }
+        if group.reason == .retrying || pins?.overdue == true { return .late }
+        return waiting([group])
+    }
+
     /// The Guard's and the Detects' rooms go to the Guard together.
     public var roomsConcern: DeliveryConcern? {
         let own = groups.filter { $0.name == "location" }

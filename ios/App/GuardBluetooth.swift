@@ -30,7 +30,7 @@ import OSLog
     private var calls = 0
 
     /// The lines hold no contents, names, keys or IDs.
-    static let log: GuardLog = { line in logger.info("\(line, privacy: .public)") }
+    nonisolated static let log: GuardLog = { line in logger.info("\(line, privacy: .public)") }
 
     /// Every Guard found so far, whenever that changes. Searches until nobody listens any more.
     func search() -> AsyncThrowingStream<[Nearby], any Error> {

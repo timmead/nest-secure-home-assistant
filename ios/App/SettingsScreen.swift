@@ -66,9 +66,7 @@ struct SettingsScreen: View {
                         } message: { Text("The alarm itself does not change.") }
                 }
                 #if DEBUG
-                if home.address != nil {
-                    Section { NavigationLink { GuardTestScreen() } label: { Text(verbatim: "Guard test") } }
-                }
+                Section { NavigationLink { GuardTestScreen() } label: { Text(verbatim: "Guard test") } }
                 #endif
                 Section {
                     LabeledContent("Version") { Text(verbatim: version) }

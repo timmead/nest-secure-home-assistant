@@ -51,6 +51,23 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(button.isHittable)
     }
 
+    /// A simulator has no Bluetooth, and the screen must say so.
+    @MainActor func testTheGuardTestSaysWhyItFindsNothing() {
+        let app = launch("disarmed")
+        app.buttons["Settings"].tap()
+        let row = app.buttons["Guard test"]
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertTrue(app.secureTextFields["Entry Key of the Guard"].waitForExistence(timeout: 5))
+        let reason = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'bluetooth('")).firstMatch
+        let found = reason.waitForExistence(timeout: 10)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "guard-test"
+        picture.lifetime = .keepAlways
+        add(picture)
+        XCTAssertTrue(found)
+    }
+
     @MainActor func testTheActivityFollowsWhatIsDone() throws {
         let app = launch("disarmed")
         app.buttons["mode.home"].tap()

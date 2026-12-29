@@ -14,7 +14,7 @@ func hmacSHA1(_ data: Data, key: Data) -> Data {
 }
 
 func isSame(_ a: Data, _ b: Data) -> Bool {
-    a.count == b.count && zip(a, b).reduce(UInt8(0)) { $0 | $1.0 ^ $1.1 } == 0
+    a.count == b.count && zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
 }
 
 func hkdfSHA1(_ secret: Data, salt: Data, count: Int) -> Data {

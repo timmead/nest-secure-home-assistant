@@ -86,6 +86,18 @@ private final class Numbers: @unchecked Sendable {
             "00f5c3558236de5c355305eb41828c79263f084559eb30a26bead5e076ef01f757a9e13c17c6276038ee0ab0ddde81e0ff1845d11c32a2e0"))
     }
 
+    @Test func anyDifferenceIsNoticed() {
+        let data = Data((0..<20).map { $0 * 13 })
+        #expect(isSame(data, data) && !isSame(data, data.dropLast()))
+        for at in data.indices {
+            for bit in 0..<8 {
+                var other = data
+                other[at] ^= 1 << bit
+                #expect(!isSame(data, other) && !isSame(other, data))
+            }
+        }
+    }
+
     @Test func numbersAreRight() {
         let p = KeyAgreement.group.modulus, q = KeyAgreement.order, g = KeyAgreement.generator
         #expect(KeyAgreement.group.power(g, q) == .one)

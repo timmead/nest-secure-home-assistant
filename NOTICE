@@ -10,8 +10,9 @@ This project builds on, and at build time fetches and patches:
 
 Files in this repository derived from those projects (patches under
 app/secure_alarm_companion/patches/, app/secure_alarm_companion/Dockerfile,
-and the derived test data in contract/fixtures/ and
-contract/simulator/fixtures.py) are licensed under the Apache License 2.0.
+the files in ios/CompanionKit/Sources/GuardBLE/ that say so, and the derived
+test data in contract/fixtures/ and contract/simulator/fixtures.py) are
+licensed under the Apache License 2.0.
 
 "Nest", "Nest Secure", "Nest Guard", "Nest Detect" and "Nest Tag" are
 trademarks of Google LLC. This project is not affiliated with, sponsored by

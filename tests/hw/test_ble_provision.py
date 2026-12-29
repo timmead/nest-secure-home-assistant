@@ -2,6 +2,7 @@ import asyncio
 import builtins
 import getpass
 import importlib.util
+import subprocess
 import sys
 
 import pytest
@@ -89,3 +90,86 @@ def test_status_run_skips_wifi_prompts(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["ble_provision.py", "--status"])
     monkeypatch.setattr(builtins, "input", lambda prompt: pytest.fail("prompted"))
     bp._prompt_wifi_up_front()
+
+
+# The simulated Guard, checked with the tool that has set up a real one.
+
+class MemoryClient:
+    """bleak's client, as far as the tool uses it."""
+    guard = None
+
+    def __init__(self, address, timeout, disconnected_callback):
+        self.disconnected = disconnected_callback
+
+    async def __aenter__(self):
+        self.guard.connect(lambda packet: asyncio.get_running_loop().call_soon(self.notify, None, bytearray(packet)),
+                           lambda: self.disconnected(self))
+
+    async def __aexit__(self, *_):
+        self.guard.disconnect()
+
+    disconnect = __aexit__
+
+    async def write_gatt_char(self, char, data, response=None):
+        assert response and char == g.WOBLE_C1_UUID
+        await asyncio.sleep(0.005)
+        self.guard.write(bytes(data))
+
+    async def start_notify(self, char, notify):
+        assert char == g.WOBLE_C2_UUID
+        self.notify = notify
+        self.guard.subscribe()
+
+
+@pytest.fixture
+def guard(monkeypatch):
+    from tests.hw.simulated_guard import SimulatedGuard
+
+    guard = SimulatedGuard()
+    monkeypatch.setattr(MemoryClient, "guard", guard)
+    monkeypatch.setitem(sys.modules, "bleak", type(sys)("bleak"))
+    sys.modules["bleak"].BleakClient = MemoryClient
+    return guard
+
+
+def run_tool(monkeypatch, key="ABC123", password="right password"):
+    monkeypatch.setattr(g, "getpass", type("P", (), {"getpass": staticmethod(
+        lambda prompt="": password if "Wi-Fi" in prompt else key)}))
+    return asyncio.run(g.run_flow(g.parse_args(["--address", "A", "--node-id", "18b430000000000b", "--ssid", "Home"])))
+
+
+def test_the_tool_sets_up_the_simulated_guard(guard, monkeypatch):
+    guard.join_takes = 2 * guard.ack_limit  # the tool must go on acknowledging meanwhile
+    assert run_tool(monkeypatch) == 0
+    assert guard.joined and guard.fabric == guard.new_fabric and guard.dropped is None
+    assert (3, 14) in guard.requests and (3, 3) in guard.requests
+
+
+def test_the_simulated_guard_notices_a_wrong_key(guard, monkeypatch):
+    with pytest.raises(g.ProvisionError):
+        run_tool(monkeypatch, key="ABC124")
+    assert not guard.fabric
+
+
+def test_the_simulated_guard_drops_what_the_real_one_dropped(guard, monkeypatch):
+    # Without the acknowledgements of the wrapper.
+    monkeypatch.setattr(bp, "BTP_FIX", False)
+    monkeypatch.setattr(bp, "ATTEMPTS", 1)
+
+    async def never(self, seq):
+        pass
+
+    monkeypatch.setattr(g.BleakWoBleTransport, "_delayed_ack", never)
+    guard.supports_v2 = True
+    guard.join_takes = 2 * guard.ack_limit
+    wait_for = asyncio.wait_for
+    monkeypatch.setattr(g.asyncio, "wait_for", lambda call, timeout: wait_for(call, min(timeout, 3)))
+    with pytest.raises(g.ProvisionError):
+        run_tool(monkeypatch)
+    assert guard.dropped == "packets not acknowledged"
+
+
+def test_the_vector_for_the_ios_app_is_current():
+    # In a process of its own, because this one has changed upstream's tool.
+    now = subprocess.run([sys.executable, "-m", "tests.hw.record_vector", "-"], cwd=ROOT, capture_output=True, text=True, check=True)
+    assert (ROOT / "contract/ble/vector.json").read_text() == now.stdout

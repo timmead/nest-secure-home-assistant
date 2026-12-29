@@ -14,7 +14,7 @@ let package = Package(
     name: "CompanionKit",
     platforms: [.iOS("27.0"), .macOS("26.0")],
     products: [
-        .library(name: "CompanionKit", targets: ["CompanionAPI", "HAClient", "AlarmCore"]),
+        .library(name: "CompanionKit", targets: ["CompanionAPI", "HAClient", "AlarmCore", "GuardBLE"]),
     ],
     dependencies: dependencies,
     targets: [
@@ -24,10 +24,13 @@ let package = Package(
         .target(name: "HAClient", dependencies: ["CompanionAPI"] + crypto),
         // What the alarm screen shows and does, and a demo to show it with.
         .target(name: "AlarmCore", dependencies: ["CompanionAPI"] + crypto),
-        // Runs the client against a real Home Assistant: tests/ios.
-        .executableTarget(name: "companion-probe", dependencies: ["CompanionAPI", "HAClient", "AlarmCore"]),
+        // Sets up a Guard over Bluetooth, without the Bluetooth itself.
+        .target(name: "GuardBLE", dependencies: crypto),
+        // Runs the client against a real Home Assistant and a simulated Guard: tests/ios.
+        .executableTarget(name: "companion-probe", dependencies: ["CompanionAPI", "HAClient", "AlarmCore", "GuardBLE"]),
         .testTarget(name: "CompanionAPITests", dependencies: ["CompanionAPI"]),
         .testTarget(name: "HAClientTests", dependencies: ["HAClient"]),
         .testTarget(name: "AlarmCoreTests", dependencies: ["AlarmCore"] + crypto),
+        .testTarget(name: "GuardBLETests", dependencies: ["GuardBLE"]),
     ]
 )

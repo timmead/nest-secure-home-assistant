@@ -12,7 +12,7 @@ import OSLog
         var id: UInt64 { found.node }
     }
 
-    private static let logger = Logger(subsystem: "io.github.timmead.SecureAlarmCompanion", category: "guard")
+    private nonisolated static let logger = Logger(subsystem: "io.github.timmead.SecureAlarmCompanion", category: "guard")
     private static let service = CBUUID(string: FoundGuard.service)
     /// The phone writes to the first, the Guard to the second.
     private static let write = CBUUID(string: "18EE2EF5-263D-4559-959F-4F9C429F9D11")
@@ -38,10 +38,10 @@ import OSLog
         searching?.finish()
         searching = continuation
         nearby = [:]
-        continuation.onTermination = { reason in
+        continuation.onTermination = { [weak self] reason in
             // Otherwise a newer search has taken over, or Bluetooth is off.
             guard case .cancelled = reason else { return }
-            Task { @MainActor [weak self] in self?.stopSearching() }
+            Task { @MainActor in self?.stopSearching() }
         }
         startSearching()
         return stream

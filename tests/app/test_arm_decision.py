@@ -246,3 +246,12 @@ def test_inside_does_not_believe_a_report_from_the_future(kwargs):
 def test_inside_without_a_baseline_or_a_counter():
     assert run(HOME, replace(INSIDE, baseline_counter=None)) is Action.ORDER_UNKNOWN
     assert run(replace(HOME, counter=None), INSIDE) is Action.WAIT
+
+
+@pytest.mark.parametrize("req", [INSIDE, replace(INSIDE, baseline_counter=None)])
+def test_a_panic_before_an_inside_unlock_ends_it(req):
+    assert run(HOME, req, panic_before=True) is Action.ARMED_AGAIN
+
+
+def test_a_panic_before_a_code_unlock_does_not_matter():
+    assert run(HOME, REQ, panic_before=True) is Action.SEND

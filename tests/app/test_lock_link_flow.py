@@ -19,7 +19,7 @@ from sac_controller.guard_api import GuardApi, GuardApiError
 from sac_controller.lock_links import LinkStore
 from sac_controller.time_window import Window
 from tests.app.test_ha_client import TOKEN, FakeSocket, wait_for
-from tests.app.test_lock_disarm import App, call, make_app, short_timeout  # noqa: F401
+from tests.app.test_lock_disarm import App, Arming, call, make_app, short_timeout  # noqa: F401
 from tests.app.test_server import serve  # noqa: F401
 
 LOCK = "Front Door Lock"
@@ -436,6 +436,51 @@ def test_a_countdown_after_the_unlock_does_not_stop_the_disarm(start, monkeypatc
     app.gateway.set_silent(False)
     assert run.outcome() == "disarmed"
     assert app.gateway.sent == [1, 1] and app.state()["mode"] == 1
+
+
+def test_a_code_disarms_while_the_knob_waits_for_a_lost_arm(start, monkeypatch):
+    """The knob must not keep the only worker busy: the code gives that arm up."""
+    app, run = start.app, start()
+    run.tick()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    looked(run)
+    seen(app, 8)
+    attempt, begun = lock_disarm.attempt, []
+
+    def spy(api, ctx, layout, req, arms):
+        begun.append(req.inside)
+        return attempt(api, ctx, layout, req, arms)
+
+    monkeypatch.setattr(lock_disarm, "attempt", spy)
+    arming = Arming(monkeypatch, app, settle_s=3).lost()
+    run.socket.manual()
+    wait_for(lambda: begun)
+    assert begun[0] is True and run.job()["inside"] is True
+    app.gateway.set_silent(False)  # reconnected: the resend is due in 3 seconds
+    run.socket.event()
+    assert run.outcome() == "disarmed"
+    assert app.gateway.sent == [3, 1] and app.state()["mode"] == 1
+    assert run.link.status()["last"]["slot"] == 2
+    assert arming.status() == 502
+
+
+def test_the_knob_right_after_a_panic_in_flight_leaves_the_alarm_on(start, monkeypatch):
+    app, run = start.app, start()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    looked(run)
+    short_timeout(monkeypatch, app.api, 1)
+    app.gateway.set_silent(True)
+    panic = threading.Thread(target=call, daemon=True, args=(
+        app.base + "/api/v1/command/panic", "POST", app.token, {"action": "TRIGGER"}))
+    panic.start()
+    wait_for(lambda: app.gateway.panics)
+    run.socket.manual()
+    assert run.job()["inside"] is True  # the Guard has not reported the panic
+    assert run.outcome() == "armed_again"
+    panic.join(5)
+    assert app.gateway.sent == [] and app.gateway.panics == 1 and run.messages == []
 
 
 def test_a_code_does_nothing_with_only_the_inside_setting(start):

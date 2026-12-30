@@ -29,6 +29,7 @@ HOME_ARGS_PREFIX = "15240102"
 HEARD_KEYS = ("last_notify_utc", "last_keepalive_utc", "subscribed_at_utc")
 # How long to wait for another command; a later send could outlive the caller's patience.
 LOCK_WAIT_S = 10.0
+PANIC_HOLDS_S = 900  # after a panic through the app, how long an unlock from inside does not count
 SERVICE_USER = "Home Assistant"
 DEFAULT_USER_ID = "18b4300000000001"  # upstream's own default
 
@@ -104,6 +105,13 @@ class _ArmRequest:
         self.superseded = False
 
 
+class _Panic:
+    def __init__(self, command_file: str, asked_at: float):
+        self.command_file = command_file
+        self.asked_at = asked_at
+        self.sent = False  # and not refused
+
+
 def _counter_before(request: _ArmRequest | None) -> int | None:
     """The arming counter just before a send; None if it cannot be read."""
     if request is None or request.read_counter is None:
@@ -117,6 +125,7 @@ def _counter_before(request: _ArmRequest | None) -> int | None:
 class ArmWatch:
     """The arms sent to each Guard through this process, and the requests for them.
 
+    Also the panics, which are only remembered: nothing here gives one up or holds it back.
     Every send is judged alone, a resend by command_retry included. An arm counts unless
     the Guard refused it or it was never sent, so anything unclear errs towards leaving
     the alarm on.
@@ -130,6 +139,7 @@ class ArmWatch:
         self._unanswered: dict[str, tuple[float, float]] = {}
         self._away: dict[str, tuple[float, int | None]] = {}  # sent at, counter before
         self._in_progress: dict[str, list[_ArmRequest]] = {}
+        self._panics: dict[str, list[_Panic]] = {}
         self._thread = threading.local()
 
     @contextmanager
@@ -150,6 +160,42 @@ class ArmWatch:
             self._thread.request = None
             with self._lock:
                 self._in_progress[key].remove(request)
+
+    @contextmanager
+    def panic_request(self, command_file: Any) -> Iterator[None]:
+        """Around the whole handling of a request on the panic route, on the thread that sends it."""
+        panic = self._thread.panic = _Panic(str(command_file), self._clock())
+        try:
+            yield
+        finally:
+            self._thread.panic = None
+            if not panic.sent:
+                self._forget(panic)
+
+    def note_panic(self) -> None:
+        """This thread's request asks for a panic: it counts from when it arrived.
+
+        All are kept, as a later one may be from after the unlock. An unlock is judged for
+        about as long as a panic holds it back, so after twice that time none is needed.
+        """
+        panic = getattr(self._thread, "panic", None)
+        if panic is None:
+            return
+        with self._lock:
+            kept = [p for p in self._panics.get(panic.command_file, [])
+                    if panic.asked_at - p.asked_at <= 2 * PANIC_HOLDS_S]
+            self._panics[panic.command_file] = [*kept, panic]
+
+    def _forget(self, panic: _Panic) -> None:
+        with self._lock:
+            self._panics[panic.command_file] = [
+                p for p in self._panics.get(panic.command_file, []) if p is not panic]
+
+    def panic_before(self, command_file: Any, unlock_at: float) -> bool:
+        """Whether a panic asked for shortly before this unlock may be running."""
+        with self._lock:
+            return any(0 <= unlock_at - p.asked_at < PANIC_HOLDS_S
+                       for p in self._panics.get(str(command_file), []))
 
     def supersede(self, command_file: Any, unlock_at: float) -> bool:
         """Do not send the arms in progress that were asked for before this unlock.
@@ -187,9 +233,17 @@ class ArmWatch:
 
     def _record(self, args: tuple, kwargs: dict, started: float, res: Any,
                 away: bool, counter: int | None) -> None:
-        if kwargs.get("profile_id") != ARM_PROFILE:
+        profile = kwargs.get("profile_id")
+        if profile not in (ARM_PROFILE, PANIC_PROFILE):
             return
         accepted, detail = (res.get("ok"), res.get("detail")) if isinstance(res, dict) else (False, None)
+        if profile == PANIC_PROFILE:
+            panic = getattr(self._thread, "panic", None)
+            if panic is not None:
+                panic.sent = bool(accepted) or detail not in (REFUSED, *NOT_SENT)
+                if not panic.sent:  # now, while the command lock is held
+                    self._forget(panic)
+            return
         if not accepted and detail in NOT_SENT:
             return
         command_file = args[0] if args else kwargs.get("command_file")
@@ -313,10 +367,11 @@ def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
     """Decide once and, if the unlock may still disarm, send one disarm."""
     # An arm from before the unlock would undo this disarm. If it waits to be resent, it holds
     # the lock until then. This runs every second or so, so a newer arm must not be given up.
-    # The knob gives up no arm: it may be the one to Away of somebody on the way out.
+    # The knob gives up no arm: it may be the one to Away of somebody on the way out. Nor does
+    # it queue behind one: the caller has a single worker, which a code may need meanwhile.
     if not req.inside and req.unlock_at <= clock() and arms.supersede(ctx.command_file, req.unlock_at):
         command_retry.command_requests.bump()
-    if not ctx._cmd_lock.acquire(timeout=LOCK_WAIT_S):
+    if not ctx._cmd_lock.acquire(timeout=0 if req.inside else LOCK_WAIT_S):
         return _answer(Action.WAIT.value, None, ArmState(ready=False))
     try:
         return _attempt_locked(api, ctx, layout, req, arms, clock)
@@ -331,7 +386,8 @@ def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmW
     now = clock()
     action = decide(state, req, arm_asked_at=asked_at, arm_sent_at=sent_at,
                     unanswered_arm=arms.unanswered_arm(ctx.command_file),
-                    arm_pending=req.inside and arms.pending(ctx.command_file, state, now), now=now)
+                    arm_pending=req.inside and arms.pending(ctx.command_file, state, now),
+                    panic_before=arms.panic_before(ctx.command_file, req.unlock_at), now=now)
     if action is not Action.SEND:
         return _answer(action.value, None, state)
     # ctx is one server's: once the Guard refuses the service user, use the owner.

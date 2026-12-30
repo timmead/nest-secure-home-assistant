@@ -44,14 +44,15 @@ class Action(str, Enum):
 
 def decide(state: ArmState, req: Request, *, arm_asked_at: float | None,
            arm_sent_at: float | None, unanswered_arm: tuple[float, float] | None = None,
-           arm_pending: bool = False, now: float) -> Action:
+           arm_pending: bool = False, panic_before: bool = False, now: float) -> Action:
     """The first matching rule wins.
 
     An arm through the app may be sent again long after it was asked for: whether it
     came after the unlock depends on the asking, whether a state is news on the sending.
     unanswered_arm is (asked_at, sent_at) of an arm that may be stuck on its way.
-    arm_pending: an arm waits to be sent, or one to Away may not be reported yet. Only an
-    inside unlock minds.
+    arm_pending: an arm waits to be sent, or one to Away may not be reported yet.
+    panic_before: a panic was asked for through the app shortly before the unlock.
+    Only an inside unlock minds those two.
     """
 
     def may_land(sent_at: float) -> bool:
@@ -72,6 +73,8 @@ def decide(state: ArmState, req: Request, *, arm_asked_at: float | None,
         return Action.ARMED_AGAIN
     if req.inside:
         stuck = unanswered_arm is not None and may_land(unanswered_arm[1])
+        if panic_before:  # the report may not say so yet
+            return Action.ARMED_AGAIN
         return _decide_inside(state, req, arm_sent_at=arm_sent_at,
                               arm_pending=arm_pending or stuck, now=now)
     if req.baseline_counter is None:

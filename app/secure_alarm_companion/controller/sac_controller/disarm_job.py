@@ -180,7 +180,8 @@ class DisarmJobs:
     def submit(self, unlock: Unlock) -> bool:
         """False if this unlock was already handled, or is by the knob and does not count."""
         with self._lock:
-            # A code entered just after a turn of the knob counts, and the other way round.
+            # A code entered just after a turn of the knob counts. A turn of the knob just
+            # after a code counts only once the code's job has ended.
             if any(device == unlock.device_id and inside == unlock.inside
                    and abs(at - unlock.at) <= SAME_UNLOCK_S
                    for device, at, inside in self._handled):
@@ -350,7 +351,12 @@ class DisarmJobs:
         mode, alarm = seen
         if mode != HOME_MODE:
             return "the Guard was not armed Home"
-        return "an alarm was running" if alarm else None
+        if alarm:
+            return "an alarm was running"
+        # Such a job could only end in doubt. It happens after the clock was set back.
+        if self._history.baseline(unlock.at) is None:
+            return "the app did not know the Guard's arming history"
+        return None
 
     def _replace(self, unlock: Unlock) -> None:
         """Make this unlock the job, unless the pending one stands for it."""

@@ -737,6 +737,18 @@ def test_an_ignored_inside_unlock_says_why(rig, seen, reason, caplog):
     assert line.levelno == logging.INFO and line.getMessage().endswith(reason)
 
 
+def test_an_inside_unlock_without_a_baseline_is_ignored(rig, caplog):
+    caplog.set_level(logging.INFO, "sac.disarm_job")
+    rig.clock.t = 800.0  # set back to before the counter was first seen
+    rig.see()
+    assert rig.history.guard_at(800.0) == (2, False) and rig.history.baseline(800.0) is None
+    assert rig.inside() is False
+    assert rig.jobs.step() is None and rig.api.requests == []
+    snapshot = rig.jobs.snapshot()
+    assert snapshot["job"] is None and snapshot["message"] is None
+    assert caplog.records[-1].getMessage().endswith("the app did not know the Guard's arming history")
+
+
 def test_an_inside_unlock_becomes_a_job(rig):
     rig.see()
     assert rig.inside() is True
@@ -774,6 +786,53 @@ def test_a_code_replaces_the_knob_whatever_their_order(rig, offset):
     assert rig.unlock(at=T0 + offset) is True
     job = rig.jobs.snapshot()["job"]
     assert (job["inside"], job["at"]) == (False, T0 + offset)
+
+
+def test_a_code_during_an_inside_attempt_goes_on_after_it(rig):
+    rig.see()
+    rig.inside(at=T0)
+    rig.api.script = [during(rig, lambda: rig.unlock(at=T0 + 3), accepted(mode=2)), "disarmed"]
+    assert rig.jobs.step() == 0
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": None,
+                                        "inside": True}
+    job = rig.jobs.snapshot()["job"]
+    assert (job["inside"], job["at"], rig.outcome()) == (False, T0 + 3, None)
+    rig.jobs.step()
+    assert [(r.unlock_at, r.inside) for r in rig.api.requests] == [(T0, True), (T0 + 3, False)]
+    last = rig.jobs.snapshot()["last"]
+    assert (last["outcome"], last["inside"], last["slot"]) == ("disarmed", False, 2)
+
+
+@pytest.mark.parametrize("outcome", ["armed_again", "order_unknown", "waiting"])
+def test_the_end_of_an_inside_attempt_does_not_end_the_code_that_replaced_it(rig, outcome):
+    rig.see()
+    rig.inside()
+    rig.api.script = [during(rig, lambda: rig.unlock(at=T0 - 1), outcome)]  # its report came late
+    assert rig.jobs.step() == 0
+    assert rig.outcome() is None and rig.jobs.snapshot()["job"]["inside"] is False
+    rig.jobs.step()
+    assert rig.api.requests[1].inside is False
+
+
+def test_an_inside_attempt_without_an_answer_counts_for_the_code_that_replaced_it(rig):
+    rig.see()
+    rig.inside()
+    rig.api.script = [during(rig, lambda: rig.unlock(at=T0 + 3), answer("no_answer", T0 + 1))]
+    rig.jobs.step()
+    assert rig.saved()["job"]["last_unanswered_at"] == T0 + 1
+    rig.jobs.step()
+    request = rig.api.requests[1]
+    assert (request.inside, request.last_unanswered_at) == (False, T0 + 1)
+
+
+def test_an_inside_job_dropped_during_its_attempt(rig):
+    rig.see()
+    rig.inside()
+    rig.api.script = [during(rig, lambda: rig.jobs.drop("front", inside=True), accepted(mode=2))]
+    assert rig.jobs.step() is None
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": None,
+                                        "inside": True}
+    assert rig.jobs.snapshot() == {"job": None, "last": None, "message": None}
 
 
 def test_the_knob_never_replaces_a_code(rig):

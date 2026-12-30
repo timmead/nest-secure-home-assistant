@@ -104,16 +104,16 @@
   .field { display: grid; gap: 5px; } .field input { width: 100%; }
   .step + .step { margin-top: 16px; }
   #pairwhy:empty, #pairresult:empty, #enrolresult:empty, #result:empty, #setupsteps:empty { display: none; }
-  #persondays { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
-  #persondays label { display: grid; justify-items: center; gap: 4px; font-size: 13px; }
-  #persondays input { width: 38px; height: 38px; border-radius: 50%; }
-  #persondays input::before { inset: 11px 13px 14px; width: 12px; height: 7px; border-radius: 0; background: none; box-shadow: none; transform: rotate(-45deg); }
-  #persondays input:checked::before { border: solid light-dark(#fff, #06222a); border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
+  .days { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+  .days label { display: grid; justify-items: center; gap: 4px; font-size: 13px; }
+  .days input { width: 38px; height: 38px; border-radius: 50%; }
+  .days input::before { inset: 11px 13px 14px; width: 12px; height: 7px; border-radius: 0; background: none; box-shadow: none; transform: rotate(-45deg); }
+  .days input:checked::before { border: solid light-dark(#fff, #06222a); border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
   dl { margin: 0; } dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 16px; } dl > div + div { border-top: 1px solid var(--line); }
   dd { margin: 0; color: var(--soft); text-align: end; overflow-wrap: anywhere; }
-  #locklist > div { padding: 11px 16px; } #locklist > div + div { border-top: 1px solid var(--line); }
-  #locklist label { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 12px; }
+  #locklist > div { padding: 11px 0; } .lockname, #locklist .note { padding: 0 16px; }
   #locklist .note { display: block; }
+  #lockerror:not(:empty) { position: sticky; bottom: 0; margin: 0; padding: 10px 16px; background: var(--ground); }  /* in view, however long the list */
   #lockstatus:empty, #lockjob:empty, #locknone:empty { display: none; }
   dialog { border: 0; border-radius: 20px; padding: 22px; width: min(340px, 90vw); background: var(--card); color: var(--ink); } dialog::backdrop { background: #0008; }
   dialog { text-align: center; }
@@ -282,7 +282,7 @@
         <label class="row"><span class="grow">PIN works</span><input id="personenabled" type="checkbox"></label>
         <label class="row"><span class="grow">Only at certain times</span><input id="personscheduled" type="checkbox"></label>
         <div id="personschedule">
-          <div id="persondays" role="group" aria-label="Days"></div>
+          <div id="persondays" class="days" role="group" aria-label="Days"></div>
           <label class="row"><span class="grow">From</span><input id="personstart" type="time"></label>
           <label class="row"><span class="grow">Until</span><input id="personend" type="time"></label>
           <label class="row"><span class="grow">First day</span><input id="personfirst" type="date"></label>
@@ -416,7 +416,7 @@
     <h2 id="lockstitle">Locks paired with the Guard</h2>
     <div id="locklist" class="card"></div>
     <p id="locknone" class="note foot"></p>
-    <p class="note foot">Unlocking with a code disarms the Guard.</p>
+    <p class="note foot">With a code, the Guard is disarmed from Home or Away. From inside, only from Home and only at the times you choose. It then stays off until somebody arms it again.</p>
     <h2>Messages</h2>
     <div class="card"><label class="row"><span class="grow">Notify</span><select id="locknotify"></select></label></div>
     <p id="lockstatus" class="note foot"></p>
@@ -1035,13 +1035,14 @@ async function saveOption(name) {
 // The people of Home Assistant and their PINs.
 const PIN_WARNINGS = { changing: "The old PIN may still work", not_yet_active: "The PIN does not work yet" };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const dayBoxes = DAYS.map((name) => {
+const makeDays = (into) => DAYS.map((name) => {
   const box = element("input", { type: "checkbox" });
   const label = element("label", {});
   label.append(name, box);
-  $("persondays").append(label);
+  into.append(label);
   return box;
 });
+const dayBoxes = makeDays($("persondays"));
 let editing = null;       // the person whose panel is open, as it was then
 let hidePin = null;
 const clock = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
@@ -1535,24 +1536,67 @@ function lockNote(lock) {
   if (lock.found && !lock.supported) return "Keypad unlocks from this type of lock aren't supported yet";
   return "";  // found is null before the first list: nothing is known
 }
+const CODE_TEXT = "Disarm when unlocked with a code", INSIDE_TEXT = "Disarm when unlocked from inside";
+const FIRST_WINDOW = { days: [1, 2, 3, 4, 5, 6, 7], start_min: 420, end_min: 660 };
 function makeLockRow() {
-  const box = element("input", { type: "checkbox" });
-  const name = element("span", {});
-  const area = element("span", { className: "sub" });
+  const row = element("div", {}), text = element("div", { className: "lockname" });
+  const name = element("div", {}), area = element("span", { className: "sub" });
   const note = element("span", { className: "note" });
-  const text = element("span", {});
   text.append(name, area);
-  const label = element("label", {});
-  label.append(box, text);
-  const row = element("div", {});
-  row.append(label, note);
-  const r = { row, box, name, area, note, id: null };
-  box.addEventListener("change", () => saveLocks({ device_id: r.id, linked: box.checked }));
+  const r = { row, name, area, note, id: null, inside: null, names: [],
+              unsaved: false };  // unsaved: its days and times cannot be saved as they are
+  const control = (type, label) => {
+    const input = element("input", { type });
+    r.names.push([input, label]);
+    return input;
+  };
+  const line = (label, input) => {
+    const line = element("label", { className: "row" });
+    line.append(element("span", { className: "grow", textContent: label }), input);
+    return line;
+  };
+  r.box = control("checkbox", CODE_TEXT);
+  r.insideBox = control("checkbox", INSIDE_TEXT);
+  r.start = control("time", "From");
+  r.end = control("time", "Until");
+  r.dayGroup = element("div", { className: "days" });
+  r.dayGroup.setAttribute("role", "group");
+  r.days = makeDays(r.dayGroup);
+  r.days.forEach((box, i) => r.names.push([box, DAYS[i]]));
+  r.names.push([r.dayGroup, "Days"]);
+  r.window = element("div", {});
+  r.window.append(r.dayGroup, line("From", r.start), line("Until", r.end));
+  row.append(text, line(CODE_TEXT, r.box), line(INSIDE_TEXT, r.insideBox), r.window, note);
+  r.box.addEventListener("change", () => saveLocks({ device_id: r.id, linked: r.box.checked }));
+  r.insideBox.addEventListener("change", () =>
+    saveLocks({ device_id: r.id, inside: r.insideBox.checked ? FIRST_WINDOW : null }));
+  for (const box of r.days) box.addEventListener("change", () => saveWindow(r));
+  // Not on change: a browser reports that for each part of a time while it is being typed.
+  for (const field of [r.start, r.end]) field.addEventListener("blur", (e) => saveWindow(r, e.relatedTarget));
   return r;
 }
+// next: what gets the focus instead of the time field that was left.
+function saveWindow(r, next) {
+  // A field that is disabled or hidden loses the focus too, and nobody has changed it.
+  if (lockSaving || !r.inside) return;
+  // An unchanged field keeps its saved number: the end of the day, 1440, is shown as 00:00.
+  const time = (field, saved) => (field.value === clock(saved) ? saved : minutes(field.value));
+  const to = { days: r.days.flatMap((box, i) => (box.checked ? [i + 1] : [])),
+    start_min: time(r.start, r.inside.start_min), end_min: time(r.end, r.inside.end_min) };
+  if (!to.days.length || !r.start.value || !r.end.value || to.start_min === to.end_min) {
+    r.unsaved = true;
+    $("lockerror").textContent = "Choose at least one day, and two different times";
+  } else if (to.days.join() !== r.inside.days.join() || to.start_min !== r.inside.start_min || to.end_min !== r.inside.end_min) {
+    saveLocks({ device_id: r.id, inside: to }, next);
+  } else if (r.unsaved) {  // back to what is saved
+    r.unsaved = false;
+    if (![...lockRows.values()].some((other) => other.unsaved)) $("lockerror").textContent = "";
+  }
+}
 // Not called while a save is in progress. A checkbox has no half-finished edit, so focus
-// does not hold one back.
-function renderLockList() {
+// does not hold one back. A time has one, and so have days and times that cannot be saved
+// yet: those stay as they are, unless force is set, after a save.
+function renderLockList(force) {
   const rows = new Map();
   let changed = false, others = 0;
   for (const lock of lockData.locks) {
@@ -1561,11 +1605,23 @@ function renderLockList() {
     changed ||= !lockRows.has(key);
     rows.set(key, r);
     r.id = lock.device_id;
+    r.inside = lock.inside;
     r.name.textContent = lock.name;
     r.area.textContent = lock.area || "";
     r.note.textContent = lockNote(lock);
+    for (const [control, label] of r.names) control.setAttribute("aria-label", `${label}, ${lock.name}`);
     r.box.checked = lock.linked;
     r.box.disabled = !(lock.supported || lock.linked);
+    r.insideBox.checked = !!lock.inside;
+    r.insideBox.disabled = !(lock.supported || lock.inside);
+    for (const input of [...r.days, r.start, r.end]) input.disabled = !lock.supported;
+    r.window.hidden = !lock.inside;
+    if (force || !lock.inside) r.unsaved = false;
+    if (!lock.inside || r.unsaved) continue;
+    r.days.forEach((box, i) => { box.checked = lock.inside.days.includes(i + 1); });
+    if (!force && [r.start, r.end].includes(document.activeElement)) continue;
+    r.start.value = clock(lock.inside.start_min);
+    r.end.value = clock(lock.inside.end_min);
   }
   const same = !changed && [...lockRows.keys()].join("\n") === [...rows.keys()].join("\n");
   lockRows = rows;
@@ -1586,18 +1642,20 @@ function renderPhones(force) {
 }
 function renderLockStatus() {
   $("lockstatus").textContent = lockUnknown ? "Status unknown: this page can't reach the app"
-    : lockData.listening ? "" : `Not listening: ${lockData.reason}`;
+    : !lockData.listening ? `Not listening: ${lockData.reason}`
+    : !lockData.time_zone && lockData.locks.some((lock) => lock.inside)
+      ? "Unlocking from inside does nothing yet: Home Assistant's time zone is not known" : "";
 }
 function renderLocks(force) {
   showLocks();
   if (!lockData) return;
-  renderLockList();
+  renderLockList(force);
   renderPhones(force);
   $("locknone").textContent = lockData.locks.length ? "" : "No locks found yet.";
   renderLockStatus();
   const job = lockData.job;
   $("lockjob").textContent = job
-    ? `${job.lock_name} was unlocked at ${when(job.at)}${slotText(job.slot)}: not disarmed yet.` : "";
+    ? `${job.lock_name} was unlocked${job.inside ? " from inside" : ""} at ${when(job.at)}${slotText(job.slot)}: not disarmed yet.` : "";
 }
 // A request given up after 10 s, the reading of its body included.
 async function lockRequest(abort, options) {
@@ -1627,10 +1685,14 @@ async function pollLocks() {
     if (lockPoll === abort) lockPoll = null;
   }
 }
-async function saveLocks(change) {
+// focus: the control to go on with, if it is not the one in use.
+async function saveLocks(change, focus) {
+  focus ||= document.activeElement;
   lockSaving = true; lockSaves += 1;
   if (lockPoll) { lockPoll.abort(); lockPoll = null; }  // its answer would be out of date
-  for (const r of lockRows.values()) r.box.disabled = true;
+  for (const r of lockRows.values()) {
+    for (const input of [r.box, r.insideBox, ...r.days, r.start, r.end]) input.disabled = true;
+  }
   $("locknotify").disabled = true;
   let lost = false;
   try {
@@ -1645,6 +1707,8 @@ async function saveLocks(change) {
   } finally {
     lockSaving = false; lockSaves += 1;
     renderLocks(true);  // what was saved, or back to what was saved before
+    // A disabled control cannot have the focus. Give it back, unless it is somewhere else by now.
+    if (!document.activeElement || document.activeElement === document.body) focus?.focus?.();
     if (lost) pollLocks();  // the save may have reached the app
   }
 }

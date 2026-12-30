@@ -88,10 +88,13 @@ For an inside job, these rules differ from those for a code unlock:
 | An arm from before the unlock is still being sent | Given up | Left alone |
 | An arm through the app has no newer report from the Guard yet, or had no answer in the last 60 seconds | Send | Wait |
 | An arm through the app is waiting for its turn to be sent | Given up | Wait |
+| A panic was asked for through the app in the 15 minutes before the unlock, and not refused | Send | Leave it alone; end silently |
 | An arm to Away was sent through the app and not refused, and that was less than 60 seconds ago or the Guard's counter is still the one from before it | Send | Wait |
 | The time of the last report is in the future, after the clock was set back | Send | Wait |
 | The Guard is armed, and its counter differs or its mode is not Home | Depends on the order; may send a message | End, without a message unless "still trying" was sent |
 | The Guard has not been heard from since the unlock | Send again for 60 seconds | Send once, then wait for a report |
+
+An inside attempt never queues for its turn to send: if another command is being sent, it tries again a moment later. Otherwise it would hold up a code entered meanwhile.
 
 Hearing from the Guard after an arm does not prove that it has reported the arm: a sign of life counts as hearing from it. That is why the counter decides.
 

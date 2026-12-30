@@ -1572,9 +1572,32 @@ function makeLockRow() {
     saveLocks({ device_id: r.id, inside: r.insideBox.checked ? FIRST_WINDOW : null }));
   for (const box of r.days) box.addEventListener("change", () => saveWindow(r));
   // Not on change: a browser reports that for each part of a time while it is being typed.
-  for (const field of [r.start, r.end]) field.addEventListener("blur", (e) => saveWindow(r, e.relatedTarget));
+  for (const field of [r.start, r.end]) field.addEventListener("blur", (e) => leaveTime(r, e.relatedTarget));
   return r;
 }
+// Pressing the mouse on a control takes the focus from a time field before the click counts.
+// A save at that moment would disable the control, and the click would be lost.
+let lockPressed = false;
+let lockLeft = null;     // the times to save after the click
+function leaveTime(r, next) {
+  if (!lockPressed) saveWindow(r, next);
+  else if (!lockSaving && r.inside) lockLeft = { r, start: r.start.value, end: r.end.value };
+}
+function saveLeft() {
+  const left = lockLeft;
+  lockLeft = null;
+  if (!left || !left.r.inside) return;
+  left.r.start.value = left.start;  // the save of the click may have put others there
+  left.r.end.value = left.end;
+  saveWindow(left.r);
+}
+$("locks").addEventListener("mousedown", (e) => {
+  lockPressed = e.button === 0 && e.target !== $("locknotify");  // the menu of a select takes the mouseup
+});
+window.addEventListener("mouseup", () => {
+  lockPressed = false;
+  setTimeout(() => { if (!lockSaving) saveLeft(); }, 0);  // the click comes after this event
+});
 // next: what gets the focus instead of the time field that was left.
 function saveWindow(r, next) {
   // A field that is disabled or hidden loses the focus too, and nobody has changed it.
@@ -1617,7 +1640,7 @@ function renderLockList(force) {
     for (const input of [...r.days, r.start, r.end]) input.disabled = !lock.supported;
     r.window.hidden = !lock.inside;
     if (force || !lock.inside) r.unsaved = false;
-    if (!lock.inside || r.unsaved) continue;
+    if (!lock.inside || r.unsaved || (!force && lockLeft?.r === r)) continue;
     r.days.forEach((box, i) => { box.checked = lock.inside.days.includes(i + 1); });
     if (!force && [r.start, r.end].includes(document.activeElement)) continue;
     r.start.value = clock(lock.inside.start_min);
@@ -1694,12 +1717,13 @@ async function saveLocks(change, focus) {
     for (const input of [r.box, r.insideBox, ...r.days, r.start, r.end]) input.disabled = true;
   }
   $("locknotify").disabled = true;
-  let lost = false;
+  let lost = false, saved = false;
   try {
     const r = await lockRequest(new AbortController(), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
     });
-    if (r.ok) { lockData = r.body; lockUnknown = false; }
+    saved = r.ok;
+    if (saved) { lockData = r.body; lockUnknown = false; }
     $("lockerror").textContent = r.ok ? "" : r.body.error;
   } catch (err) {
     lost = lockUnknown = true;
@@ -1709,6 +1733,7 @@ async function saveLocks(change, focus) {
     renderLocks(true);  // what was saved, or back to what was saved before
     // A disabled control cannot have the focus. Give it back, unless it is somewhere else by now.
     if (!document.activeElement || document.activeElement === document.body) focus?.focus?.();
+    if (saved) saveLeft(); else lockLeft = null;
     if (lost) pollLocks();  // the save may have reached the app
   }
 }

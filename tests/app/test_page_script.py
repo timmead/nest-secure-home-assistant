@@ -526,6 +526,66 @@ run(async () => {
 """)
 
 
+# A time is typed, then the mouse is pressed on something else: the field is left before the click counts.
+PRESS = r"""
+const press = (target) => { elements.locks.listeners.mousedown({ button: 0, target }); leave(until(0)); };
+const release = async () => {
+  listeners.mouseup();
+  for (const [id, { f, ms }] of [...timers]) if (ms === 0) { timers.delete(id); f(); }
+  await settle(); await settle();
+};
+const typed = async () => {
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  until(0).value = "12:00";
+};
+const later = { ...window1, end_min: 720 };
+"""
+
+
+@pytest.mark.parametrize("then, posts", [
+    ("day(0, 7).checked = true; change(day(0, 7));", "[{ inside: { ...later, days: [1, 3, 7] } }]"),
+    ("inside(0).checked = false; change(inside(0));", "[{ inside: null }]"),
+    ("box(0).checked = true; change(box(0));", "[{ linked: true }, { inside: later }]"),
+    ("server.post = refuse; box(0).checked = true; change(box(0));", "[{ linked: true }]"),
+    ("", "[{ inside: later }]"),
+], ids=["a day", "from inside", "with a code", "a save that fails", "nothing"])
+def test_a_click_right_after_a_time_was_typed(tmp_path, then, posts):
+    in_stub_browser(tmp_path, WINDOW + PRESS + """
+run(async () => {
+  await typed();
+  press(box(0));
+  assert.strictEqual(server.posts.length, 0);
+  assert(!controls(0).some((c) => c.disabled));  // or the click would be lost
+  await poll();  // a slow press
+  listeners.mouseup();
+  %s
+  await release();
+  assert.deepStrictEqual(server.posts, %s.map((change) => ({ device_id: "front", ...change })));
+  if (front.inside) assert.deepStrictEqual(shown(0), [front.inside.days, "07:00", clock(front.inside.end_min)]);
+  assert.strictEqual(text("lockerror"), server.post === refuse ? "The change was not saved" : "");
+  // the next field that is left with the keyboard is saved at once
+  if (!front.inside) return;
+  server.post = accept;
+  server.posts.length = 0;
+  from(0).value = "08:00";
+  leave(from(0));
+  assert.strictEqual(server.posts.length, 1);
+});
+""" % (then, posts))
+
+
+def test_opening_the_choice_of_phone_does_not_hold_back_a_time(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + PRESS + """
+run(async () => {
+  await typed();
+  press(select());  // its menu may take the release of the mouse
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: later }]);
+});
+""")
+
+
 def test_days_and_times_that_cannot_be_saved(tmp_path):
     in_stub_browser(tmp_path, WINDOW + """
 run(async () => {

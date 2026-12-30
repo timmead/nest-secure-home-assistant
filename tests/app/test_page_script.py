@@ -38,8 +38,8 @@ def test_inline_script_parses(tmp_path):
 @pytest.mark.parametrize("text", [
     'id="locks"',
     "Locks paired with the Guard",
-    "With a code, the Guard is disarmed from Home or Away. From inside, only from Home and only at the "
-    "times you choose. It then stays off until somebody arms it again.",
+    "With a code, the Guard is disarmed from Home or Away. From inside, only at the times you "
+    "choose, and it is meant only for a Guard armed Home. It then stays off until somebody arms it again.",
     "Keypad unlocks from this type of lock aren't supported yet",
     "Not found in Home Assistant",
     "[hidden] { display: none !important; }",  # their own display would show them

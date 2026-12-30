@@ -102,7 +102,7 @@ Hearing from the Guard after an arm does not prove that it has reported the arm:
 
 ### What the user sees
 
-- **Page:** under the list, "With a code, the Guard is disarmed from Home or Away. From inside, only from Home and only at the times you choose. It then stays off until somebody arms it again."
+- **Page:** under the list, "With a code, the Guard is disarmed from Home or Away. From inside, only at the times you choose, and it is meant only for a Guard armed Home. It then stays off until somebody arms it again."
 - **While pending:** "Front Door Lock was unlocked from inside at 7:42 AM: not disarmed yet."
 - **Activity:** "disarmed by Front Door Lock (from inside)".
 - **Messages:** as for a code unlock. The one for a setting turned off becomes "The setting for Front Door Lock was turned off, so the app stopped trying."

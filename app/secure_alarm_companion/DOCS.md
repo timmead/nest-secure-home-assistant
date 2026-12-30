@@ -107,7 +107,7 @@ The Guard's built-in Google Assistant setting is never sent: Assistant cannot wo
 Unlocking a door can disarm the Guard. Once the Guard is enrolled, open *Settings*, *Locks* on the app's page. Each lock has two settings, and each works without the other:
 
 - *Disarm when unlocked with a code*: a code entered at the lock's keypad disarms the Guard, whether it is armed Home or Away.
-- *Disarm when unlocked from inside*: turning the knob disarms the Guard. It is meant only for a Guard armed Home (one rare case is below), at the times you choose.
+- *Disarm when unlocked from inside*: turning the knob disarms the Guard. It is meant only for a Guard armed Home (rare exceptions are below), at the times you choose.
 
 Both are off at first. Only locks connected through Home Assistant's Z-Wave JS integration work for now; other locks are listed but cannot be ticked.
 
@@ -115,7 +115,7 @@ Both are off at first. Only locks connected through Home Assistant's Z-Wave JS i
 
 This is for leaving in the morning while the Guard is armed Home.
 
-**The risk:** during the chosen times, anyone who can turn the knob switches the alarm off, if no alarm is running yet. They need not get in: reaching the knob, for example through a broken pane, is enough. Once an unlock has counted, the app keeps trying for up to 15 minutes, so it can also switch off a full alarm or a panic that starts afterwards.
+**The risk:** during the chosen times, anyone who can turn the knob switches the alarm off, if the app knows of no alarm running yet. They need not get in: reaching the knob, for example through a broken pane, is enough. Once an unlock has counted, the app keeps trying for up to 15 minutes, so it can also switch off a full alarm or a panic that starts afterwards.
 
 When you turn the setting on, it is set to every day, *From* 07:00, *Until* 11:00. Change the days and times as you like. Turning it off and on again puts these back.
 
@@ -125,7 +125,8 @@ When you turn the setting on, it is set to every day, *From* 07:00, *Until* 11:0
 - When you turn the knob, the Guard must be armed Home, with no alarm, entry countdown or panic already running. The app must also know this, so it needs to have heard from the Guard in about the last 3 minutes.
 - Opening the door may start the entry countdown. What matters is when the app learns of the countdown from the Guard. If that is before the lock's report arrives, the unlock does nothing and the countdown runs on. If it is later, the disarm goes on. Know your Guard passcode.
 - It does not disarm a Guard that is armed Away. After you arm to Away from Home Assistant, the app holds an inside unlock back until the Guard has reported that arm, and then leaves it armed.
-- **One rare case is left:** the Guard is out of contact, somebody arms it Away at its keypad, and the knob is turned before the Guard reports again. The app can then switch Away off.
+- After a panic from Home Assistant, unlocking from inside does not disarm for 15 minutes, unless the Guard refused the panic.
+- **Rare cases are left:** the Guard is out of contact, and before it reports again somebody arms it Away at its keypad, or an alarm starts. For up to about 3 minutes, the app still believes that the Guard is armed Home and quiet. If the knob is turned then, the app can switch Away or that alarm off.
 - The lock reports a key the same way as the knob, so unlocking with a key can count too.
 - If an unlock from inside does not count, nothing happens and there is no message. The app's log often says why.
 

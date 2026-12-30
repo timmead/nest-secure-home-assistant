@@ -57,7 +57,7 @@ Entryway
 
 A Z-Wave Access Control notification with `command_class` 113, `type` 6 and `event` 2; in the logbook, the text `'Manual unlock operation'`. The user's lock has reported that text.
 
-The window is judged once, by the time of the unlock in Home Assistant's own time zone, read from Home Assistant when the app connects and when the *Locks* screen is open. A retry may therefore go out after the window ends. While the time zone is unknown, inside unlocks do nothing and the page says so.
+The window is judged once, by the time of the unlock in Home Assistant's own time zone, read from Home Assistant when the app connects, when the *Locks* screen is open, and every hour while an inside setting is on. A retry may therefore go out after the window ends. While the time zone is unknown, inside unlocks do nothing and the page says so.
 
 ### What the Guard was doing at that moment
 

@@ -5,14 +5,14 @@ import CompanionAPI
 import Foundation
 import HAClient
 
-func say(_ what: String, _ values: [String: String] = [:]) {
-    let line = try! JSONEncoder().encode(values.merging(["what": what]) { $1 })
-    FileHandle.standardOutput.write(line + Data("\n".utf8))
+if CommandLine.arguments.dropFirst().first == "guard" {
+    await setUpGuard()
+    exit(0)
 }
 
 let http = URLSessionHTTP()
 guard let address = InstanceAddress(CommandLine.arguments.dropFirst().first ?? "") else {
-    say("usage: companion-probe <address>")
+    say("usage: companion-probe <address> | guard")
     exit(2)
 }
 
@@ -54,11 +54,6 @@ final class Reporter {
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
-}
-
-func bytes(_ hex: String) -> Data {
-    let digits = hex.compactMap(\.hexDigitValue)
-    return Data(stride(from: 0, to: digits.count - 1, by: 2).map { UInt8(digits[$0] * 16 + digits[$0 + 1]) })
 }
 
 let alarm = HomeAssistantAlarm(session: session, http: http)

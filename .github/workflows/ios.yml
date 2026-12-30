@@ -5,6 +5,8 @@ on:
     paths: &paths
       - ios/**
       - tests/ios/**
+      - tests/hw/**
+      - contract/ble/**
       - contract/companion/**
       - custom_components/**
       - scripts/test-ios-client.sh

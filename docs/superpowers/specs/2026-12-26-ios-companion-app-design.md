@@ -127,11 +127,18 @@ Upstream's Python tool has this step (`--register-service`), but it has not been
 | Add service registration | Section 4.3, step 5 |
 | Record a redacted trace | Field failures are otherwise impossible to diagnose |
 
+**Done on 2026-12-29** in `ios/CompanionKit/Sources/GuardBLE`, and tried only with a simulated Guard. What was found on the way:
+
+- OpenWeave ends the connection when a packet number is acknowledged twice, or a packet is not acknowledged within 15 seconds. Its own side acknowledges after 2.5 seconds. Ours does so after 0.15 seconds, as the Python tool does, and at once within a message.
+- Upstream's texts for a failed Wi-Fi join do not fit OpenWeave's codes. Code 2 is "too many networks" and not "network not found", and 3 is "invalid configuration" and not "wrong password". A failed join is 9 or 10, and neither says whether the name or the password is wrong.
+- A wrong Entry Key shows only in the last step. An earlier failure means something else.
+- Upstream's arithmetic divides bit by bit, which is slow in a debug build. Ours uses Montgomery's method.
+
 Upstream's code only joins WPA2-Personal networks with a password of 8 to 63 characters. Open, enterprise, WPA3-only and hidden networks are out of scope for the first version, and the app must say so before it starts.
 
 ### 4.5 Interrupted provisioning
 
-The dangerous gap is after the Guard has a fabric and before the HA app knows about it. The phone therefore saves the node ID and fabric ID as soon as it reads them, and retries the hand-off on next launch. The Entry Key is not saved; the user scans or types it again. If the phone is lost at that point, another phone can take over with the Entry Key, if *adopt* works (I4).
+The dangerous gap is after the Guard has a fabric and before the HA app knows about it. The phone therefore saves the node ID and fabric ID as soon as it reads them, and retries the hand-off on next launch. It also saves the node ID before it asks the Guard for a fabric. Otherwise a Guard whose answer is lost would look like somebody else's, and only a factory reset would help. The Entry Key is not saved; the user scans or types it again. If the phone is lost at that point, another phone can take over with the Entry Key, if *adopt* works (I4).
 
 If joining Wi-Fi fails, the app removes the network and lets the user retry. The Guard then has a fabric but no Wi-Fi, which the check in 4.2 would reject. The retry must be allowed when the fabric ID matches the one this phone just saved.
 
@@ -382,6 +389,8 @@ I5 mattered most for Tags, because NFC is the chosen method. The Tag itself take
 | 6. Release | Recovery tests, accessibility, documentation, TestFlight | All |
 
 **Phase 2 so far** (2026-12-26, see [ios/README.md](../../../ios/README.md)): sign-in, the alarm screen with arm, disarm and panic, the demo, finding Home Assistant again after its address has changed, and recent activity. Still missing: spike I7 on a real iPhone, and a look at which arming events the real Guard reports, because the simulator's are made up.
+
+**Phase 3 so far** (2026-12-29): the Bluetooth part, without screens and without the hand-off to the HA app. A test screen in debug builds only reads from a Guard. If a Guard that is set up still advertises, it answers I1 and most of I2 without a reset.
 
 **Phases 4 and 5 so far** (2026-12-27): the phone has people, PINs, the right to disarm and the Guard's options, as the HA app does. They came before phase 3 because that needs the spikes on a reset Guard. Since 2026-12-28 both front ends also add, set up and remove Detects. That was built before spike I3, because nothing else could start a pairing with a real Detect. The label's code is not known either (I6), so the phone takes a key from it only if it is the key alone or OpenWeave's own format, and otherwise from the print when it is tapped. Still missing: spikes I3 and I6, and the test modes with the open and close test that ends a pairing. Tags came once I5 had passed: the phone adds them, and both front ends rename, hand over, turn off and remove them. Upstream leaves a Tag on outside the times of its person's PIN; the HA app turns it off then.
 

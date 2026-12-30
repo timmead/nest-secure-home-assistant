@@ -34,6 +34,7 @@ targets:
         NSAppTransportSecurity: {NSAllowsLocalNetworking: true}
         NSBonjourServices: [_home-assistant._tcp]
         NSLocalNetworkUsageDescription: Finds Home Assistant on your network and talks to it.
+        NSBluetoothAlwaysUsageDescription: Finds a Guard nearby and sets it up.
         NSCameraUsageDescription: Reads the Entry Key from the back of a Detect. No picture is kept.
         NFCReaderUsageDescription: Reads a Tag, so that it can turn off the alarm.
         # What a Tag calls itself. TagReader has it too.

@@ -237,7 +237,8 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 self._lock_disarm()
                 return
             if path == ARM_PATH:
-                with arms.request(ctx.command_file):
+                with arms.request(ctx.command_file, counter=lambda: lock_disarm.read_counter(
+                        api, layout, ctx.sac_old_report)):
                     super().do_POST()
                 return
             super().do_POST()

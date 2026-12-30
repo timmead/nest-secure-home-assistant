@@ -9,11 +9,11 @@ ARMED = ArmState(True, 3, 7, heard_at=990.0)  # armed Away, counter as at the un
 REQ = Request(UNLOCK, 7, baseline_heard_at=990.0)
 
 
-def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None, stuck=None):
+def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None, stuck=None, **more):
     """app_arm: when an arm through the app was asked for, and sent unless sent_at is given."""
     return decide(state, req, arm_asked_at=app_arm,
                   arm_sent_at=app_arm if sent_at is None else sent_at,
-                  unanswered_arm=stuck, now=now)
+                  unanswered_arm=stuck, now=now, **more)
 
 
 def test_action_values():
@@ -228,3 +228,21 @@ def test_inside_sends_again_only_after_a_new_report():
 
 def test_an_alarm_does_not_matter_here():
     assert run(replace(HOME, alarm=True), INSIDE) is Action.SEND
+
+
+def test_an_inside_unlock_waits_while_an_arm_is_pending():
+    assert run(HOME, INSIDE, arm_pending=True) is Action.WAIT
+    assert run(replace(HOME, mode=3), INSIDE, arm_pending=True) is Action.ARMED_AGAIN
+    assert run(arm_pending=True) is Action.SEND  # a code unlock does not care
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"now": UNLOCK + 5}, {"now": UNLOCK + 80}, {"app_arm": UNLOCK - 1, "now": UNLOCK + 2},
+])
+def test_inside_does_not_believe_a_report_from_the_future(kwargs):
+    assert run(replace(HOME, heard_at=UNLOCK + 500), INSIDE, **kwargs) is Action.WAIT
+
+
+def test_inside_without_a_baseline_or_a_counter():
+    assert run(HOME, replace(INSIDE, baseline_counter=None)) is Action.ORDER_UNKNOWN
+    assert run(replace(HOME, counter=None), INSIDE) is Action.WAIT

@@ -290,9 +290,8 @@ def test_an_inside_unlock_leaves_the_pending_resend_of_an_away_arm(app, monkeypa
     def outcome():
         return app.disarm(unlock_at, baseline=8, inside=True)["outcome"]
 
-    outcome()  # waits for the lock, which the resend holds
+    assert outcome() == "armed_again"  # it waited for the lock, which the resend held
     assert arming.status() == 200
-    wait_for(lambda: outcome() == "armed_again")  # once the Guard has reported Away
     assert app.gateway.sent == [3, 3] and app.state()["mode"] == 3
 
 
@@ -301,6 +300,86 @@ def test_inside_disarms_home_only(app, mode, outcome, sent):
     app.gateway.keypad_arm(mode)
     assert app.disarm(baseline=8, inside=True)["outcome"] == outcome
     assert app.gateway.sent == sent
+
+
+def age_arms(app, seconds):
+    """As if every arm through the app so far had been that much earlier."""
+    watch, key = app.api.sac_arm_watch, str(app.ctx.command_file)
+    watch._asked[key] -= seconds
+    watch._sent[key] -= seconds
+    if key in watch._away:
+        sent_at, counter = watch._away[key]
+        watch._away[key] = (sent_at - seconds, counter)
+
+
+def test_an_away_arm_that_is_not_reported_yet_holds_back_an_inside_disarm(app):
+    app.gateway.keypad_arm(2)
+    old_report = app.layout.state_file.read_bytes()
+    assert app.app_arm()[0] == 200
+    app.layout.state_file.write_bytes(old_report)  # still Home, and then a sign of life
+    age_arms(app, 5)
+    app.date_report(1, keys=["last_keepalive_utc"])
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "waiting"
+    age_arms(app, 60)  # for as long as the counter is the one from before the arm
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "waiting"
+    assert app.gateway.sent == [3]
+    app.gateway.set_guard()  # the report arrives
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "armed_again"
+
+
+def test_an_away_arm_waiting_for_its_turn_holds_back_an_inside_disarm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    go, lock = threading.Event(), app.ctx._cmd_lock
+
+    class Gate(SignallingLock):
+        """Upstream takes the lock with "with": held up there. A lock disarm gets past it."""
+
+        def __enter__(self):
+            self.wanted.set()
+            assert go.wait(5)
+            self.lock.acquire()
+
+    gate = Gate(lock)
+    monkeypatch.setattr(app.ctx, "_cmd_lock", gate)
+    answers = []
+    arming = threading.Thread(target=lambda: answers.append(app.app_arm()), daemon=True)
+    arming.start()
+    assert gate.wanted.wait(5)
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "waiting"
+    assert app.gateway.sent == []
+    go.set()
+    arming.join(timeout=5)
+    assert answers[0][0] == 200 and app.gateway.sent == [3]
+
+
+def test_an_old_away_arm_does_not_block_inside_disarms(app):
+    app.gateway.keypad_arm(2)
+    assert app.app_arm()[0] == 200
+    app.gateway.keypad_arm(1)
+    app.gateway.keypad_arm(2)
+    age_arms(app, 61)
+    assert app.disarm(baseline=11, inside=True)["outcome"] == "disarmed"
+    assert app.gateway.sent == [3, 1]
+
+
+def test_a_reported_arm_to_home_does_not_block_an_inside_disarm(app):
+    assert app.app_arm("HOME_AND_GUARDING")[0] == 200
+    age_arms(app, 5)  # so the report is from after it
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "disarmed"
+    assert app.gateway.sent == [2, 1]
+
+
+def test_a_silent_guard_gets_one_inside_disarm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    app.gateway.set_silent(True)
+    short_timeout(monkeypatch, app.api)
+    unlock_at = time.time()
+    first = app.disarm(unlock_at, baseline=8, inside=True)
+    assert first["outcome"] == "no_answer"
+    second = app.disarm(unlock_at, baseline=8, inside=True,
+                        last_unanswered_at=first["attempt_at"])
+    assert second["outcome"] == "waiting"
+    assert app.gateway.sent == [1]
 
 
 @pytest.mark.parametrize("value", [1, "true", None])
@@ -1329,3 +1408,32 @@ def test_client_says_that_an_unlock_was_from_inside(monkeypatch):
     monkeypatch.setattr(client, "_call", lambda *a, **k: seen.append(a[2]))
     client.lock_disarm(Request(1.0, 2, inside=True))
     assert seen[0]["inside"] is True
+
+
+@pytest.mark.parametrize("result, args, pending", [
+    ({"ok": True}, ARM, True), (LOST, ARM, True), ({"ok": True}, "junk", True),
+    (NO, ARM, False), (UNSENT, ARM, False),
+    ({"ok": True}, "1524010235", False), ({"ok": True}, DISARM, False),  # Home, and off
+])
+def test_which_arms_are_pending(result, args, pending):
+    api, watch = watched(result, clock=lambda: 100.0)
+    send(api, args=args)
+    assert watch.pending("cmd", ArmState(True, 2, 7, heard_at=99.0), now=101.0) is pending
+
+
+@pytest.mark.parametrize("before, counter, heard_at, now, pending", [
+    (7, 8, 101.0, 159.9, True),   # 60 s whatever the report says
+    (7, 8, 101.0, 40.0, True),    # the clock was set back
+    (7, 8, 101.0, 160.0, False),
+    (7, 7, 900.0, 1000.0, True),  # for as long as the counter has not moved
+    (None, 8, 160.0, 1000.0, True),  # no counter: heard from after the 60 s
+    (None, 8, 160.1, 1000.0, False),
+    (None, 8, None, 1000.0, True),
+])
+def test_how_long_an_away_arm_is_pending(before, counter, heard_at, now, pending):
+    watch = ArmWatch(clock=lambda: 100.0)
+    api = types.SimpleNamespace(dispatch_guard_command=watch.wrap(lambda *a, **k: {"ok": True}))
+    with watch.request("cmd", counter=lambda: before):
+        send(api)
+    watch._in_progress.clear()
+    assert watch.pending("cmd", ArmState(True, 2, counter, heard_at=heard_at), now=now) is pending

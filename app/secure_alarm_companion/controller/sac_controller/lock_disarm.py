@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import command_retry
-from .arm_decision import DISARMED_MODE, Action, ArmState, Request, decide
+from .arm_decision import DISARMED_MODE, LATE_ARM_S, Action, ArmState, Request, decide
 from .paths import Layout
 
 ARM_PROFILE = "0x235a0303"
@@ -24,6 +24,7 @@ PANIC_PROFILE = "0x235a0307"
 QUIET, RUNNING = 1, (2, 3)  # field_1 of those two; 2 is the entry countdown, 3 the alarm
 # Upstream's arm args start {1: mode}; this is how they start when the mode is disarmed.
 DISARM_ARGS_PREFIX = "15240101"
+HOME_ARGS_PREFIX = "15240102"
 # The times in the state file that show when the Guard was last heard from.
 HEARD_KEYS = ("last_notify_utc", "last_keepalive_utc", "subscribed_at_utc")
 # How long to wait for another command; a later send could outlive the caller's patience.
@@ -66,6 +67,12 @@ def report_times(state_file: Path) -> tuple | None:
     return tuple(state.get(key) for key in HEARD_KEYS) if isinstance(state, dict) else None
 
 
+def read_counter(api: Any, layout: Layout, old_report: tuple | None) -> int | None:
+    """The arming counter, if the report can be believed."""
+    state = read_arm_state(api, layout, old_report)
+    return state.counter if state.ready else None
+
+
 def read_arm_state(api: Any, layout: Layout, old_report: tuple | None) -> ArmState:
     """Mode, counter, alarm and last-heard time, all from one read of the state file.
 
@@ -91,9 +98,20 @@ def read_arm_state(api: Any, layout: Layout, old_report: tuple | None) -> ArmSta
 
 
 class _ArmRequest:
-    def __init__(self, asked_at: float):
+    def __init__(self, asked_at: float, read_counter: Callable[[], int | None] | None):
         self.asked_at = asked_at
+        self.read_counter = read_counter
         self.superseded = False
+
+
+def _counter_before(request: _ArmRequest | None) -> int | None:
+    """The arming counter just before a send; None if it cannot be read."""
+    if request is None or request.read_counter is None:
+        return None
+    try:
+        return request.read_counter()
+    except Exception:  # never stops an arm
+        return None
 
 
 class ArmWatch:
@@ -110,15 +128,20 @@ class ArmWatch:
         self._asked: dict[str, float] = {}
         self._sent: dict[str, float] = {}
         self._unanswered: dict[str, tuple[float, float]] = {}
+        self._away: dict[str, tuple[float, int | None]] = {}  # sent at, counter before
         self._in_progress: dict[str, list[_ArmRequest]] = {}
         self._thread = threading.local()
 
     @contextmanager
-    def request(self, command_file: Any) -> Iterator[None]:
-        """Around the whole handling of one arm request, on the thread that sends it."""
+    def request(self, command_file: Any,
+                counter: Callable[[], int | None] | None = None) -> Iterator[None]:
+        """Around the whole handling of one arm request, on the thread that sends it.
+
+        counter reads the arming counter in the Guard's report.
+        """
         key = str(command_file)
         with self._lock:  # so that supersede() sees every request from before it
-            request = _ArmRequest(self._clock())
+            request = _ArmRequest(self._clock(), counter)
             self._in_progress.setdefault(key, []).append(request)
         self._thread.request = request
         try:
@@ -147,19 +170,23 @@ class ArmWatch:
             request = getattr(self._thread, "request", None)
             if request is not None and request.superseded:
                 return {"ok": False, "detail": SUPERSEDED}
+            away = (kwargs.get("profile_id") == ARM_PROFILE and not str(
+                kwargs.get("args_tlv_hex")).startswith((DISARM_ARGS_PREFIX, HOME_ARGS_PREFIX)))
+            counter = _counter_before(request) if away else None
             started = self._clock()
             try:
                 res = dispatch(*args, **kwargs)
             except BaseException:
-                self._record(args, kwargs, started, None)
+                self._record(args, kwargs, started, None, away, counter)
                 raise
-            self._record(args, kwargs, started, res)
+            self._record(args, kwargs, started, res, away, counter)
             return res
 
         watched.__wrapped__ = dispatch  # type: ignore[attr-defined]
         return watched
 
-    def _record(self, args: tuple, kwargs: dict, started: float, res: Any) -> None:
+    def _record(self, args: tuple, kwargs: dict, started: float, res: Any,
+                away: bool, counter: int | None) -> None:
         if kwargs.get("profile_id") != ARM_PROFILE:
             return
         accepted, detail = (res.get("ok"), res.get("detail")) if isinstance(res, dict) else (False, None)
@@ -177,6 +204,9 @@ class ArmWatch:
         if refused or str(kwargs.get("args_tlv_hex")).startswith(DISARM_ARGS_PREFIX):
             return
         asked_at = self.note_arm(command_file, started)
+        if away:
+            with self._lock:
+                self._away[str(command_file)] = (started, counter)
         if not accepted:
             with self._lock:
                 self._unanswered[str(command_file)] = (asked_at, started)
@@ -197,6 +227,27 @@ class ArmWatch:
         key = str(command_file)
         with self._lock:
             return self._asked.get(key), self._sent.get(key)
+
+    def pending(self, command_file: Any, state: ArmState, now: float) -> bool:
+        """Whether an inside disarm must wait: an arm may still undo or be undone by it.
+
+        True while an arm request is in progress, as the command lock is not first come,
+        first served. And after an arm to Away: hearing from the Guard does not prove that
+        it has reported the arm, so it takes a counter that has moved.
+        """
+        key = str(command_file)
+        with self._lock:
+            if self._in_progress.get(key):
+                return True
+            away = self._away.get(key)
+        if away is None:
+            return False
+        sent_at, before = away
+        if now - sent_at < LATE_ARM_S:  # also while the clock is behind
+            return True
+        if before is None:
+            return state.heard_at is None or state.heard_at <= sent_at + LATE_ARM_S
+        return state.counter == before
 
     def unanswered_arm(self, command_file: Any) -> tuple[float, float] | None:
         """(asked for, sent) of the last arm without an answer, if the Guard has answered none since."""
@@ -277,8 +328,10 @@ def _attempt_locked(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmW
                     clock: Callable[[], float]) -> dict:
     state = read_arm_state(api, layout, ctx.sac_old_report)
     asked_at, sent_at = arms.last_arm(ctx.command_file)
+    now = clock()
     action = decide(state, req, arm_asked_at=asked_at, arm_sent_at=sent_at,
-                    unanswered_arm=arms.unanswered_arm(ctx.command_file), now=clock())
+                    unanswered_arm=arms.unanswered_arm(ctx.command_file),
+                    arm_pending=req.inside and arms.pending(ctx.command_file, state, now), now=now)
     if action is not Action.SEND:
         return _answer(action.value, None, state)
     # ctx is one server's: once the Guard refuses the service user, use the owner.

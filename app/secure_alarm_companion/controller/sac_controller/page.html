@@ -1544,16 +1544,17 @@ function makeLockRow() {
   const note = element("span", { className: "note" });
   text.append(name, area);
   const r = { row, name, area, note, id: null, inside: null, names: [],
-              unsaved: false };  // unsaved: its days and times cannot be saved as they are
+              unsaved: false,  // its days and times cannot be saved as they are
+              filled: {} };    // what the page last put into its days and times
   const control = (type, label) => {
     const input = element("input", { type });
     r.names.push([input, label]);
     return input;
   };
   const line = (label, input) => {
-    const line = element("label", { className: "row" });
-    line.append(element("span", { className: "grow", textContent: label }), input);
-    return line;
+    const whole = element("label", { className: "row" });
+    whole.append(element("span", { className: "grow", textContent: label }), input);
+    return whole;
   };
   r.box = control("checkbox", CODE_TEXT);
   r.insideBox = control("checkbox", INSIDE_TEXT);
@@ -1578,33 +1579,51 @@ function makeLockRow() {
 // Pressing the mouse on a control takes the focus from a time field before the click counts.
 // A save at that moment would disable the control, and the click would be lost.
 let lockPressed = false;
-let lockLeft = null;     // the times to save after the click
+let lockLeft = null;     // the typed times to save after the click
 function leaveTime(r, next) {
   if (!lockPressed) saveWindow(r, next);
-  else if (!lockSaving && r.inside) lockLeft = { r, start: r.start.value, end: r.end.value };
+  else if (!lockSaving && r.inside) {
+    lockLeft = { r, typed: ["start", "end"].filter((k) => r[k].value !== r.filled[k]).map((k) => [k, r[k].value]) };
+  }
 }
 function saveLeft() {
   const left = lockLeft;
   lockLeft = null;
   if (!left || !left.r.inside) return;
-  left.r.start.value = left.start;  // the save of the click may have put others there
-  left.r.end.value = left.end;
+  for (const [k, value] of left.typed) left.r[k].value = value;  // the save of the click may have put others there
   saveWindow(left.r);
 }
 $("locks").addEventListener("mousedown", (e) => {
   lockPressed = e.button === 0 && e.target !== $("locknotify");  // the menu of a select takes the mouseup
 });
-window.addEventListener("mouseup", () => {
-  lockPressed = false;
-  setTimeout(() => { if (!lockSaving) saveLeft(); }, 0);  // the click comes after this event
-});
+// The release of the mouse is not reported after a drag or a menu, so a key ends the press too.
+for (const name of ["mouseup", "contextmenu", "dragstart", "keydown"]) {
+  window.addEventListener(name, () => {
+    if (!lockPressed) return;
+    lockPressed = false;
+    setTimeout(() => { if (!lockSaving) saveLeft(); }, 0);  // the click comes after this event
+  });
+}
+const checkedDays = (r) => r.days.flatMap((box, i) => (box.checked ? [i + 1] : []));
+function fillDays(r) {
+  r.days.forEach((box, i) => { box.checked = r.inside.days.includes(i + 1); });
+  r.filled.days = checkedDays(r).join();
+}
+// Shows the saved days and times. With all unset, what somebody has changed here stays.
+function fillWindow(r, all) {
+  const filled = r.filled;
+  if (all || checkedDays(r).join() === filled.days) fillDays(r);
+  if (all || r.start.value === filled.start) r.start.value = filled.start = clock(r.inside.start_min);
+  if (all || r.end.value === filled.end) r.end.value = filled.end = clock(r.inside.end_min);
+}
 // next: what gets the focus instead of the time field that was left.
 function saveWindow(r, next) {
   // A field that is disabled or hidden loses the focus too, and nobody has changed it.
   if (lockSaving || !r.inside) return;
+  fillWindow(r, false);  // a refresh may have brought newer values than a field shows
   // An unchanged field keeps its saved number: the end of the day, 1440, is shown as 00:00.
   const time = (field, saved) => (field.value === clock(saved) ? saved : minutes(field.value));
-  const to = { days: r.days.flatMap((box, i) => (box.checked ? [i + 1] : [])),
+  const to = { days: checkedDays(r),
     start_min: time(r.start, r.inside.start_min), end_min: time(r.end, r.inside.end_min) };
   if (!to.days.length || !r.start.value || !r.end.value || to.start_min === to.end_min) {
     r.unsaved = true;
@@ -1641,10 +1660,8 @@ function renderLockList(force) {
     r.window.hidden = !lock.inside;
     if (force || !lock.inside) r.unsaved = false;
     if (!lock.inside || r.unsaved || (!force && lockLeft?.r === r)) continue;
-    r.days.forEach((box, i) => { box.checked = lock.inside.days.includes(i + 1); });
-    if (!force && [r.start, r.end].includes(document.activeElement)) continue;
-    r.start.value = clock(lock.inside.start_min);
-    r.end.value = clock(lock.inside.end_min);
+    if (!force && [r.start, r.end].includes(document.activeElement)) fillDays(r);
+    else fillWindow(r, true);
   }
   const same = !changed && [...lockRows.keys()].join("\n") === [...rows.keys()].join("\n");
   lockRows = rows;

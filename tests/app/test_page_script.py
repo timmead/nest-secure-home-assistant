@@ -678,6 +678,109 @@ run(async () => {
 """)
 
 
+NEWER = """
+  // somebody else changes the window while a time field has the focus here
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  document.activeElement = until(0);
+  front.inside = { days: [2], start_min: 480, end_min: 1440 };
+  await poll();
+  assert.deepStrictEqual(shown(0), [[2], "07:00", "11:00"]);
+"""
+
+
+def test_leaving_a_time_alone_keeps_a_newer_one(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + PRESS + "run(async () => {" + NEWER + """
+  leave(until(0));
+  assert.deepStrictEqual(server.posts, []);
+  assert.deepStrictEqual(shown(0), [[2], "08:00", "00:00"]);
+  leave(until(0));
+  assert.deepStrictEqual(server.posts, []);
+""" + NEWER + """
+  // the same with the mouse, and a click that saves something else
+  press(box(0));
+  listeners.mouseup();
+  box(0).checked = true;
+  change(box(0));
+  await release();
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", linked: true }]);
+  assert.deepStrictEqual(shown(0), [[2], "08:00", "00:00"]);
+});
+""")
+
+
+@pytest.mark.parametrize("edit, saved", [
+    ('from(0).value = "09:00"; leave(from(0));', "{ days: [2], start_min: 540, end_min: 1440 }"),
+    ('until(0).value = "10:00"; leave(until(0));', "{ days: [2], start_min: 480, end_min: 600 }"),
+    ('until(0).value = "10:00"; press(box(0)); await release();', "{ days: [2], start_min: 480, end_min: 600 }"),
+], ids=["from", "until", "with the mouse"])
+def test_a_changed_time_does_not_bring_back_the_other_old_one(tmp_path, edit, saved):
+    in_stub_browser(tmp_path, WINDOW + PRESS + "run(async () => {" + NEWER + """
+  %s
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: %s }]);
+});
+""" % (edit, saved))
+
+
+def test_a_time_put_right_does_not_bring_back_old_days(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  from(0).value = "";
+  leave(from(0));
+  front.inside = { ...window1, days: [2] };
+  await poll();
+  from(0).value = "08:00";
+  leave(from(0));
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: { ...window1, days: [2], start_min: 480 } }]);
+});
+""")
+
+
+@pytest.mark.parametrize("event", ["contextmenu", "dragstart", "keydown"])
+def test_a_release_of_the_mouse_that_is_never_reported(tmp_path, event):
+    in_stub_browser(tmp_path, WINDOW + PRESS + """
+run(async () => {
+  await typed();
+  elements.locks.listeners.mousedown({ button: 0, target: box(0) });
+  listeners.%s();
+  leave(until(0));
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: later }]);
+});
+""" % event)
+
+
+def test_the_windows_of_two_locks(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  server.locks.locks[1] = lock("back", "Back", { inside: { days: [6], start_min: 60, end_min: 120 } });
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  assert.deepStrictEqual([shown(0), shown(1)], [[[1, 3], "07:00", "11:00"], [[6], "01:00", "02:00"]]);
+
+  // the message stays until both can be saved
+  for (const i of [0, 1]) { from(i).value = ""; leave(from(i)); }
+  from(1).value = "01:00";
+  leave(from(1));
+  assert.strictEqual(text("lockerror"), CHOOSE);
+  from(0).value = "07:00";
+  leave(from(0));
+  assert.strictEqual(text("lockerror"), "");
+  assert.deepStrictEqual(server.posts, []);
+
+  day(1, 7).checked = true;
+  change(day(1, 7));
+  await settle();
+  assert.deepStrictEqual(server.posts, [{ device_id: "back", inside: { days: [6, 7], start_min: 60, end_min: 120 } }]);
+  assert.deepStrictEqual([shown(0), shown(1)], [[[1, 3], "07:00", "11:00"], [[6, 7], "01:00", "02:00"]]);
+});
+""")
+
+
 def test_locks_that_cannot_disarm_from_inside(tmp_path):
     in_stub_browser(tmp_path, WINDOW + """
 run(async () => {

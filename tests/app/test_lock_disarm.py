@@ -470,7 +470,8 @@ def test_missing_state_file_waits(make_app):
     app.gateway.seed(empty=True)
     answer = app.disarm()
     assert answer == {"outcome": "waiting", "attempt_at": None,
-                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None}}
+                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None,
+                                "alarm": None}}
     assert not app.layout.command_file.exists()
 
 
@@ -606,7 +607,8 @@ def test_busy_lock_waits(app, monkeypatch):
     with app.ctx._cmd_lock:
         answer = app.disarm(baseline=8)
     assert answer == {"outcome": "waiting", "attempt_at": None,
-                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None}}
+                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None,
+                                "alarm": None}}
     assert app.gateway.sent == []
     assert app.disarm(baseline=8)["outcome"] == "disarmed"
 
@@ -766,17 +768,21 @@ def test_a_report_without_a_time_is_not_believed(app):
     state = json.loads(app.layout.state_file.read_text())
     state.update(dict.fromkeys(REPORT_TIMES))
     app.layout.state_file.write_text(json.dumps(state))
-    assert app.state() == {"ready": False, "mode": 1, "counter": 7, "heard_at": None}
+    assert app.state() == {"ready": False, "mode": 1, "counter": 7, "heard_at": None,
+                           "alarm": False}
     assert app.disarm()["outcome"] == "waiting"
 
 
-def read_fabricated(layout, subscription, fields):
+def read_fabricated(layout, subscription, fields, alarm=None, panic=None):
     calls = []
+    security = {"0x235a0303": {"fields": fields}}
+    for profile, trait in (("0x235a0301", alarm), ("0x235a0307", panic)):
+        if trait is not None:
+            security[profile] = {"fields": trait}
 
     def read_status(path, **kwargs):
         calls.append((path, kwargs))
-        return {"subscription": subscription,
-                "security": {"0x235a0303": {"fields": fields}}}
+        return {"subscription": subscription, "security": security}
 
     real = pytest.importorskip("guard_alarm")
     api = types.SimpleNamespace(guard_alarm=types.SimpleNamespace(
@@ -804,6 +810,37 @@ def test_heard_at_comes_from_the_same_read_as_the_counter(app):
 def test_arm_state_needs_integer_mode_and_counter(app, fields, expected):
     subscription = {"last_notify_utc": "junk", "last_keepalive_utc": 5}
     assert read_fabricated(app.layout, subscription, fields) == expected
+
+
+@pytest.mark.parametrize("alarm_fields, panic_fields, expected", [
+    ({"field_1": 1}, None, False),
+    ({"field_1": 1}, {"field_1": 1}, False),
+    ({"field_1": 2}, None, True),
+    ({"field_1": 3}, None, True),
+    ({"field_1": 1}, {"field_1": 2}, True),
+    ({"field_1": 1}, {"field_1": 3}, True),
+    (None, {"field_1": 3}, True),
+    ({"field_1": 3}, {"field_1": "1"}, True),
+    (None, None, None),
+    ({}, None, None),
+    ({"field_1": "1"}, None, None),
+    ({"field_1": True}, None, None),
+    ({"field_1": 4}, None, None),
+    (None, {"field_1": 1}, None),
+    ({"field_1": 1}, {}, None),
+    ({"field_1": 1}, {"field_1": 4}, None),
+])
+def test_alarm_from_fabricated_reports(app, alarm_fields, panic_fields, expected):
+    subscription = {"subscribed_at_utc": "1970-01-01T00:01:00Z"}
+    state = read_fabricated(app.layout, subscription, {"field_1": 2, "field_2": 41},
+                            alarm_fields, panic_fields)
+    assert state == ArmState(ready=True, mode=2, counter=41, heard_at=60.0, alarm=expected)
+
+
+@pytest.mark.parametrize("wire, alarm", [(1, False), (2, True), (3, True)])
+def test_arm_state_says_whether_an_alarm_runs(app, wire, alarm):
+    app.gateway.set_guard(alarm=wire)
+    assert GuardApi(app.base, lambda: app.token).arm_state().alarm is alarm
 
 
 @pytest.mark.parametrize("error", [RuntimeError, OSError, ValueError])

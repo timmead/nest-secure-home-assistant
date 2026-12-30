@@ -19,6 +19,9 @@ from .arm_decision import DISARMED_MODE, Action, ArmState, Request, decide
 from .paths import Layout
 
 ARM_PROFILE = "0x235a0303"
+ALARM_PROFILE = "0x235a0301"
+PANIC_PROFILE = "0x235a0307"
+QUIET, RUNNING = 1, (2, 3)  # field_1 of those two; 2 is the entry countdown, 3 the alarm
 # Upstream's arm args start {1: mode}; this is how they start when the mode is disarmed.
 DISARM_ARGS_PREFIX = "15240101"
 # The times in the state file that show when the Guard was last heard from.
@@ -42,6 +45,18 @@ def _int_or_none(value: Any) -> int | None:
     return value if type(value) is int else None
 
 
+def _alarm_running(security: dict) -> bool | None:
+    """Whether an alarm, entry countdown or panic is running; None if the report does not say."""
+    def state_of(profile: str) -> int | None:
+        return _int_or_none(((security.get(profile) or {}).get("fields") or {}).get("field_1"))
+
+    alarm = state_of(ALARM_PROFILE)
+    panic = state_of(PANIC_PROFILE) if PANIC_PROFILE in security else QUIET
+    if alarm in RUNNING or panic in RUNNING:
+        return True
+    return False if alarm == panic == QUIET else None
+
+
 def report_times(state_file: Path) -> tuple | None:
     """The raw times of the report in the state file, to know it again; None if unreadable."""
     try:
@@ -52,7 +67,7 @@ def report_times(state_file: Path) -> tuple | None:
 
 
 def read_arm_state(api: Any, layout: Layout, old_report: tuple | None) -> ArmState:
-    """Mode, counter and last-heard time, all from one read of the state file.
+    """Mode, counter, alarm and last-heard time, all from one read of the state file.
 
     old_report is what report_times() gave when this server started. The gateway writes the
     file again only when the Guard subscribes, so until then it may be out of date. It is not
@@ -71,7 +86,8 @@ def read_arm_state(api: Any, layout: Layout, old_report: tuple | None) -> ArmSta
         if parsed is not None:
             heard.append(parsed.timestamp())
     ready = mode is not None and counter is not None and bool(heard) and times != old_report
-    return ArmState(ready=ready, mode=mode, counter=counter, heard_at=max(heard, default=None))
+    return ArmState(ready=ready, mode=mode, counter=counter, heard_at=max(heard, default=None),
+                    alarm=_alarm_running(status["security"]))  # no part of ready: a code unlocks without
 
 
 class _ArmRequest:

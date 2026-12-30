@@ -21,6 +21,7 @@ class ArmState:
     mode: int | None = None
     counter: int | None = None
     heard_at: float | None = None  # newest of notify, keepalive, subscribed
+    alarm: bool | None = None  # alarm, entry countdown or panic running; None: not said
 
 
 @dataclass(frozen=True)

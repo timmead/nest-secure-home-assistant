@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from sac_controller.arm_decision import ArmState
 from sac_controller.guard_api import GuardApi, GuardApiError, fetch_timezone
 
 
@@ -78,3 +79,20 @@ def test_fetch_timezone(fake):
     routes[("GET", "/info")] = (200, {"data": {}})
     assert fetch_timezone("sup", url=base + "/info") is None
     assert fetch_timezone("sup", url="http://127.0.0.1:9/info", timeout=1) is None
+
+
+ARM_ANSWER = {"ready": True, "mode": 2, "counter": 7, "heard_at": 990.0}
+
+
+@pytest.mark.parametrize("extra, expected", [
+    ({}, ArmState(True, 2, 7, heard_at=990.0, alarm=None)),  # the lock link still works
+    ({"alarm": None}, ArmState(True, 2, 7, heard_at=990.0, alarm=None)),
+    ({"alarm": False}, ArmState(True, 2, 7, heard_at=990.0, alarm=False)),
+    ({"alarm": True}, ArmState(True, 2, 7, heard_at=990.0, alarm=True)),
+    ({"alarm": 1}, ArmState(False)),
+    ({"alarm": "false"}, ArmState(False)),
+])
+def test_arm_state_alarm_is_a_bool_or_unsaid(fake, extra, expected):
+    base, routes, _ = fake
+    routes[("GET", "/sac/v1/arm-state")] = (200, {**ARM_ANSWER, **extra})
+    assert GuardApi(base, lambda: "tok").arm_state() == expected

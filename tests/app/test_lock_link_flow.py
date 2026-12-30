@@ -3,6 +3,7 @@
 Home Assistant is a scripted websocket. A test "restarts the app" by stopping the
 parts that start_lock_link started and starting them again over the same files.
 """
+import logging
 import queue
 import threading
 import time
@@ -16,6 +17,7 @@ from sac_controller.arm_decision import ArmState
 from sac_controller.arm_history import ArmHistory
 from sac_controller.guard_api import GuardApi, GuardApiError
 from sac_controller.lock_links import LinkStore
+from sac_controller.time_window import Window
 from tests.app.test_ha_client import TOKEN, FakeSocket, wait_for
 from tests.app.test_lock_disarm import App, call, make_app, short_timeout  # noqa: F401
 from tests.app.test_server import serve  # noqa: F401
@@ -43,7 +45,7 @@ class HomeSocket(FakeSocket):
                                              "device_id": None, "disabled_by": None}],
             "config/device_registry/list": [], "config/area_registry/list": [],
             "get_services": {"notify": {"mobile_app_phone": {}}},
-            "logbook/get_events": self.logbook}
+            "logbook/get_events": self.logbook, "get_config": {"time_zone": "UTC"}}
         if message["type"] == "subscribe_events":
             self.subscription = message["id"]
         if message["type"] not in answers:
@@ -78,6 +80,11 @@ class HomeSocket(FakeSocket):
         wait_for(lambda: self.handled >= wanted)
 
 
+    def manual(self):
+        """The inside knob, or a key, now."""
+        self.event(event=2, event_label="Manual unlock operation", parameters={})
+
+
 def logbook_unlock():
     return [{"when": time.time(), "name": LOCK, "domain": "zwave_js",
              "message": "fired Notification CC 'notification' event 'Access Control': "
@@ -91,7 +98,7 @@ class Running:
         self.app, self.stopping = app, threading.Event()
         self.socket = HomeSocket(list(logbook))
         self.messages = []
-        self.notify_rounds = 0
+        self.notify_rounds = self.observe_rounds = 0
         api = GuardApi(app.base, lambda: app.token)
         before = set(threading.enumerate())
         self.link = main.start_lock_link(
@@ -112,15 +119,22 @@ class Running:
     def sleep(self, seconds):
         if threading.current_thread().name == "lock-notify":
             self.notify_rounds += 1
+        elif threading.current_thread().name == "lock-observe":
+            self.observe_rounds += 1
         self.stopping.wait(min(seconds, 0.05))
         self._check()
 
     def listening(self):
-        wait_for(lambda: self.link.status()["listening"] and self.socket.subscription)
+        wait_for(lambda: self.link.status()["listening"] and self.socket.subscription
+                 and self.link.status()["time_zone"])
         return self
 
     def tick(self):
         self.link.update({"device_id": DEVICE, "linked": True})
+
+    def tick_inside(self):
+        self.link.update({"device_id": DEVICE, "inside": {
+            "days": [1, 2, 3, 4, 5, 6, 7], "start_min": 0, "end_min": 1440}})
 
     def job(self):
         return self.link.status()["job"]
@@ -174,6 +188,12 @@ def start(make_app):
 def seen(app, counter):
     """Wait until the app has recorded the Guard's arming counter."""
     wait_for(lambda: ArmHistory(app.layout.arm_history_file).baseline(time.time()) == counter)
+
+
+def looked(run):
+    """Wait until the app has seen the Guard as it is now: it keeps that in memory only."""
+    rounds = run.observe_rounds
+    wait_for(lambda: run.observe_rounds >= rounds + 2)  # the first may have begun before
 
 
 def armed_away(app, run):
@@ -344,10 +364,97 @@ def test_unlock_after_the_whole_app_restarted(start, answers, reconnected):
 def test_manual_unlock_does_nothing(start):
     app, run = start.app, start()
     armed_away(app, run)
-    run.socket.event(event=1, event_label="Manual unlock operation", parameters={})
+    run.socket.manual()
     assert run.job() is None and run.link.status()["last"] is None
     assert not app.layout.pending_disarm_file.exists()
     assert app.gateway.sent == [] and app.state()["mode"] == 3
+
+
+# --- unlocked from inside -------------------------------------------------------
+
+
+def nothing_sent(app, run, mode):
+    """No job, now or after a round of messages, and the Guard is as it was."""
+    rounds = run.notify_rounds
+    wait_for(lambda: run.notify_rounds >= rounds + 2)
+    assert run.job() is None and run.link.status()["last"] is None
+    assert run.messages == [] and app.gateway.sent == [] and app.state()["mode"] == mode
+
+
+def test_unlock_from_inside_disarms_home(start):
+    app, run = start.app, start()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    looked(run)
+    run.socket.manual()
+    assert run.outcome() == "disarmed"
+    assert app.gateway.sent == [1] and app.state()["mode"] == 1
+    wait_for(lambda: run.messages)
+    assert run.messages == [f"disarmed by {LOCK} (from inside)"]
+
+
+@pytest.mark.parametrize("exit_delay_s", [0, 60], ids=["armed", "exit delay"])
+def test_unlock_from_inside_leaves_away_alone(start, caplog, exit_delay_s):
+    caplog.set_level(logging.INFO, logger="sac.disarm_job")
+    app, run = start.app, start()
+    run.tick_inside()
+    app.gateway.exit_delay_s = exit_delay_s
+    app.gateway.keypad_arm(3)
+    wait_for(lambda: app.gateway._state == (2 if exit_delay_s else 3))
+    looked(run)
+    run.socket.manual()
+    nothing_sent(app, run, mode=3)
+    assert "the Guard was not armed Home" in caplog.text
+
+
+@pytest.mark.parametrize("alarm", [2, 3], ids=["countdown", "alarm"])
+def test_unlock_from_inside_does_not_stop_an_alarm(start, caplog, alarm):
+    caplog.set_level(logging.INFO, logger="sac.disarm_job")
+    app, run = start.app, start()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    app.gateway.set_guard(alarm=alarm)
+    looked(run)
+    run.socket.manual()
+    nothing_sent(app, run, mode=2)
+    assert "an alarm was running" in caplog.text
+
+
+def test_a_countdown_after_the_unlock_does_not_stop_the_disarm(start, monkeypatch):
+    app, run = start.app, start()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    looked(run)
+    short_timeout(monkeypatch, app.api)
+    app.gateway.set_silent(True)
+    run.socket.manual()
+    wait_for(lambda: app.gateway.sent)
+    assert run.job()["inside"] is True
+    # Reports have whole seconds: in the next one, a report is later than the attempt.
+    time.sleep(1 - time.time() % 1)
+    app.gateway.set_guard(alarm=2)  # the door was opened
+    app.gateway.set_silent(False)
+    assert run.outcome() == "disarmed"
+    assert app.gateway.sent == [1, 1] and app.state()["mode"] == 1
+
+
+def test_a_code_does_nothing_with_only_the_inside_setting(start):
+    app, run = start.app, start()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    looked(run)
+    run.socket.event()
+    nothing_sent(app, run, mode=2)
+
+
+def test_unlock_from_home_assistant_does_nothing(start):
+    app, run = start.app, start()
+    run.tick()
+    run.tick_inside()
+    app.gateway.keypad_arm(2)
+    looked(run)
+    run.socket.event(event=4, event_label="RF unlock operation", parameters={})
+    nothing_sent(app, run, mode=2)
 
 
 def test_a_fault_in_the_lock_link_does_not_stop_the_app(tmp_path, monkeypatch, caplog):
@@ -381,8 +488,10 @@ class Stop(Exception):
     pass
 
 
-def watch(tmp_path, api, *, linked=True, passes=1, clock=None):
+def watch(tmp_path, api, *, linked=True, inside=False, passes=1, clock=None):
     store = LinkStore(tmp_path / "links.json")
+    if inside:
+        store.set_inside(DEVICE, LOCK, Window((1,), 420, 660), 1.0)
     if linked:
         store.set_linked(DEVICE, LOCK, True, 1.0)
     history = ArmHistory(tmp_path / "history.json")
@@ -409,6 +518,8 @@ def test_the_arm_state_is_read_only_while_a_lock_is_linked(tmp_path):
 
     watch(tmp_path, Api(), linked=False, passes=3)  # which proves that the loop ran
     assert calls == []
+    watch(tmp_path, Api(), linked=False, inside=True, passes=2)
+    assert len(calls) == 2
 
 
 def test_the_clock_is_read_after_the_arm_state(tmp_path):

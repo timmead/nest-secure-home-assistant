@@ -101,7 +101,7 @@ def build(current=None, phone=PHONE, registry=None):
                       "so it was left armed."),
     ("armed_again", "The Guard was armed again, so it was left armed."),
     ("disarmed", "The Guard is now disarmed."),
-    ("dropped", "Front Door Lock no longer disarms the Guard, so the app stopped trying."),
+    ("dropped", "The setting for Front Door Lock was turned off, so the app stopped trying."),
 ])
 def test_texts(kind, text):
     jobs, _, send, notifier = build(message(kind))
@@ -260,7 +260,7 @@ def test_with_the_disarm_jobs(tmp_path):
     assert send.texts() == [
         "Front Door Lock was unlocked, but the Guard isn't disarmed yet. Still trying. "
         "Use the Guard's keypad if you're there.",
-        "Front Door Lock no longer disarms the Guard, so the app stopped trying."]
+        "The setting for Front Door Lock was turned off, so the app stopped trying."]
     assert jobs.snapshot()["message"] is None
 
 
@@ -271,12 +271,14 @@ def entry(message, name="Nest Guard"):
                                "entity_id": "alarm_control_panel.hall"})
 
 
-@pytest.mark.parametrize("slot,text", [(1, "disarmed by Front Door Lock (code slot 1)"),
-                                       (0, "disarmed by Front Door Lock (code slot 0)"),
-                                       (None, "disarmed by Front Door Lock")])
-def test_activity_entry_on_the_guard(slot, text):
+@pytest.mark.parametrize("slot,inside,text", [
+    (1, False, "disarmed by Front Door Lock (code slot 1)"),
+    (0, False, "disarmed by Front Door Lock (code slot 0)"),
+    (None, False, "disarmed by Front Door Lock"),
+    (None, True, "disarmed by Front Door Lock (from inside)")])
+def test_activity_entry_on_the_guard(slot, inside, text):
     jobs, _, send, notifier = build()
-    jobs.activity = {"lock_name": LOCK, "slot": slot}
+    jobs.activity = {"lock_name": LOCK, "slot": slot, "inside": inside}
     notifier.tick()
     notifier.tick()
     assert send.calls == [entry(text)]
@@ -291,7 +293,7 @@ def test_activity_entry_uses_the_guards_name(panel, device, name):
     registry.panel().update(panel)
     registry.devices[1].update(device)
     jobs, _, send, notifier = build(registry=registry)
-    jobs.activity = {"lock_name": LOCK, "slot": None}
+    jobs.activity = {"lock_name": LOCK, "slot": None, "inside": False}
     notifier.tick()
     assert send.calls == [entry("disarmed by Front Door Lock", name)]
 
@@ -301,7 +303,7 @@ def test_no_activity_entry_without_the_guards_panel(change):
     registry = Registry()
     registry.panel().update(change)
     jobs, _, send, notifier = build(registry=registry)
-    jobs.activity = {"lock_name": LOCK, "slot": 1}
+    jobs.activity = {"lock_name": LOCK, "slot": 1, "inside": False}
     notifier.tick()
     assert send.calls == []
 
@@ -314,7 +316,7 @@ def test_activity_failure_is_logged_and_not_repeated(caplog, where):
         registry.entities = RuntimeError("secret text")
     else:
         send.failing["logbook"] = RuntimeError("secret text")
-    jobs.activity = {"lock_name": LOCK, "slot": 1}
+    jobs.activity = {"lock_name": LOCK, "slot": 1, "inside": False}
     notifier.tick()
     notifier.tick()
     assert send.domains()[:2] == ["persistent_notification", "notify"]  # the message goes first
@@ -326,6 +328,6 @@ def test_activity_failure_is_logged_and_not_repeated(caplog, where):
 def test_a_message_that_cannot_be_sent_does_not_hold_back_the_activity_entry():
     jobs, _, send, notifier = build(message())
     send.failing["persistent_notification"] = HaError("http_500")
-    jobs.activity = {"lock_name": LOCK, "slot": 1}
+    jobs.activity = {"lock_name": LOCK, "slot": 1, "inside": False}
     notifier.tick()
     assert send.domains() == ["persistent_notification", "logbook"]

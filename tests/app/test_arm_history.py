@@ -164,9 +164,13 @@ def test_guard_at(tmp_path):
     replace(HOME, heard_at=None), replace(HOME, heard_at=819.9)])  # over 180 s before
 def test_a_reading_that_says_too_little_is_a_gap(tmp_path, state):
     history = ArmHistory(tmp_path / "h.json")
-    history.observe(HOME, 994.0)
-    history.observe(state, 1000.0)
-    assert history.guard_at(1000.0) is None
+    history.observe(HOME, 1000.0)
+    history.observe(state, 1001.0)
+    assert history.guard_at(1000.0) == (2, False)
+    assert history.guard_at(1001.0) is None
+    history.observe(HOME, 1002.0)
+    assert history.guard_at(1002.0) == (2, False)
+    assert history.guard_at(1001.5) is None
 
 
 @pytest.mark.parametrize("heard_at, known", [
@@ -193,6 +197,15 @@ def test_a_clock_set_back_forgets_the_readings(tmp_path, heard_at, known):
     history.observe(replace(HOME, heard_at=heard_at), 900.0)
     assert history.guard_at(1000.0) is None
     assert history.guard_at(900.0) == known
+
+
+def test_a_clock_set_back_to_after_the_last_clear_reading_forgets_too(tmp_path):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(HOME, 1000.0)
+    history.observe(replace(HOME, alarm=None), 1100.0)
+    history.observe(HOME, 1050.0)
+    assert history.guard_at(1000.0) is None
+    assert history.guard_at(1050.0) == (2, False)
 
 
 def test_a_gap_is_remembered(tmp_path):

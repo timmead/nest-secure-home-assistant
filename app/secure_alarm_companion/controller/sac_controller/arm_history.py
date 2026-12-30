@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -46,17 +47,23 @@ def _load(path: Path) -> list[dict]:
     return data[-KEEP:]
 
 
-class ArmHistory:
-    """Thread-safe. Each entry is a counter value, stamped when it was first seen.
+@dataclass
+class _Span:
+    """Readings that agreed, none too far apart. Both None: they said too little."""
+    first: float
+    last: float
+    mode: Optional[int]
+    alarm: Optional[bool]
 
-    A span is [first, last, mode, alarm]: readings that agreed, none too far apart.
-    """
+
+class ArmHistory:
+    """Thread-safe. Each entry is a counter value, stamped when it was first seen."""
 
     def __init__(self, path: Path):
         self._path = path
         self._lock = threading.Lock()
         self._entries = _load(path)  # oldest first
-        self._spans: list[list] = []  # oldest first; not saved
+        self._spans: list[_Span] = []  # oldest first; not saved
 
     def observe(self, state: ArmState, now: float) -> None:
         with self._lock:
@@ -80,25 +87,26 @@ class ArmHistory:
 
     def _remember(self, state: ArmState, now: float) -> None:
         span = self._spans[-1] if self._spans else None
-        if span is not None and now < span[1]:  # the clock was set back: the times mislead
+        if span is not None and now < span.last:  # the clock was set back: the times mislead
             self._spans.clear()
             span = None
-        if (not state.ready or state.mode is None or state.alarm is None or state.heard_at is None
-                or not -AHEAD_S <= now - state.heard_at <= FRESH_S):
+        clear = (state.ready and state.mode is not None and state.alarm is not None
+                 and state.heard_at is not None and -AHEAD_S <= now - state.heard_at <= FRESH_S)
+        # An unclear reading is kept too, so that an older one does not answer for it.
+        mode, alarm = (state.mode, state.alarm) if clear else (None, None)
+        if span is not None and (span.mode, span.alarm) == (mode, alarm) and now - span.last <= LAPSE_S:
+            span.last = now
             return
-        if span is not None and span[2:] == [state.mode, state.alarm] and now - span[1] <= LAPSE_S:
-            span[1] = now
-            return
-        self._spans.append([now, now, state.mode, state.alarm])
+        self._spans.append(_Span(now, now, mode, alarm))
         del self._spans[:-KEEP_SPANS]
 
     def guard_at(self, at: float) -> Optional[tuple[int, bool]]:
-        """(mode, alarm) by the last reading at or before `at`, if that was just before."""
+        """(mode, alarm) by the last reading at or before `at`, if clear and just before."""
         with self._lock:
-            span = next((s for s in reversed(self._spans) if s[0] <= at), None)
-            if span is None or at - span[1] > LAPSE_S:
+            span = next((s for s in reversed(self._spans) if s.first <= at), None)
+            if span is None or span.mode is None or at - span.last > LAPSE_S:
                 return None
-            return span[2], span[3]
+            return span.mode, span.alarm
 
     def baseline(self, at: float) -> Optional[int]:
         """The counter of the newest entry first seen at or before `at`."""

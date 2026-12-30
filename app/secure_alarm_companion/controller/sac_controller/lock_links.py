@@ -5,7 +5,7 @@ import json
 import logging
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -14,6 +14,7 @@ from .controller import InvalidRequest, ProvisionError
 from .disarm_job import EXPIRE_S, DisarmJobs, Unlock, _is_number
 from .ha_client import EVENT_TYPE, HaError
 from .settings_push import _write_atomic
+from .time_window import Window, parse_window
 
 log = logging.getLogger("sac.lock_links")
 
@@ -41,7 +42,27 @@ class Link:
     linked_at: float  # the logbook catch-up counts only later unlocks
 
 
-def _load(path: Path) -> tuple[dict[str, Link], Optional[str]]:
+@dataclass(frozen=True)
+class Inside:
+    """A lock that disarms when unlocked from inside, at the times in its window."""
+
+    name: str  # the last known one
+    since: float  # only later unlocks count; a changed window starts again
+    window: Window
+
+
+def _load_insides(saved: Any) -> dict[str, Inside]:
+    insides = {}
+    for device_id, entry in saved.items():
+        window = dict(entry)
+        name, since = window.pop("name"), window.pop("since")
+        if type(name) is not str or not _is_number(since):
+            raise ValueError("unexpected shape")
+        insides[device_id] = Inside(name, since, parse_window(window))
+    return insides
+
+
+def _load(path: Path) -> tuple[dict[str, Link], Optional[str], dict[str, Inside]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         phone, links = data["phone"], {}
@@ -53,11 +74,17 @@ def _load(path: Path) -> tuple[dict[str, Link], Optional[str]]:
         if phone is not None and type(phone) is not str:
             raise ValueError("unexpected shape")
     except FileNotFoundError:
-        return {}, None
+        return {}, None, {}
     except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError) as err:
         log.warning("cannot read the linked locks: %s", type(err).__name__)
-        return {}, None
-    return links, phone
+        return {}, None, {}
+    # Read apart, so that damage here never costs the code links. Absent before 0.14.0.
+    try:
+        insides = _load_insides(data.get("inside", {}))
+    except (ValueError, KeyError, TypeError, AttributeError, InvalidRequest) as err:
+        log.warning("cannot read the locks that disarm from inside: %s", type(err).__name__)
+        insides = {}
+    return links, phone, insides
 
 
 class LinkStore:
@@ -66,7 +93,7 @@ class LinkStore:
     def __init__(self, path: Path):
         self._path = Path(path)
         self._lock = threading.Lock()
-        self._links, self._phone = _load(self._path)
+        self._links, self._phone, self._insides = _load(self._path)
 
     def links(self) -> dict[str, Link]:
         with self._lock:
@@ -80,7 +107,41 @@ class LinkStore:
                 links[device_id] = Link(name, old.linked_at if old else now)
             else:
                 links.pop(device_id, None)
-            self._save(links, self._phone)
+            self._save(links, self._phone, self._insides)
+
+    def insides(self) -> dict[str, Inside]:
+        with self._lock:
+            return dict(self._insides)
+
+    def set_inside(self, device_id: str, name: str, window: Optional[Window],
+                   now: float) -> None:
+        """No window turns the setting off."""
+        with self._lock:
+            insides = dict(self._insides)
+            if window is None:
+                insides.pop(device_id, None)
+            else:
+                old = insides.get(device_id)
+                since = old.since if old and old.window == window else now
+                insides[device_id] = Inside(name, since, window)
+            self._save(self._links, self._phone, insides)
+
+    def any(self) -> bool:
+        """Whether any lock has either setting on."""
+        with self._lock:
+            return bool(self._links or self._insides)
+
+    def rename(self, device_id: str, name: str) -> None:
+        """A new name is not a new setting: the times it counts from stay."""
+        with self._lock:
+            links, insides = dict(self._links), dict(self._insides)
+            if device_id not in links and device_id not in insides:
+                return
+            if device_id in links:
+                links[device_id] = replace(links[device_id], name=name)
+            if device_id in insides:
+                insides[device_id] = replace(insides[device_id], name=name)
+            self._save(links, self._phone, insides)
 
     def phone(self) -> Optional[str]:
         with self._lock:
@@ -88,12 +149,16 @@ class LinkStore:
 
     def set_phone(self, service: Optional[str]) -> None:
         with self._lock:
-            self._save(self._links, service)
+            self._save(self._links, service, self._insides)
 
-    def _save(self, links: dict[str, Link], phone: Optional[str]) -> None:
-        data = {"locks": {key: asdict(link) for key, link in links.items()}, "phone": phone}
+    def _save(self, links: dict[str, Link], phone: Optional[str],
+              insides: dict[str, Inside]) -> None:
+        data = {"locks": {key: asdict(link) for key, link in links.items()}, "phone": phone,
+                "inside": {key: {"name": inside.name, "since": inside.since,
+                                 **asdict(inside.window)}
+                           for key, inside in insides.items()}}
         _write_atomic(self._path, json.dumps(data))
-        self._links, self._phone = links, phone
+        self._links, self._phone, self._insides = links, phone, insides
 
 
 def _parse_time(value: Any) -> Optional[float]:

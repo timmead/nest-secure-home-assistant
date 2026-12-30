@@ -10,14 +10,16 @@ from sac_controller import lock_links
 from sac_controller.controller import InvalidRequest, ProvisionError
 from sac_controller.disarm_job import Unlock
 from sac_controller.ha_client import HaError
-from sac_controller.lock_links import (Link, LinkStore, LockLink, catch_up, list_locks,
+from sac_controller.lock_links import (Inside, Link, LinkStore, LockLink, catch_up, list_locks,
                                        list_phones, match_unlock)
+from sac_controller.time_window import Window
 from tests.app.test_ha_client import Clock, in_thread, wait_for
 from tests.app.test_lock_disarm import SignallingLock
 
 FIRED = "2026-12-24T01:20:23.836832+00:00"
 AT = datetime(2026, 12, 24, 1, 20, 23, 836832, tzinfo=timezone.utc).timestamp()
 LINKS = {"front": Link("Front Door Lock", AT - 3600)}
+MORNING = Window((1, 2, 3, 4, 5, 6, 7), 420, 660)
 
 
 def event(data=None, **changes):
@@ -278,6 +280,7 @@ def test_failed_save_changes_nothing(tmp_path, monkeypatch):
     store = LinkStore(path)
     store.set_linked("front", "Front", True, 100.0)
     store.set_phone("mobile_app_a")
+    store.set_inside("front", "Front", MORNING, 100.0)
 
     def fail(path, text):
         raise OSError("disk full")
@@ -285,11 +288,95 @@ def test_failed_save_changes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(lock_links, "_write_atomic", fail)
     for change in (lambda: store.set_linked("back", "Back", True, 200.0),
                    lambda: store.set_linked("front", "Front", False, 200.0),
-                   lambda: store.set_phone("mobile_app_b"), lambda: store.set_phone(None)):
+                   lambda: store.set_phone("mobile_app_b"), lambda: store.set_phone(None),
+                   lambda: store.set_inside("back", "Back", MORNING, 200.0),
+                   lambda: store.set_inside("front", "Front", None, 200.0),
+                   lambda: store.rename("front", "Door")):
         with pytest.raises(OSError):
             change()
         assert store.links() == {"front": Link("Front", 100.0)}
         assert store.phone() == "mobile_app_a"
+        assert store.insides() == {"front": Inside("Front", 100.0, MORNING)}
+
+
+def test_the_two_settings_are_independent(tmp_path):
+    path = tmp_path / "links.json"
+    store = LinkStore(path)
+    assert not store.any()
+    store.set_inside("front", "Front", MORNING, 5.0)
+    assert store.any() and store.links() == {}
+    store.set_linked("front", "Front", True, 6.0)
+    store.set_linked("front", "Front", False, 7.0)
+    assert LinkStore(path).insides() == {"front": Inside("Front", 5.0, MORNING)}
+    store.set_inside("front", "Front", None, 8.0)
+    assert not LinkStore(path).any()
+
+
+def test_a_changed_window_counts_from_then(tmp_path):
+    store = LinkStore(tmp_path / "links.json")
+    store.set_inside("front", "Front", MORNING, 5.0)
+    store.set_inside("front", "Door", MORNING, 6.0)
+    assert store.insides() == {"front": Inside("Door", 5.0, MORNING)}
+    evening = Window((5,), 1320, 360)
+    store.set_inside("front", "Door", evening, 7.0)
+    assert store.insides() == {"front": Inside("Door", 7.0, evening)}
+
+
+def test_the_inside_setting_is_saved_flat_beside_the_rest(tmp_path):
+    path = tmp_path / "links.json"
+    store = LinkStore(path)
+    store.set_inside("front", "Front", MORNING, 5.0)
+    store.set_phone("mobile_app_a")
+    assert json.loads(path.read_text()) == {
+        "locks": {}, "phone": "mobile_app_a",
+        "inside": {"front": {"name": "Front", "since": 5.0, "days": [1, 2, 3, 4, 5, 6, 7],
+                             "start_min": 420, "end_min": 660}}}
+    assert LinkStore(path).insides() == {"front": Inside("Front", 5.0, MORNING)}
+
+
+@pytest.mark.parametrize("linked,inside", [(True, False), (False, True), (True, True),
+                                           (False, False)])
+def test_rename_changes_whichever_settings_exist(tmp_path, linked, inside):
+    path = tmp_path / "links.json"
+    store = LinkStore(path)
+    if linked:
+        store.set_linked("front", "Front", True, 5.0)
+    if inside:
+        store.set_inside("front", "Front", MORNING, 6.0)
+    store.rename("front", "Door")
+    again = LinkStore(path)
+    assert again.links() == ({"front": Link("Door", 5.0)} if linked else {})
+    assert again.insides() == ({"front": Inside("Door", 6.0, MORNING)} if inside else {})
+    assert path.exists() is (linked or inside)
+
+
+def test_a_file_from_0_13_0_loads(tmp_path, caplog):
+    path = tmp_path / "links.json"
+    path.write_text('{"locks": {"front": {"name": "Front", "linked_at": 5.0}}, "phone": "mobile_app_x"}')
+    store = LinkStore(path)
+    assert store.links() == {"front": Link("Front", 5.0)} and store.insides() == {}
+    assert store.phone() == "mobile_app_x"
+    assert not caplog.records
+
+
+GOOD_INSIDE = {"name": "A", "since": 1, "days": [1], "start_min": 420, "end_min": 660}
+
+
+@pytest.mark.parametrize("inside", [
+    5, [], None, {"a": 1}, {"a": {}},
+    {"a": {**GOOD_INSIDE, "days": []}}, {"a": {**GOOD_INSIDE, "name": 1}},
+    {"a": {**GOOD_INSIDE, "since": "1"}}, {"a": {**GOOD_INSIDE, "since": float("nan")}},
+    {"a": {**GOOD_INSIDE, "extra": 1}},
+    {"ok": GOOD_INSIDE, "bad": {**GOOD_INSIDE, "end_min": 420}},
+])
+def test_a_damaged_inside_part_does_not_lose_the_code_links(tmp_path, inside, caplog):
+    path = tmp_path / "links.json"
+    path.write_text(json.dumps({"locks": {"front": {"name": "Front", "linked_at": 5.0}},
+                                "phone": "mobile_app_x", "inside": inside}))
+    store = LinkStore(path)
+    assert store.insides() == {}
+    assert store.links() == {"front": Link("Front", 5.0)} and store.phone() == "mobile_app_x"
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
 
 
 def saved(locks=None, phone=None):

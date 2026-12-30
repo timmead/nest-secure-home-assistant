@@ -141,7 +141,10 @@ class GuardApi:
         return _parse_arm_state(self._call("GET", "/sac/v1/arm-state"))
 
     def lock_disarm(self, req: Request) -> dict:
-        result = self._call("POST", "/sac/v1/lock-disarm", asdict(req), timeout=LOCK_DISARM_TIMEOUT_S)
+        body = asdict(req)
+        if not body["inside"]:
+            del body["inside"]  # a code unlock asks as it always did
+        result = self._call("POST", "/sac/v1/lock-disarm", body, timeout=LOCK_DISARM_TIMEOUT_S)
         return result if isinstance(result, dict) else {}
 
 

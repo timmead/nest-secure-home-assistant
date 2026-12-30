@@ -227,9 +227,12 @@ def parse_request(body: dict) -> Request:
     counter = body.get("baseline_counter")
     if counter is not None and type(counter) is not int:
         raise ValueError("baseline_counter must be an integer")
+    inside = body.get("inside", False)
+    if type(inside) is not bool:
+        raise ValueError("inside must be true or false")
     return Request(unlock_at=unlock_at, baseline_counter=counter,
                    baseline_heard_at=seconds("baseline_heard_at"),
-                   last_unanswered_at=seconds("last_unanswered_at"))
+                   last_unanswered_at=seconds("last_unanswered_at"), inside=inside)
 
 
 def _is_service_user(user: dict) -> bool:
@@ -259,7 +262,8 @@ def attempt(api: Any, ctx: Any, layout: Layout, req: Request, arms: ArmWatch,
     """Decide once and, if the unlock may still disarm, send one disarm."""
     # An arm from before the unlock would undo this disarm. If it waits to be resent, it holds
     # the lock until then. This runs every second or so, so a newer arm must not be given up.
-    if req.unlock_at <= clock() and arms.supersede(ctx.command_file, req.unlock_at):
+    # The knob gives up no arm: it may be the one to Away of somebody on the way out.
+    if not req.inside and req.unlock_at <= clock() and arms.supersede(ctx.command_file, req.unlock_at):
         command_retry.command_requests.bump()
     if not ctx._cmd_lock.acquire(timeout=LOCK_WAIT_S):
         return _answer(Action.WAIT.value, None, ArmState(ready=False))

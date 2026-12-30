@@ -281,6 +281,37 @@ def test_an_unlock_cancels_the_pending_resend_of_an_older_arm(app, monkeypatch):
     assert app.gateway.sent.count(3) == 1 and app.state()["mode"] == 1
 
 
+def test_an_inside_unlock_leaves_the_pending_resend_of_an_away_arm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    arming = Arming(monkeypatch, app).lost()
+    app.gateway.set_silent(False)  # reconnected: the resend is due in a second
+    unlock_at = time.time()
+
+    def outcome():
+        return app.disarm(unlock_at, baseline=8, inside=True)["outcome"]
+
+    outcome()  # waits for the lock, which the resend holds
+    assert arming.status() == 200
+    wait_for(lambda: outcome() == "armed_again")  # once the Guard has reported Away
+    assert app.gateway.sent == [3, 3] and app.state()["mode"] == 3
+
+
+@pytest.mark.parametrize("mode, outcome, sent", [(2, "disarmed", [1]), (3, "armed_again", [])])
+def test_inside_disarms_home_only(app, mode, outcome, sent):
+    app.gateway.keypad_arm(mode)
+    assert app.disarm(baseline=8, inside=True)["outcome"] == outcome
+    assert app.gateway.sent == sent
+
+
+@pytest.mark.parametrize("value", [1, "true", None])
+def test_parse_request_inside(value):
+    body = {"unlock_at": 1.0}
+    assert lock_disarm.parse_request(body).inside is False
+    assert lock_disarm.parse_request({**body, "inside": True}).inside is True
+    with pytest.raises(ValueError):
+        lock_disarm.parse_request({**body, "inside": value})
+
+
 def test_an_unlock_during_the_first_send_of_an_arm_cancels_its_resend(app, monkeypatch):
     arming = Arming(monkeypatch, app, timeout_s=0.5)
     unlock_at = time.time()
@@ -1290,3 +1321,11 @@ def test_client_allows_for_the_lock_and_the_guard(monkeypatch):
     assert seen == [(("POST", "/sac/v1/lock-disarm", {
         "unlock_at": 1.0, "baseline_counter": 2, "baseline_heard_at": 0.5,
         "last_unanswered_at": None}), {"timeout": 25.0})]
+
+
+def test_client_says_that_an_unlock_was_from_inside(monkeypatch):
+    seen = []
+    client = GuardApi("http://127.0.0.1:9", lambda: "t")
+    monkeypatch.setattr(client, "_call", lambda *a, **k: seen.append(a[2]))
+    client.lock_disarm(Request(1.0, 2, inside=True))
+    assert seen[0]["inside"] is True

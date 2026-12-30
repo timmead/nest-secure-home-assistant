@@ -57,7 +57,7 @@ Entryway
 
 A Z-Wave Access Control notification with `command_class` 113, `type` 6 and `event` 2; in the logbook, the text `'Manual unlock operation'`. The user's lock has reported that text.
 
-The window is judged once, by the time of the unlock in Home Assistant's own time zone, read from Home Assistant when the app connects, when the *Locks* screen is open, and every hour while an inside setting is on. A retry may therefore go out after the window ends. While the time zone is unknown, inside unlocks do nothing and the page says so.
+The window is judged once, by the time of the unlock in Home Assistant's own time zone, read from Home Assistant when the app connects, when the *Locks* screen is open, and every hour while an inside setting is on. A retry may therefore go out after the window ends. While the time zone is unknown, no inside unlock disarms and the page says so. If the time zone is read within 15 minutes of connecting, the catch-up judges those unlocks after all.
 
 ### What the Guard was doing at that moment
 
@@ -66,7 +66,7 @@ A job is made only if the app knows that, when the knob was turned, the Guard wa
 - The app already reads the Guard's state every second while a lock is linked. It now also reads the alarm state (`0x235a0301` and `0x235a0307`, field 1) from the same report, and remembers in memory what it saw and when.
 - A reading counts if the Guard was heard from in the 180 seconds before it. The Guard makes contact about every 120 seconds.
 - The last reading at or before the unlock decides, if it is at most 5 seconds older than the unlock.
-- **An alarm that starts after the unlock does not stop the disarm.** Opening the door starts the countdown, so this is the normal case when the first attempt is slow.
+- **An alarm that starts after the unlock does not stop the disarm.** Opening the door starts the countdown, so this is the normal case when the first attempt is slow. The same goes for a full alarm or a panic that starts while the app is still trying.
 - After a restart of the app nothing is known about the time before it, so an inside unlock from then does nothing. A code unlock from then still disarms.
 - A missing alarm state never affects code unlocks.
 

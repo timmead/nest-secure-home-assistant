@@ -98,7 +98,7 @@ An inside attempt never queues for its turn to send: if another command is being
 
 Hearing from the Guard after an arm does not prove that it has reported the arm: a sign of life counts as hearing from it. That is why the counter decides.
 
-**What remains:** if the Guard loses contact, somebody arms it Away at the keypad, and the knob is turned before it reports again, that one send can switch Away off. It needs all three within about 3 minutes, inside the window.
+**What remains:** if the Guard loses contact, somebody arms it Away at the keypad, and the knob is turned before it reports again, that one send can switch Away off. It needs all three within about 3 minutes, inside the window. In the same way, an alarm that starts while the Guard is out of contact, shortly before the knob is turned, is not known to the app, which sends once.
 
 ### What the user sees
 

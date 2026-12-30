@@ -291,7 +291,8 @@ def test_catch_up_finds_manual_unlocks():
 
 
 def test_catch_up_with_only_the_inside_setting():
-    call = Logbook(front=[entry(), manual(AT - 1)])
+    call = Logbook(front=[entry(), entry(label="RF unlock operation"),
+                          entry(label="Auto unlock operation"), manual(AT - 1)])
     assert catch_up(call, {}, NOW, INSIDES, LA)[0] == [
         Unlock("front", "Front Door Lock", AT - 1, None, inside=True)]
 
@@ -611,6 +612,106 @@ def test_on_event_submits_a_manual_unlock_in_its_window(tmp_path):
     rig.link.on_event(event(MANUAL, time_fired="2026-12-24T02:00:00+00:00"))  # 18:00
     rig.link.on_event(event(MANUAL, time_fired="2026-12-25T01:20:23+00:00"))  # a Thursday
     assert len(submitted(rig)) == 1
+
+
+def test_a_live_manual_unlock_counts_only_after_the_setting_was_saved(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.link.status()
+    rig.wall.t = AT
+    rig.set_inside(EVENING_BODY)
+    rig.link.on_event(event(MANUAL, time_fired=iso(AT - 1)))  # it waited for the save
+    rig.link.on_event(event(MANUAL, time_fired=iso(AT)))
+    assert submitted(rig) == []
+    rig.link.on_event(event(MANUAL, time_fired=iso(AT + 1)))
+    rig.wall.t = AT + 5
+    rig.set_inside({**EVENING_BODY, "days": [3, 4]})  # a changed window starts again
+    rig.link.on_event(event(MANUAL, time_fired=iso(AT + 4)))
+    assert submitted(rig) == [("submit", "front", AT + 1, "inside")]
+
+
+def iso(at):
+    return datetime.fromtimestamp(at, timezone.utc).isoformat()
+
+
+def zone_reads(rig):
+    return rig.home.calls.count("get_config")
+
+
+def settle(rig):
+    """Connect and run the catch-ups to their end; the delay after them."""
+    rig.link.on_connected()
+    assert rig.link.thread_step() == 10
+    rig.mono.t += 10
+    return rig.link.thread_step()
+
+
+def test_the_time_zone_is_read_every_hour(tmp_path):
+    rig = Linked(tmp_path, inside=["front"])
+    assert settle(rig) == 3600
+    calls = len(rig.home.calls)
+    rig.home.answers["get_config"] = {"time_zone": "UTC"}  # where AT is a Thursday, 01:20
+    rig.mono.t += 3599
+    assert rig.link.thread_step() == 1
+    assert len(rig.home.calls) == calls
+    rig.mono.t += 1
+    assert rig.link.thread_step() == 3600
+    assert rig.home.calls[calls:] == ["get_config"]  # and the logbook is not asked
+    rig.link.on_event(event(MANUAL))
+    assert submitted(rig) == []
+    rig.link.on_event(event(MANUAL, time_fired="2026-12-30T17:20:00+00:00"))
+    assert len(submitted(rig)) == 1  # a Wednesday, 17:20 in UTC only
+
+
+def test_a_failed_hourly_read_keeps_the_zone_and_waits_an_hour(tmp_path):
+    rig = Linked(tmp_path, inside=["front"])
+    settle(rig)
+    rig.home.answers["get_config"] = HaError("timeout")
+    rig.mono.t += 3600
+    assert rig.link.thread_step() == 3600
+    rig.link.on_event(event(MANUAL))
+    assert submitted(rig) == [("submit", "front", AT, "inside")]
+
+
+def test_no_time_zone_is_read_without_an_inside_setting(tmp_path):
+    rig = Linked(tmp_path, "front")
+    assert settle(rig) is None
+    rig.mono.t += 7200
+    assert rig.link.thread_step() is None
+    assert zone_reads(rig) == 0 and rig.home.calls == ["logbook/get_events"] * 2
+
+
+def test_no_hourly_read_without_a_connection(tmp_path, caplog):
+    rig = Linked(tmp_path, inside=["front"])
+    rig.home.listening = False
+    assert rig.link.thread_step() is None  # the next connection wakes the thread
+    assert rig.home.calls == [] and not caplog.records
+
+
+def test_a_setting_turned_on_while_the_thread_is_idle_starts_the_hourly_read(tmp_path):
+    rig = Linked(tmp_path, "front")
+    rig.link.status()
+    rig.mono.t += 7200
+    waits = []
+    wait = rig.link._wake.wait
+    rig.link._wake.wait = lambda delay: (waits.append(delay), wait(delay))
+    threading.Thread(target=rig.link.catch_up_forever, daemon=True).start()
+    wait_for(lambda: waits == [None])
+    rig.set_inside(EVENING_BODY)
+    wait_for(lambda: waits == [None, 3600])
+    assert zone_reads(rig) == 2 and "logbook/get_events" not in rig.home.calls
+
+
+def test_turning_the_setting_on_reads_a_missing_time_zone(tmp_path):
+    rig = Linked(tmp_path)
+    good, rig.home.answers["get_config"] = rig.home.answers["get_config"], HaError("timeout")
+    rig.link.status()  # the locks are known now, but no time zone
+    rig.home.answers["get_config"] = good
+    held = []
+    rig.home.during["get_config"] = lambda: held.append(rig.link._lock.locked())
+    assert rig.set_inside(EVENING_BODY)["time_zone"] == LA
+    assert held == [False]
+    rig.set_inside({**EVENING_BODY, "days": [1]})
+    assert zone_reads(rig) == 2  # known now: a save does not wait for Home Assistant
 
 
 def test_a_manual_unlock_without_a_time_zone_is_left_to_the_catch_up(tmp_path):

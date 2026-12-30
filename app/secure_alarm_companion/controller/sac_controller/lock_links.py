@@ -34,6 +34,7 @@ CACHE_S = 30  # how long Home Assistant's answers are used
 # Home Assistant saves events every 5 s: the logbook is asked again shortly after connecting.
 SECOND_CATCH_UP_S = 10
 CATCH_UP_RETRY_S = 30  # then, while incomplete
+ZONE_S = 3600  # how old the time zone may get while an inside setting is on
 ERROR_WAIT_S = 1.0
 
 
@@ -216,6 +217,15 @@ def match_unlock(event: dict, links: dict[str, Link],
     return Unlock(device_id, setting.name, at, slot if type(slot) is int else None)
 
 
+def _why_not(inside: Inside, at: float, zone: Optional[str]) -> Optional[str]:
+    """Why an inside unlock at this time does not count; None if it does."""
+    if at <= inside.since:
+        return "it was before the setting was turned on or changed"
+    if zone is None:
+        return "Home Assistant's time zone is not known"
+    return None if in_window(inside.window, at, zone) else "it is outside the chosen times"
+
+
 def _rows(call: Callable[..., Any], command: str) -> list[dict]:
     result = call(command)
     if not isinstance(result, list):
@@ -317,8 +327,7 @@ def catch_up(call: Callable[..., Any], links: dict[str, Link], now: float,
                 if link is not None and link.linked_at < at:
                     found.append(Unlock(device_id, link.name, float(at), None))
             elif message.endswith(LOGBOOK_MANUAL):
-                if (inside is not None and inside.since < at and zone is not None
-                        and in_window(inside.window, at, zone)):
+                if inside is not None and _why_not(inside, at, zone) is None:
                     found.append(Unlock(device_id, inside.name, float(at), None, inside=True))
     return sorted(found, key=lambda unlock: unlock.at), complete
 
@@ -349,6 +358,7 @@ class LockLink:
         self._answers: Optional[dict] = None  # the registries, as last read
         self._phones: list[str] = []
         self._zone: Optional[str] = None  # Home Assistant's time zone, as last read
+        self._zone_tried_at: Optional[float] = None
         self._read_at: Optional[float] = None
         self._connections = 0
         self._connected_at = 0.0
@@ -373,18 +383,12 @@ class LockLink:
             if unlock is None:
                 return
             if unlock.inside:
-                reason = self._why_not(insides[unlock.device_id].window, unlock.at)
-                if reason is not None:
+                reason = _why_not(insides[unlock.device_id], unlock.at, self._zone)
+                if reason is not None:  # not marked as handled: the catch-up may know the zone
                     log.info("%s was unlocked from inside: not disarming: %s",
                              unlock.lock_name, reason)
                     return
             self._jobs.submit(unlock)
-
-    def _why_not(self, window: Window, at: float) -> Optional[str]:
-        """Why the window rules out an inside unlock at this time; None if it does not."""
-        if self._zone is None:  # the catch-up looks again, so it is not marked as handled
-            return "Home Assistant's time zone is not known"
-        return None if in_window(window, at, self._zone) else "it is outside the chosen times"
 
     def on_connected(self) -> None:
         with self._lock:
@@ -399,11 +403,27 @@ class LockLink:
             # Cleared before the step, so a new connection during it is not lost.
             self._wake.clear()
             try:
-                delay = self.catch_up_step()
+                delay = self.thread_step()
             except Exception as err:
                 log.error("the catch-up failed: %s", type(err).__name__)
                 delay = ERROR_WAIT_S
             self._wake.wait(delay)
+
+    def thread_step(self) -> Optional[float]:
+        """What is due of the catch-up and the time zone; the seconds until the next step."""
+        delays = (self.catch_up_step(), self._zone_step())  # a catch-up reads the zone too
+        return min((delay for delay in delays if delay is not None), default=None)
+
+    def _zone_step(self) -> Optional[float]:
+        """Read the time zone again if it is time; None while no lock or connection needs it."""
+        if not self._store.insides() or not self._status()[0]:
+            return None  # turning a setting on, or a new connection, wakes the thread
+        if self._zone_tried_at is not None:
+            left = self._zone_tried_at + ZONE_S - self._monotonic()
+            if left > 0:
+                return left
+        self._read_zone()
+        return ZONE_S
 
     def catch_up_step(self) -> Optional[float]:
         """Ask the logbook if it is time; the seconds until the next step, None when idle."""
@@ -433,8 +453,9 @@ class LockLink:
         return None if due is None else max(0.0, due - now)
 
     def _catch_up(self) -> bool:
-        self._read_zone()
         asked, asked_insides = self._store.links(), self._store.insides()
+        if asked_insides:
+            self._read_zone()
         found, complete = catch_up(self._call, asked, self._clock(), asked_insides, self._zone)
         with self._lock:
             links, insides = self._store.links(), self._store.insides()
@@ -463,6 +484,7 @@ class LockLink:
             log.warning("cannot read Home Assistant's time zone: %s", _reason(err))
         else:
             self._zone = zone
+        self._zone_tried_at = self._monotonic()
 
     # --- the page --------------------------------------------------------------
 
@@ -507,9 +529,12 @@ class LockLink:
         """A disarm already under way goes on: its unlock was judged by the old window."""
         if self._answers is None:
             self._refresh()
+        elif self._zone is None:
+            self._read_zone()
         with self._lock:
             self._save(self._store.set_inside, device_id, self._name_of(device_id), window,
                        self._clock())
+        self._wake.set()  # the thread may be idle: the time zone is now read every hour
 
     def _remove_inside(self, device_id: str) -> None:
         with self._lock:

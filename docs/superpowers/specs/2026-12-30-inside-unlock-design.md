@@ -76,7 +76,7 @@ An alarm that started within about a second before the unlock may not have been 
 
 There is still one job. It is marked `inside` or not.
 
-- An inside unlock is ignored while a disarm for a code unlock is pending. A newer code unlock replaces an inside one.
+- An inside unlock is ignored while a disarm for a code unlock is pending. A code unlock always replaces a pending inside one, even if its report arrives late.
 - The rule against handling an unlock twice compares unlocks of the same kind only. A code entered within 2 seconds of a turn of the knob counts.
 - Turning a setting off drops a pending job of that kind only.
 - Files saved by 0.13.0 and older load as code unlocks.

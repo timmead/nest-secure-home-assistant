@@ -1,9 +1,13 @@
-"""Which arming counter the Guard had at a past time, kept across restarts."""
+"""Which arming counter the Guard had at a past time, kept across restarts.
+
+Also its mode and whether an alarm was running, which are only held in memory.
+"""
 from __future__ import annotations
 
 import json
 import logging
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -13,6 +17,10 @@ from .settings_push import _write_atomic
 log = logging.getLogger("sac.arm_history")
 
 KEEP = 20
+KEEP_SPANS = 100
+FRESH_S = 180  # the Guard makes contact about every 120 s
+LAPSE_S = 5  # how long a reading stands for
+AHEAD_S = 1  # how far ahead of the clock a heard-from time may be
 
 
 def _is_number(value) -> bool:
@@ -39,6 +47,15 @@ def _load(path: Path) -> list[dict]:
     return data[-KEEP:]
 
 
+@dataclass
+class _Span:
+    """Readings that agreed, none too far apart. Both None: they said too little."""
+    first: float
+    last: float
+    mode: Optional[int]
+    alarm: Optional[bool]
+
+
 class ArmHistory:
     """Thread-safe. Each entry is a counter value, stamped when it was first seen."""
 
@@ -46,11 +63,13 @@ class ArmHistory:
         self._path = path
         self._lock = threading.Lock()
         self._entries = _load(path)  # oldest first
+        self._spans: list[_Span] = []  # oldest first; not saved
 
     def observe(self, state: ArmState, now: float) -> None:
-        if not state.ready or state.counter is None:
-            return
         with self._lock:
+            self._remember(state, now)
+            if not state.ready or state.counter is None:
+                return
             last = self._entries[-1] if self._entries else None
             if last is not None and last["counter"] == state.counter:
                 # Not written until the counter changes: a saved heard_at that is too
@@ -65,6 +84,29 @@ class ArmHistory:
                 _write_atomic(self._path, json.dumps(self._entries))
             except OSError as err:
                 log.warning("cannot save the arming history: %s", type(err).__name__)
+
+    def _remember(self, state: ArmState, now: float) -> None:
+        span = self._spans[-1] if self._spans else None
+        if span is not None and now < span.last:  # the clock was set back: the times mislead
+            self._spans.clear()
+            span = None
+        clear = (state.ready and state.mode is not None and state.alarm is not None
+                 and state.heard_at is not None and -AHEAD_S <= now - state.heard_at <= FRESH_S)
+        # An unclear reading is kept too, so that an older one does not answer for it.
+        mode, alarm = (state.mode, state.alarm) if clear else (None, None)
+        if span is not None and (span.mode, span.alarm) == (mode, alarm) and now - span.last <= LAPSE_S:
+            span.last = now
+            return
+        self._spans.append(_Span(now, now, mode, alarm))
+        del self._spans[:-KEEP_SPANS]
+
+    def guard_at(self, at: float) -> Optional[tuple[int, bool]]:
+        """(mode, alarm) by the last reading at or before `at`, if clear and just before."""
+        with self._lock:
+            span = next((s for s in reversed(self._spans) if s.first <= at), None)
+            if span is None or span.mode is None or at - span.last > LAPSE_S:
+                return None
+            return span.mode, span.alarm
 
     def baseline(self, at: float) -> Optional[int]:
         """The counter of the newest entry first seen at or before `at`."""

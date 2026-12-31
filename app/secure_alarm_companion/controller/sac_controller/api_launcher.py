@@ -55,9 +55,10 @@ def _child_result(rc: int, output: str) -> dict:
 BLOCKED_PREFIXES = ("/ghome/", "/api/v1/ghome/", "/api/v1/setup/", "/api/v1/homekit/")
 BLOCKED_PATHS = ("/", "/setup", "/api/v1/ghome", "/api/v1/pairing-qr")
 ARM_PATH = "/api/v1/command/arm"
+PANIC_PATH = "/api/v1/command/panic"
 # Counted for command_retry: a request on one of these, even one answered without
 # reaching the Guard (ALREADY_APPLIED), cancels a pending resend of an earlier command.
-COMMAND_PATHS = (ARM_PATH, "/api/v1/command/disarm", "/api/v1/command/panic")
+COMMAND_PATHS = (ARM_PATH, "/api/v1/command/disarm", PANIC_PATH)
 
 
 def _is_blocked(path: str) -> bool:
@@ -202,6 +203,14 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 return
             self._send_json(HTTPStatus.OK, result)
 
+        def _read_json_body(self) -> dict:
+            # Upstream reads it after checking the token. The same route also ends a panic.
+            body = super()._read_json_body()
+            if (urlparse(self.path).path == PANIC_PATH
+                    and str(body.get("action") or "").upper() == "TRIGGER"):
+                arms.note_panic()
+            return body
+
         def _send_json(self, code, payload) -> None:
             # Upstream answers an arm for a mode that is already on without sending it.
             if (urlparse(self.path).path == ARM_PATH and isinstance(payload, dict)
@@ -237,7 +246,12 @@ def build_server(layout: Layout, *, host: str, port: int, upstream_dir: Path, en
                 self._lock_disarm()
                 return
             if path == ARM_PATH:
-                with arms.request(ctx.command_file):
+                with arms.request(ctx.command_file, counter=lambda: lock_disarm.read_counter(
+                        api, layout, ctx.sac_old_report)):
+                    super().do_POST()
+                return
+            if path == PANIC_PATH:
+                with arms.panic_request(ctx.command_file):
                     super().do_POST()
                 return
             super().do_POST()

@@ -281,6 +281,296 @@ def test_an_unlock_cancels_the_pending_resend_of_an_older_arm(app, monkeypatch):
     assert app.gateway.sent.count(3) == 1 and app.state()["mode"] == 1
 
 
+def test_an_inside_unlock_leaves_the_pending_resend_of_an_away_arm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    arming = Arming(monkeypatch, app).lost()
+    app.gateway.set_silent(False)  # reconnected: the resend is due in a second
+    unlock_at = time.time()
+
+    def outcome():
+        return app.disarm(unlock_at, baseline=8, inside=True)["outcome"]
+
+    assert outcome() == "waiting"  # at once: the resend holds the lock
+    assert app.gateway.sent == [3]
+    assert arming.status() == 200
+    assert outcome() == "armed_again"
+    assert app.gateway.sent == [3, 3] and app.state()["mode"] == 3
+
+
+@pytest.mark.parametrize("mode, outcome, sent", [(2, "disarmed", [1]), (3, "armed_again", [])])
+def test_inside_disarms_home_only(app, mode, outcome, sent):
+    app.gateway.keypad_arm(mode)
+    assert app.disarm(baseline=8, inside=True)["outcome"] == outcome
+    assert app.gateway.sent == sent
+
+
+def test_an_inside_attempt_never_queues_for_the_lock(app):
+    app.gateway.keypad_arm(2)
+    unlock_at = time.time()
+    with app.ctx._cmd_lock:
+        started = time.monotonic()
+        assert app.disarm(unlock_at, baseline=8, inside=True)["outcome"] == "waiting"
+        assert time.monotonic() - started < 1
+    assert app.disarm(unlock_at, baseline=8, inside=True)["outcome"] == "disarmed"
+    assert app.gateway.sent == [1]
+
+
+class Panic:
+    """A request on the panic route, on its own thread."""
+
+    def __init__(self, app, **body):
+        self.answers = []
+        self.thread = threading.Thread(target=lambda: self.answers.append(call(
+            app.base + "/api/v1/command/panic", "POST", app.token, body or {"action": "TRIGGER"})),
+            daemon=True)
+        self.thread.start()
+
+    def answer(self):
+        self.thread.join(timeout=5)
+        status, answer = self.answers[0]
+        return status, answer.get("outcome")
+
+
+def panics(app):
+    """How many panics the app remembers."""
+    return len(app.api.sac_arm_watch._panics.get(str(app.ctx.command_file), []))
+
+
+def age_panics(app, seconds):
+    """As if every panic so far had been asked for that much earlier."""
+    for panic in app.api.sac_arm_watch._panics[str(app.ctx.command_file)]:
+        panic.asked_at -= seconds
+
+
+@pytest.fixture
+def home(app):
+    """Armed Home and quiet. The simulator never reports a panic."""
+    app.gateway.keypad_arm(2)
+    return app
+
+
+def test_a_panic_in_flight_holds_back_an_inside_disarm(home, monkeypatch):
+    home.gateway.set_silent(True)
+    short_timeout(monkeypatch, home.api, 1)
+    panic = Panic(home)
+    wait_for(lambda: home.gateway.panics)  # it now holds the command lock
+    unlock_at = time.time()
+    assert home.disarm(unlock_at, baseline=8, inside=True)["outcome"] == "waiting"
+    home.gateway.set_silent(False)
+    assert panic.answer() == (502, "FAILED")  # it got no answer, but may be running
+    answer = home.disarm(unlock_at, baseline=8, inside=True)
+    assert (answer["outcome"], answer["attempt_at"]) == ("armed_again", None)
+    assert home.gateway.sent == []
+
+
+def test_a_panic_that_waits_for_the_lock_holds_back_an_inside_disarm(home, monkeypatch):
+    gate = TurnGate(home.ctx._cmd_lock)
+    monkeypatch.setattr(home.ctx, "_cmd_lock", gate)
+    panic = Panic(home)
+    assert gate.wanted.wait(5)
+    assert home.disarm(baseline=8, inside=True)["outcome"] == "armed_again"
+    gate.go.set()
+    assert panic.answer() == (200, "SUCCESS") and home.gateway.sent == []
+
+
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "unanswered"])
+def test_an_unreported_panic_holds_back_an_inside_disarm(home, answered):
+    home.gateway.fail_panic_commands(None if answered else "timeout")
+    assert Panic(home).answer()[0] == (200 if answered else 502)
+    assert home.state()["alarm"] is False  # as far as the Guard has said
+    assert home.disarm(baseline=8, inside=True)["outcome"] == "armed_again"
+    assert home.gateway.sent == []
+
+
+@pytest.mark.parametrize("detail", ["command_rejected", "guard_not_connected"])
+def test_a_panic_refused_or_never_sent_is_forgotten(home, detail):
+    home.gateway.fail_panic_commands(detail)
+    assert Panic(home).answer() == (502, "FAILED")
+    assert home.disarm(baseline=8, inside=True)["outcome"] == "disarmed"
+    assert home.gateway.sent == [1]
+
+
+@pytest.mark.parametrize("age, outcome", [(890, "armed_again"), (900, "disarmed")])
+def test_a_panic_counts_for_15_minutes(home, age, outcome):
+    Panic(home).answer()
+    age_panics(home, age)
+    assert home.disarm(baseline=8, inside=True)["outcome"] == outcome
+
+
+def test_a_panic_asked_for_after_the_unlock_changes_nothing(home):
+    unlock_at = time.time()
+    Panic(home).answer()
+    assert panics(home) == 1
+    assert home.disarm(unlock_at, baseline=8, inside=True)["outcome"] == "disarmed"
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_later_panic_does_not_hide_the_one_before_the_unlock(home, refused):
+    Panic(home).answer()
+    unlock_at = time.time()
+    home.gateway.fail_panic_commands("command_rejected" if refused else None)
+    Panic(home).answer()
+    assert panics(home) == (1 if refused else 2)
+    assert home.disarm(unlock_at, baseline=8, inside=True)["outcome"] == "armed_again"
+
+
+@pytest.mark.parametrize("body, status", [
+    ({"action": "END", "pin": "5566"}, 200), ({"action": "END", "pin": "0000"}, 403),
+    ({"action": "other"}, 400)])
+def test_the_end_of_a_panic_is_not_a_panic(home, body, status):
+    assert Panic(home, **body).answer()[0] == status
+    assert panics(home) == 0
+    assert home.disarm(baseline=8, inside=True)["outcome"] == "disarmed"
+
+
+def test_the_end_of_a_panic_does_not_make_the_app_forget_it(home):
+    Panic(home).answer()
+    assert Panic(home, action="END", pin="5566").answer() == (200, "SUCCESS")
+    assert home.disarm(baseline=8, inside=True)["outcome"] == "armed_again"
+
+
+def test_a_panic_without_the_token_is_not_remembered(home):
+    url = home.base + "/api/v1/command/panic"
+    assert call(url, "POST", body={"action": "TRIGGER"})[0] == 401
+    assert panics(home) == 0
+
+
+def test_a_code_unlock_waits_for_a_panic_in_flight_and_disarms(home, monkeypatch):
+    home.gateway.set_silent(True)
+    short_timeout(monkeypatch, home.api, 1)
+    panic = Panic(home)
+    wait_for(lambda: home.gateway.panics)
+    answers = []
+    code = threading.Thread(target=lambda: answers.append(home.disarm(baseline=8)), daemon=True)
+    code.start()
+    time.sleep(0.2)
+    assert answers == [] and home.gateway.sent == []  # it queues
+    home.gateway.set_silent(False)
+    code.join(timeout=5)
+    assert answers[0]["outcome"] == "disarmed" and home.gateway.sent == [1]
+    assert panic.answer() == (502, "FAILED")  # neither given up nor sent again
+    home.gateway.keypad_arm(2)
+    assert Panic(home).answer() == (200, "SUCCESS")
+    assert home.disarm(baseline=10)["outcome"] == "disarmed"
+
+
+def test_an_error_during_a_panic_counts_and_one_before_it_does_not():
+    now = [50.0]
+    api, watch = watched(error=OSError("disk"), clock=lambda: now[0])
+    with watch.panic_request("cmd"):
+        watch.note_panic()
+        now[0] = 60.0  # it waits for the lock
+        with pytest.raises(OSError):
+            send(api, profile="0x235a0307")
+    assert watch.panic_before("cmd", 50.0) and not watch.panic_before("cmd", 49.9)
+    assert not watch.panic_before("other", 50.0)
+    with pytest.raises(ValueError):
+        with watch.panic_request("cmd"):
+            watch.note_panic()
+            assert watch.panic_before("cmd", 60.0 + 895)
+            raise ValueError
+    assert not watch.panic_before("cmd", 60.0 + 895)
+    watch.note_panic()  # no request on this thread
+    assert len(watch._panics["cmd"]) == 1
+
+
+def test_a_refused_panic_is_forgotten_before_the_lock_is_free():
+    api, watch = watched(NO)
+    with watch.panic_request("cmd"):
+        watch.note_panic()
+        send(api, profile="0x235a0307")
+        assert watch._panics["cmd"] == []
+
+
+def test_panics_that_no_unlock_can_need_are_dropped():
+    now = [0.0]
+    api, watch = watched({"ok": True}, clock=lambda: now[0])
+    for now[0] in (1000.0, 2799.0, 2801.0):
+        with watch.panic_request("cmd"):
+            watch.note_panic()
+            send(api, profile="0x235a0307")
+    assert [p.asked_at for p in watch._panics["cmd"]] == [2799.0, 2801.0]
+
+
+def age_arms(app, seconds):
+    """As if every arm through the app so far had been that much earlier."""
+    watch, key = app.api.sac_arm_watch, str(app.ctx.command_file)
+    watch._asked[key] -= seconds
+    watch._sent[key] -= seconds
+    if key in watch._away:
+        sent_at, counter = watch._away[key]
+        watch._away[key] = (sent_at - seconds, counter)
+
+
+def test_an_away_arm_that_is_not_reported_yet_holds_back_an_inside_disarm(app):
+    app.gateway.keypad_arm(2)
+    old_report = app.layout.state_file.read_bytes()
+    assert app.app_arm()[0] == 200
+    app.layout.state_file.write_bytes(old_report)  # still Home, and then a sign of life
+    age_arms(app, 5)
+    app.date_report(1, keys=["last_keepalive_utc"])
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "waiting"
+    age_arms(app, 60)  # for as long as the counter is the one from before the arm
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "waiting"
+    assert app.gateway.sent == [3]
+    app.gateway.set_guard()  # the report arrives
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "armed_again"
+
+
+def test_an_away_arm_waiting_for_its_turn_holds_back_an_inside_disarm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    gate = TurnGate(app.ctx._cmd_lock)
+    monkeypatch.setattr(app.ctx, "_cmd_lock", gate)
+    answers = []
+    arming = threading.Thread(target=lambda: answers.append(app.app_arm()), daemon=True)
+    arming.start()
+    assert gate.wanted.wait(5)
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "waiting"
+    assert app.gateway.sent == []
+    gate.go.set()
+    arming.join(timeout=5)
+    assert answers[0][0] == 200 and app.gateway.sent == [3]
+
+
+def test_an_old_away_arm_does_not_block_inside_disarms(app):
+    app.gateway.keypad_arm(2)
+    assert app.app_arm()[0] == 200
+    app.gateway.keypad_arm(1)
+    app.gateway.keypad_arm(2)
+    age_arms(app, 61)
+    assert app.disarm(baseline=11, inside=True)["outcome"] == "disarmed"
+    assert app.gateway.sent == [3, 1]
+
+
+def test_a_reported_arm_to_home_does_not_block_an_inside_disarm(app):
+    assert app.app_arm("HOME_AND_GUARDING")[0] == 200
+    age_arms(app, 5)  # so the report is from after it
+    assert app.disarm(baseline=8, inside=True)["outcome"] == "disarmed"
+    assert app.gateway.sent == [2, 1]
+
+
+def test_a_silent_guard_gets_one_inside_disarm(app, monkeypatch):
+    app.gateway.keypad_arm(2)
+    app.gateway.set_silent(True)
+    short_timeout(monkeypatch, app.api)
+    unlock_at = time.time()
+    first = app.disarm(unlock_at, baseline=8, inside=True)
+    assert first["outcome"] == "no_answer"
+    second = app.disarm(unlock_at, baseline=8, inside=True,
+                        last_unanswered_at=first["attempt_at"])
+    assert second["outcome"] == "waiting"
+    assert app.gateway.sent == [1]
+
+
+@pytest.mark.parametrize("value", [1, "true", None])
+def test_parse_request_inside(value):
+    body = {"unlock_at": 1.0}
+    assert lock_disarm.parse_request(body).inside is False
+    assert lock_disarm.parse_request({**body, "inside": True}).inside is True
+    with pytest.raises(ValueError):
+        lock_disarm.parse_request({**body, "inside": value})
+
+
 def test_an_unlock_during_the_first_send_of_an_arm_cancels_its_resend(app, monkeypatch):
     arming = Arming(monkeypatch, app, timeout_s=0.5)
     unlock_at = time.time()
@@ -470,7 +760,8 @@ def test_missing_state_file_waits(make_app):
     app.gateway.seed(empty=True)
     answer = app.disarm()
     assert answer == {"outcome": "waiting", "attempt_at": None,
-                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None}}
+                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None,
+                                "alarm": None}}
     assert not app.layout.command_file.exists()
 
 
@@ -606,7 +897,8 @@ def test_busy_lock_waits(app, monkeypatch):
     with app.ctx._cmd_lock:
         answer = app.disarm(baseline=8)
     assert answer == {"outcome": "waiting", "attempt_at": None,
-                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None}}
+                      "state": {"ready": False, "mode": None, "counter": None, "heard_at": None,
+                                "alarm": None}}
     assert app.gateway.sent == []
     assert app.disarm(baseline=8)["outcome"] == "disarmed"
 
@@ -629,6 +921,19 @@ class SignallingLock:
 
     def __exit__(self, *exc):
         self.release()
+
+
+class TurnGate(SignallingLock):
+    """Upstream takes the lock with "with": held up there. A lock disarm gets past it."""
+
+    def __init__(self, lock):
+        super().__init__(lock)
+        self.go = threading.Event()
+
+    def __enter__(self):
+        self.wanted.set()
+        assert self.go.wait(5)
+        self.lock.acquire()
 
 
 def test_now_is_read_inside_the_lock(app, monkeypatch):
@@ -766,17 +1071,21 @@ def test_a_report_without_a_time_is_not_believed(app):
     state = json.loads(app.layout.state_file.read_text())
     state.update(dict.fromkeys(REPORT_TIMES))
     app.layout.state_file.write_text(json.dumps(state))
-    assert app.state() == {"ready": False, "mode": 1, "counter": 7, "heard_at": None}
+    assert app.state() == {"ready": False, "mode": 1, "counter": 7, "heard_at": None,
+                           "alarm": False}
     assert app.disarm()["outcome"] == "waiting"
 
 
-def read_fabricated(layout, subscription, fields):
+def read_fabricated(layout, subscription, fields, alarm=None, panic=None):
     calls = []
+    security = {"0x235a0303": {"fields": fields}}
+    for profile, trait in (("0x235a0301", alarm), ("0x235a0307", panic)):
+        if trait is not None:
+            security[profile] = {"fields": trait}
 
     def read_status(path, **kwargs):
         calls.append((path, kwargs))
-        return {"subscription": subscription,
-                "security": {"0x235a0303": {"fields": fields}}}
+        return {"subscription": subscription, "security": security}
 
     real = pytest.importorskip("guard_alarm")
     api = types.SimpleNamespace(guard_alarm=types.SimpleNamespace(
@@ -804,6 +1113,37 @@ def test_heard_at_comes_from_the_same_read_as_the_counter(app):
 def test_arm_state_needs_integer_mode_and_counter(app, fields, expected):
     subscription = {"last_notify_utc": "junk", "last_keepalive_utc": 5}
     assert read_fabricated(app.layout, subscription, fields) == expected
+
+
+@pytest.mark.parametrize("alarm_fields, panic_fields, expected", [
+    ({"field_1": 1}, None, False),
+    ({"field_1": 1}, {"field_1": 1}, False),
+    ({"field_1": 2}, None, True),
+    ({"field_1": 3}, None, True),
+    ({"field_1": 1}, {"field_1": 2}, True),
+    ({"field_1": 1}, {"field_1": 3}, True),
+    (None, {"field_1": 3}, True),
+    ({"field_1": 3}, {"field_1": "1"}, True),
+    (None, None, None),
+    ({}, None, None),
+    ({"field_1": "1"}, None, None),
+    ({"field_1": True}, None, None),
+    ({"field_1": 4}, None, None),
+    (None, {"field_1": 1}, None),
+    ({"field_1": 1}, {}, None),
+    ({"field_1": 1}, {"field_1": 4}, None),
+])
+def test_alarm_from_fabricated_reports(app, alarm_fields, panic_fields, expected):
+    subscription = {"subscribed_at_utc": "1970-01-01T00:01:00Z"}
+    state = read_fabricated(app.layout, subscription, {"field_1": 2, "field_2": 41},
+                            alarm_fields, panic_fields)
+    assert state == ArmState(ready=True, mode=2, counter=41, heard_at=60.0, alarm=expected)
+
+
+@pytest.mark.parametrize("wire, alarm", [(1, False), (2, True), (3, True)])
+def test_arm_state_says_whether_an_alarm_runs(app, wire, alarm):
+    app.gateway.set_guard(alarm=wire)
+    assert GuardApi(app.base, lambda: app.token).arm_state().alarm is alarm
 
 
 @pytest.mark.parametrize("error", [RuntimeError, OSError, ValueError])
@@ -1253,3 +1593,40 @@ def test_client_allows_for_the_lock_and_the_guard(monkeypatch):
     assert seen == [(("POST", "/sac/v1/lock-disarm", {
         "unlock_at": 1.0, "baseline_counter": 2, "baseline_heard_at": 0.5,
         "last_unanswered_at": None}), {"timeout": 25.0})]
+
+
+def test_client_says_that_an_unlock_was_from_inside(monkeypatch):
+    seen = []
+    client = GuardApi("http://127.0.0.1:9", lambda: "t")
+    monkeypatch.setattr(client, "_call", lambda *a, **k: seen.append(a[2]))
+    client.lock_disarm(Request(1.0, 2, inside=True))
+    assert seen[0]["inside"] is True
+
+
+@pytest.mark.parametrize("result, args, pending", [
+    ({"ok": True}, ARM, True), (LOST, ARM, True), ({"ok": True}, "junk", True),
+    (NO, ARM, False), (UNSENT, ARM, False),
+    ({"ok": True}, "1524010235", False), ({"ok": True}, DISARM, False),  # Home, and off
+])
+def test_which_arms_are_pending(result, args, pending):
+    api, watch = watched(result, clock=lambda: 100.0)
+    send(api, args=args)
+    assert watch.pending("cmd", ArmState(True, 2, 7, heard_at=99.0), now=101.0) is pending
+
+
+@pytest.mark.parametrize("before, counter, heard_at, now, pending", [
+    (7, 8, 101.0, 159.9, True),   # 60 s whatever the report says
+    (7, 8, 101.0, 40.0, True),    # the clock was set back
+    (7, 8, 101.0, 160.0, False),
+    (7, 7, 900.0, 1000.0, True),  # for as long as the counter has not moved
+    (None, 8, 160.0, 1000.0, True),  # no counter: heard from after the 60 s
+    (None, 8, 160.1, 1000.0, False),
+    (None, 8, None, 1000.0, True),
+])
+def test_how_long_an_away_arm_is_pending(before, counter, heard_at, now, pending):
+    watch = ArmWatch(clock=lambda: 100.0)
+    api = types.SimpleNamespace(dispatch_guard_command=watch.wrap(lambda *a, **k: {"ok": True}))
+    with watch.request("cmd", counter=lambda: before):
+        send(api)
+    watch._in_progress.clear()
+    assert watch.pending("cmd", ArmState(True, 2, counter, heard_at=heard_at), now=now) is pending

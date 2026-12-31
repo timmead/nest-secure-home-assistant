@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+
+- **Unlocking from inside can disarm the Guard.** Under *Settings*, *Locks*, turn on *Disarm when unlocked from inside* and choose the days and times; it starts as every day, 07:00 to 11:00. It is meant to disarm only a Guard armed Home; the app's documentation names the rare exceptions. A key can count too. Unlocking from Home Assistant still never disarms. **Know the risk:** during those times, anyone who can reach the knob, even through a broken pane, can switch the alarm off, if the app knows of no alarm running yet. The app then keeps trying for up to 15 minutes, so it can also switch off an alarm or panic that starts later.
+- It is off at first, also after this update. Your settings for unlocking with a code stay as they are. **It has not been tried on a real lock yet.**
+- The app now also reads Home Assistant's time zone with its administrator access.
+
 ## 0.13.0
 
 - **Tags:** *Settings*, *Tags* lists them. Each belongs to a person with a PIN. You can rename a Tag, give it to somebody else, disable it and remove it. The Guard gets each change within seconds, also while it is armed, as with PINs.

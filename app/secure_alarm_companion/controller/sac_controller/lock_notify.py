@@ -30,7 +30,7 @@ TEXTS = {
                      "so it was left armed.",
     "armed_again": "The Guard was armed again, so it was left armed.",
     "disarmed": "The Guard is now disarmed.",
-    "dropped": "{lock} no longer disarms the Guard, so the app stopped trying.",
+    "dropped": "The setting for {lock} was turned off, so the app stopped trying.",
 }
 
 
@@ -84,7 +84,9 @@ class Notifier:
         """Tried once: Home Assistant gives the entry the time it arrives."""
         slot = activity["slot"]
         text = f"disarmed by {activity['lock_name']}"
-        if slot is not None:  # an unlock found in the logbook has none
+        if activity["inside"]:
+            text += " (from inside)"
+        elif slot is not None:  # an unlock found in the logbook has none
             text += f" (code slot {slot})"
         try:
             panel = find_panel(self._call)

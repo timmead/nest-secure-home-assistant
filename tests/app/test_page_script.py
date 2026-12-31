@@ -38,7 +38,8 @@ def test_inline_script_parses(tmp_path):
 @pytest.mark.parametrize("text", [
     'id="locks"',
     "Locks paired with the Guard",
-    "Unlocking with a code disarms the Guard.",
+    "With a code, the Guard is disarmed from Home or Away. From inside, only at the times you "
+    "choose, and it is meant only for a Guard armed Home. It then stays off until somebody arms it again.",
     "Keypad unlocks from this type of lock aren't supported yet",
     "Not found in Home Assistant",
     "[hidden] { display: none !important; }",  # their own display would show them
@@ -92,12 +93,12 @@ const never = (signal) => new Promise((_, reject) =>
 const reply = (status, body) =>
   ({ ok: status < 300, status, json: async () => structuredClone(body) });
 const lock = (device_id, name, more = {}) =>
-  ({ device_id, name, area: null, supported: true, linked: false, found: true, ...more });
+  ({ device_id, name, area: null, supported: true, linked: false, inside: null, found: true, ...more });
 const server = {
   job: null, setup: {}, answers: {}, commands: [], down: false,
   state: "ENROLLED", route: 200, get: null, post: null, hold: null, posts: [], gets: 0,
   locks: {
-    listening: true, reason: null, phone: null, phones: ["mobile_app_tims_i_phone"], job: null,
+    listening: true, reason: null, time_zone: "Europe/London", phone: null, phones: ["mobile_app_tims_i_phone"], job: null,
     locks: [lock("front", "<b>Front</b>", { area: "Entry Hall" }),
             lock("matter", "Matter", { supported: false }),
             lock("gone", "Attic", { supported: false, linked: true, found: false }),
@@ -141,12 +142,20 @@ HELPERS = r"""
 const flush = () => new Promise((done) => setImmediate(done));
 const panel = () => elements.locks;
 const rows = () => elements.locklist.children;
-const box = (i) => rows()[i].children[0].children[0];
-const label = (i) => rows()[i].children[0].children[1].children.map((c) => c.textContent);
+const box = (i) => rows()[i].children[1].children[1];     // unlocked with a code
+const inside = (i) => rows()[i].children[2].children[1];  // unlocked from inside
+const times = (i) => rows()[i].children[3];               // the days, From and Until
+const day = (i, n) => times(i).children[0].children[n - 1].children[1];
+const from = (i) => times(i).children[1].children[1];
+const until = (i) => times(i).children[2].children[1];
+const days = (i) => [1, 2, 3, 4, 5, 6, 7].filter((n) => day(i, n).checked);
+const controls = (i) => [box(i), inside(i), ...[1, 2, 3, 4, 5, 6, 7].map((n) => day(i, n)), from(i), until(i)];
+const label = (i) => rows()[i].children[0].children.map((c) => c.textContent);
 const note = (i) => rows()[i].children.at(-1).textContent;
 const text = (id) => elements[id].textContent;
 const select = () => elements.locknotify;
 const change = (element) => element.listeners.change();
+const leave = (field, to = null) => { document.activeElement = to; field.listeners.blur({ relatedTarget: to }); };
 const poll = async () => { await pollLocks(); await flush(); };
 const settle = async () => { await flush(); await flush(); };
 const LISTENING = "";  // nothing to say while all is well
@@ -398,6 +407,422 @@ run(async () => {
   server.locks.locks[0].linked = false;
   await poll();
   assert.strictEqual(box(0).checked, false);
+});
+""")
+
+
+# One lock with a window, and what the app does with a change to it.
+WINDOW = r"""
+const window1 = { days: [1, 3], start_min: 420, end_min: 660 };
+const front = server.locks.locks[0];
+const accept = async () => {
+  const { device_id, ...change } = server.posts.at(-1);
+  Object.assign(server.locks.locks.find((l) => l.device_id === device_id), change);
+  return reply(200, server.locks);
+};
+const refuse = async () => reply(500, { error: "The change was not saved" });
+const CHOOSE = "Choose at least one day, and two different times";
+const shown = (i) => [days(i), from(i).value, until(i).value];
+"""
+
+
+def test_the_setting_for_unlocking_from_inside(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  assert.deepStrictEqual([1, 2].map((n) => rows()[0].children[n].children[0].textContent),
+    ["Disarm when unlocked with a code", "Disarm when unlocked from inside"]);
+  assert.strictEqual(inside(0).type, "checkbox");
+  assert.deepStrictEqual([inside(0).checked, times(0).hidden], [false, true]);
+
+  // on: every day, 7 to 11
+  server.post = accept;
+  inside(0).checked = true;
+  change(inside(0));
+  assert(controls(0).every((c) => c.disabled) && select().disabled);
+  await settle();
+  const all = { days: [1, 2, 3, 4, 5, 6, 7], start_min: 420, end_min: 660 };
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: all }]);
+  assert.deepStrictEqual([inside(0).checked, box(0).checked, times(0).hidden], [true, false, false]);
+  assert.deepStrictEqual(shown(0), [all.days, "07:00", "11:00"]);
+  assert(controls(0).every((c) => !c.disabled));
+
+  // off
+  inside(0).checked = false;
+  change(inside(0));
+  await settle();
+  assert.deepStrictEqual(server.posts.pop(), { device_id: "front", inside: null });
+  assert.deepStrictEqual([inside(0).checked, times(0).hidden], [false, true]);
+
+  // a browser may say that a field was left because it was hidden: that is no change
+  from(0).value = "09:00";
+  leave(from(0));
+  assert.strictEqual(server.posts.length, 1);
+
+  // what the app has saved is shown
+  front.inside = window1;
+  await poll();
+  assert.deepStrictEqual(shown(0), [[1, 3], "07:00", "11:00"]);
+
+  // each control says which lock it is for, in plain text
+  const NAMES = ["Disarm when unlocked with a code", "Disarm when unlocked from inside",
+                 "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "From", "Until"];
+  assert.deepStrictEqual(controls(0).map((c) => c.attributes["aria-label"]), NAMES.map((n) => `${n}, <b>Front</b>`));
+  front.name = "Porch";
+  await poll();
+  assert.deepStrictEqual(controls(0).map((c) => c.attributes["aria-label"]), NAMES.map((n) => `${n}, Porch`));
+});
+""")
+
+
+def test_changing_the_days_and_times_of_a_lock(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+
+  // a day is saved at once
+  day(0, 7).checked = true;
+  change(day(0, 7));
+  assert.deepStrictEqual(server.posts.pop(), { device_id: "front", inside: { ...window1, days: [1, 3, 7] } });
+  await settle();
+
+  // a time when the field is left, if it is another one
+  leave(from(0));
+  assert.strictEqual(server.posts.length, 0);
+  from(0).value = "06:30";
+  assert.strictEqual(from(0).listeners.change, undefined);  // fires while somebody is still typing
+  const next = until(0);
+  let focused = 0;
+  next.focus = () => { focused += 1; document.activeElement = next; };
+  leave(from(0), next);
+  assert.deepStrictEqual(server.posts.pop(), { device_id: "front", inside: { days: [1, 3, 7], start_min: 390, end_min: 660 } });
+  leave(from(0), next);  // disabling a field may make the browser say so again
+  assert.strictEqual(server.posts.length, 0);
+  document.activeElement = null;  // the next field was disabled, so it did not get the focus
+  await settle();
+  assert.strictEqual(focused, 1);
+
+  // but the focus is not taken from something else
+  next.value = "12:00";
+  leave(next, from(0));
+  document.activeElement = elements.gear;
+  from(0).focus = () => { throw new Error("took the focus"); };
+  await settle();
+  assert.strictEqual(server.posts.pop().inside.end_min, 720);
+
+  // midnight at the end of the day is not midnight at its start
+  front.inside = { days: [1], start_min: 0, end_min: 1440 };
+  await poll();
+  assert.deepStrictEqual(shown(0), [[1], "00:00", "00:00"]);
+  leave(until(0));
+  assert.strictEqual(server.posts.length, 0);
+  day(0, 2).checked = true;
+  change(day(0, 2));
+  assert.deepStrictEqual(server.posts.pop().inside, { days: [1, 2], start_min: 0, end_min: 1440 });
+  await settle();
+  assert.strictEqual(text("lockerror"), "");
+});
+""")
+
+
+# A time is typed, then the mouse is pressed on something else: the field is left before the click counts.
+PRESS = r"""
+const press = (target) => { elements.locks.listeners.mousedown({ button: 0, target }); leave(until(0)); };
+const release = async () => {
+  listeners.mouseup();
+  for (const [id, { f, ms }] of [...timers]) if (ms === 0) { timers.delete(id); f(); }
+  await settle(); await settle();
+};
+const typed = async () => {
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  until(0).value = "12:00";
+};
+const later = { ...window1, end_min: 720 };
+"""
+
+
+@pytest.mark.parametrize("then, posts", [
+    ("day(0, 7).checked = true; change(day(0, 7));", "[{ inside: { ...later, days: [1, 3, 7] } }]"),
+    ("inside(0).checked = false; change(inside(0));", "[{ inside: null }]"),
+    ("box(0).checked = true; change(box(0));", "[{ linked: true }, { inside: later }]"),
+    ("server.post = refuse; box(0).checked = true; change(box(0));", "[{ linked: true }]"),
+    ("", "[{ inside: later }]"),
+], ids=["a day", "from inside", "with a code", "a save that fails", "nothing"])
+def test_a_click_right_after_a_time_was_typed(tmp_path, then, posts):
+    in_stub_browser(tmp_path, WINDOW + PRESS + """
+run(async () => {
+  await typed();
+  press(box(0));
+  assert.strictEqual(server.posts.length, 0);
+  assert(!controls(0).some((c) => c.disabled));  // or the click would be lost
+  await poll();  // a slow press
+  listeners.mouseup();
+  %s
+  await release();
+  assert.deepStrictEqual(server.posts, %s.map((change) => ({ device_id: "front", ...change })));
+  if (front.inside) assert.deepStrictEqual(shown(0), [front.inside.days, "07:00", clock(front.inside.end_min)]);
+  assert.strictEqual(text("lockerror"), server.post === refuse ? "The change was not saved" : "");
+  // the next field that is left with the keyboard is saved at once
+  if (!front.inside) return;
+  server.post = accept;
+  server.posts.length = 0;
+  from(0).value = "08:00";
+  leave(from(0));
+  assert.strictEqual(server.posts.length, 1);
+});
+""" % (then, posts))
+
+
+def test_opening_the_choice_of_phone_does_not_hold_back_a_time(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + PRESS + """
+run(async () => {
+  await typed();
+  press(select());  // its menu may take the release of the mouse
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: later }]);
+});
+""")
+
+
+def test_days_and_times_that_cannot_be_saved(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+
+  for (const wrong of ["", "11:00"]) {
+    from(0).value = wrong;
+    leave(from(0));
+    assert.strictEqual(text("lockerror"), CHOOSE);
+    from(0).value = "07:00";  // as it was: nothing to save
+    leave(from(0));
+    assert.strictEqual(text("lockerror"), "");
+  }
+  for (const n of [1, 3]) { day(0, n).checked = false; }
+  change(day(0, 3));
+  assert.strictEqual(text("lockerror"), CHOOSE);
+  assert.strictEqual(server.posts.length, 0);
+
+  // a refresh does not undo a change that is only half made
+  await poll();
+  assert.deepStrictEqual(shown(0), [[], "07:00", "11:00"]);
+  assert.strictEqual(text("lockerror"), CHOOSE);
+  day(0, 2).checked = true;
+  change(day(0, 2));
+  await settle();
+  assert.deepStrictEqual(server.posts.pop().inside, { ...window1, days: [2] });
+  assert.strictEqual(text("lockerror"), "");
+
+  // both times later, one after the other
+  from(0).value = "11:00";
+  leave(from(0), until(0));
+  await poll();
+  assert.deepStrictEqual([text("lockerror"), from(0).value], [CHOOSE, "11:00"]);
+  until(0).value = "15:00";
+  leave(until(0));
+  await settle();
+  assert.deepStrictEqual(server.posts.pop().inside, { days: [2], start_min: 660, end_min: 900 });
+  assert.strictEqual(text("lockerror"), "");
+
+  // another save clears the message, so what is saved is shown again
+  from(0).value = "";
+  leave(from(0));
+  box(0).checked = true;
+  change(box(0));
+  await settle();
+  assert.deepStrictEqual([text("lockerror"), ...shown(0)], ["", [2], "11:00", "15:00"]);
+
+  // an error of the app is not cleared by passing through a field
+  server.post = refuse;
+  document.activeElement = until(0);
+  day(0, 5).checked = true;
+  until(0).value = "16:00";
+  change(day(0, 5));
+  await settle();
+  assert.deepStrictEqual([text("lockerror"), ...shown(0)], ["The change was not saved", [2], "11:00", "15:00"]);
+  leave(until(0));
+  assert.strictEqual(text("lockerror"), "The change was not saved");
+
+  // a lost one
+  server.post = async () => { throw new TypeError("offline"); };
+  inside(0).checked = false;
+  change(inside(0));
+  await settle();
+  assert.deepStrictEqual([inside(0).checked, times(0).hidden, ...shown(0)], [true, false, [2], "11:00", "15:00"]);
+});
+""")
+
+
+def test_a_refresh_leaves_a_time_that_is_being_changed(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  front.inside = window1;
+  await poll();
+  document.activeElement = until(0);
+  until(0).value = "";
+  front.inside = { days: [2], start_min: 480, end_min: 720 };
+  front.linked = true;
+  server.locks.listening = false;
+  server.locks.reason = "No connection";
+  await poll();
+  assert.deepStrictEqual(shown(0), [[2], "07:00", ""]);
+  assert.strictEqual(box(0).checked, true);
+  assert.strictEqual(text("lockstatus"), "Not listening: No connection");
+  document.activeElement = null;
+  await poll();
+  assert.deepStrictEqual(shown(0), [[2], "08:00", "12:00"]);
+});
+""")
+
+
+NEWER = """
+  // somebody else changes the window while a time field has the focus here
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  document.activeElement = until(0);
+  front.inside = { days: [2], start_min: 480, end_min: 1440 };
+  await poll();
+  assert.deepStrictEqual(shown(0), [[2], "07:00", "11:00"]);
+"""
+
+
+def test_leaving_a_time_alone_keeps_a_newer_one(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + PRESS + "run(async () => {" + NEWER + """
+  leave(until(0));
+  assert.deepStrictEqual(server.posts, []);
+  assert.deepStrictEqual(shown(0), [[2], "08:00", "00:00"]);
+  leave(until(0));
+  assert.deepStrictEqual(server.posts, []);
+""" + NEWER + """
+  // the same with the mouse, and a click that saves something else
+  press(box(0));
+  listeners.mouseup();
+  box(0).checked = true;
+  change(box(0));
+  await release();
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", linked: true }]);
+  assert.deepStrictEqual(shown(0), [[2], "08:00", "00:00"]);
+});
+""")
+
+
+@pytest.mark.parametrize("edit, saved", [
+    ('from(0).value = "09:00"; leave(from(0));', "{ days: [2], start_min: 540, end_min: 1440 }"),
+    ('until(0).value = "10:00"; leave(until(0));', "{ days: [2], start_min: 480, end_min: 600 }"),
+    ('until(0).value = "10:00"; press(box(0)); await release();', "{ days: [2], start_min: 480, end_min: 600 }"),
+], ids=["from", "until", "with the mouse"])
+def test_a_changed_time_does_not_bring_back_the_other_old_one(tmp_path, edit, saved):
+    in_stub_browser(tmp_path, WINDOW + PRESS + "run(async () => {" + NEWER + """
+  %s
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: %s }]);
+});
+""" % (edit, saved))
+
+
+def test_a_time_put_right_does_not_bring_back_old_days(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  from(0).value = "";
+  leave(from(0));
+  front.inside = { ...window1, days: [2] };
+  await poll();
+  from(0).value = "08:00";
+  leave(from(0));
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: { ...window1, days: [2], start_min: 480 } }]);
+});
+""")
+
+
+@pytest.mark.parametrize("event", ["contextmenu", "dragstart", "keydown"])
+def test_a_release_of_the_mouse_that_is_never_reported(tmp_path, event):
+    in_stub_browser(tmp_path, WINDOW + PRESS + """
+run(async () => {
+  await typed();
+  elements.locks.listeners.mousedown({ button: 0, target: box(0) });
+  listeners.%s();
+  leave(until(0));
+  assert.deepStrictEqual(server.posts, [{ device_id: "front", inside: later }]);
+});
+""" % event)
+
+
+def test_the_windows_of_two_locks(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  server.locks.locks[1] = lock("back", "Back", { inside: { days: [6], start_min: 60, end_min: 120 } });
+  front.inside = window1;
+  await poll();
+  server.post = accept;
+  assert.deepStrictEqual([shown(0), shown(1)], [[[1, 3], "07:00", "11:00"], [[6], "01:00", "02:00"]]);
+
+  // the message stays until both can be saved
+  for (const i of [0, 1]) { from(i).value = ""; leave(from(i)); }
+  from(1).value = "01:00";
+  leave(from(1));
+  assert.strictEqual(text("lockerror"), CHOOSE);
+  from(0).value = "07:00";
+  leave(from(0));
+  assert.strictEqual(text("lockerror"), "");
+  assert.deepStrictEqual(server.posts, []);
+
+  day(1, 7).checked = true;
+  change(day(1, 7));
+  await settle();
+  assert.deepStrictEqual(server.posts, [{ device_id: "back", inside: { days: [6, 7], start_min: 60, end_min: 120 } }]);
+  assert.deepStrictEqual([shown(0), shown(1)], [[[1, 3], "07:00", "11:00"], [[6, 7], "01:00", "02:00"]]);
+});
+""")
+
+
+def test_locks_that_cannot_disarm_from_inside(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  const [, matter, gone] = server.locks.locks;
+  assert.deepStrictEqual([1, 4].map((i) => [box(i).disabled, inside(i).disabled]), [[true, true], [true, true]]);
+  // one that has gone: each setting can be turned off, and nothing else
+  assert.deepStrictEqual([box(2).disabled, inside(2).disabled], [false, true]);
+  Object.assign(gone, { linked: false, inside: window1 });
+  await poll();
+  assert.deepStrictEqual([box(2).disabled, inside(2).disabled], [true, false]);
+  assert(controls(2).slice(2).every((c) => c.disabled) && !times(2).hidden);
+  server.post = accept;
+  inside(2).checked = false;
+  change(inside(2));
+  await settle();
+  assert.deepStrictEqual(server.posts, [{ device_id: "gone", inside: null }]);
+  assert.deepStrictEqual([box(2).disabled, inside(2).disabled], [true, true]);
+});
+""")
+
+
+def test_what_the_page_says_about_unlocking_from_inside(tmp_path):
+    in_stub_browser(tmp_path, WINDOW + """
+run(async () => {
+  server.locks.job = { lock_name: "Front", slot: null, at: Date.now() / 1000, inside: true };
+  await poll();
+  assert.match(text("lockjob"), /^Front was unlocked from inside at [^,]+: not disarmed yet\\.$/);
+  server.locks.job = { lock_name: "Front", slot: 2, at: Date.now() / 1000, inside: false };
+  await poll();
+  assert.match(text("lockjob"), /^Front was unlocked at .*, code slot 2: not disarmed yet\\.$/);
+
+  server.locks.time_zone = null;
+  await poll();
+  assert.strictEqual(text("lockstatus"), LISTENING);  // no lock needs it
+  front.inside = window1;
+  await poll();
+  assert.strictEqual(text("lockstatus"),
+    "Unlocking from inside does nothing yet: Home Assistant's time zone is not known");
+  server.locks.listening = false;
+  server.locks.reason = "No connection";
+  await poll();
+  assert.strictEqual(text("lockstatus"), "Not listening: No connection");
 });
 """)
 

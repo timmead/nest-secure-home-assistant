@@ -11,6 +11,7 @@ from pathlib import Path
 from . import fixtures
 
 ARM_PROFILE = "0x235a0303"
+PANIC_PROFILE = "0x235a0307"
 # PROVENANCE: the security events this simulator emits are SYNTHETIC. They are
 # built to match what upstream's decoder reads and echo the actor carried by the
 # arm command (as upstream's _build_arm_command_args_hex encodes it). They are
@@ -61,7 +62,9 @@ class SimGateway:
         self._counter = counter  # rises at each mode change; None models no counter
         self._silent = False
         self.sent: list[int] = []  # modes of the arm commands received
+        self.panics = 0  # panic commands received, those that end one included
         self._arm_failure: str | None = None
+        self._panic_failure: str | None = None
         self._armed_at: float | None = None
         self._actor: tuple[int, bytes] | None = None  # actor of the last arm command
         self._deltas: list[dict] = []
@@ -194,6 +197,11 @@ class SimGateway:
         with self._lock:
             self._arm_failure = detail
 
+    def fail_panic_commands(self, detail: str | None) -> None:
+        """Answer panic commands with this failure; None stops. An accepted one is not reported."""
+        with self._lock:
+            self._panic_failure = detail
+
     def keypad_arm(self, mode: int) -> None:
         """Arm or disarm at the Guard's own keypad: no command, so no actor."""
         if type(mode) is not int or mode not in (1, 2, 3):
@@ -263,6 +271,9 @@ class SimGateway:
                     # A silent Guard never acts on the command, nor does a failed one.
                     if not self._silent and failure is None:
                         self._apply_arm_locked(mode, parse_arm_actor(args))
+                elif cmd.get("profile_id") == PANIC_PROFILE:
+                    self.panics += 1
+                    failure = self._panic_failure
                 result_id = cmd["id"]
             except (KeyError, TypeError, ValueError, AttributeError) as err:
                 print(f"[sim-gateway] ignoring malformed command: {type(err).__name__}", flush=True)

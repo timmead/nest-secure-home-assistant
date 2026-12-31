@@ -409,13 +409,25 @@ def test_link_and_unlink(serve, locks):
     status, _, body = call(base + LOCK_LINKS)
     assert status == 200
     assert set(json.loads(body)) == {"listening", "reason", "locks", "phones", "phone", "job",
-                                     "last"}
+                                     "last", "time_zone"}
     status, answer = post_link(base, {"device_id": "front", "linked": True})
     assert status == 200 and [r["linked"] for r in answer["locks"]] == [True, False]
     assert locks.store.links()["front"].name == "Front Door Lock"
     status, answer = post_link(base, {"device_id": "front", "linked": False})
     assert status == 200 and [r["linked"] for r in answer["locks"]] == [False, False]
     assert locks.store.links() == {}
+
+
+def test_set_and_remove_the_inside_window(serve, locks):
+    base = serve(ingress=True, lock_link=locks)
+    window = {"days": [1, 5], "start_min": 420, "end_min": 660}
+    status, answer = post_link(base, {"device_id": "front", "inside": window})
+    assert status == 200 and [r["inside"] for r in answer["locks"]] == [window, None]
+    assert json.loads(call(base + LOCK_LINKS)[2])["locks"][0]["inside"] == window
+    status, answer = post_link(base, {"device_id": "front", "inside": {**window, "days": []}})
+    assert status == 400 and "at least one day" in answer["error"]
+    status, answer = post_link(base, {"device_id": "front", "inside": None})
+    assert status == 200 and [r["inside"] for r in answer["locks"]] == [None, None]
 
 
 @pytest.mark.parametrize("device_id", ["matter", "unknown"])

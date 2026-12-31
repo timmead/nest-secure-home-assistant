@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from sac_controller.arm_decision import Action, ArmState, Request, decide
@@ -7,11 +9,11 @@ ARMED = ArmState(True, 3, 7, heard_at=990.0)  # armed Away, counter as at the un
 REQ = Request(UNLOCK, 7, baseline_heard_at=990.0)
 
 
-def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None, stuck=None):
+def run(state=ARMED, req=REQ, app_arm=None, now=UNLOCK + 30, sent_at=None, stuck=None, **more):
     """app_arm: when an arm through the app was asked for, and sent unless sent_at is given."""
     return decide(state, req, arm_asked_at=app_arm,
                   arm_sent_at=app_arm if sent_at is None else sent_at,
-                  unanswered_arm=stuck, now=now)
+                  unanswered_arm=stuck, now=now, **more)
 
 
 def test_action_values():
@@ -192,3 +194,64 @@ def test_heard_in_the_future_is_not_confirmed(counter, expected):
 def test_clock_set_back_waits(heard_at, unanswered, now, expected):
     req = Request(UNLOCK, 7, last_unanswered_at=unanswered)
     assert run(ArmState(True, 3, 7, heard_at=heard_at), req, now=now) is expected
+
+
+HOME = ArmState(True, 2, 7, heard_at=990.0)
+INSIDE = Request(UNLOCK, 7, baseline_heard_at=990.0, inside=True)
+
+
+@pytest.mark.parametrize("state,kwargs,expected", [
+    (HOME, {}, Action.SEND),                                            # the first send
+    (replace(HOME, mode=1, counter=8, heard_at=1020.0), {}, Action.DISARMED),
+    (replace(HOME, mode=3), {}, Action.ARMED_AGAIN),                    # Away, even with the same counter
+    (replace(HOME, mode=3, counter=8), {}, Action.ARMED_AGAIN),         # never order_unknown
+    (replace(HOME, counter=8), {}, Action.ARMED_AGAIN),
+    (replace(HOME, mode=3, counter=8), {"app_arm": 999.0}, Action.ARMED_AGAIN),
+    (replace(HOME, mode=1, heard_at=800.0), {}, Action.WAIT),           # an old "off"
+    (HOME, {"app_arm": 995.0}, Action.WAIT),                            # no report since that arm
+    (replace(HOME, heard_at=996.0), {"app_arm": 995.0}, Action.SEND),
+    (replace(HOME, heard_at=1020.0), {"stuck": (995.0, 995.0)}, Action.WAIT),  # it may still land
+    (HOME, {"app_arm": 1001.0}, Action.ARMED_AGAIN),
+    (replace(HOME, ready=False), {}, Action.WAIT),
+    (HOME, {"now": UNLOCK + 60}, Action.WAIT),                          # silent since the unlock
+    (HOME, {"now": UNLOCK - 1}, Action.WAIT),
+])
+def test_inside(state, kwargs, expected):
+    assert run(state, INSIDE, **kwargs) is expected
+
+
+def test_inside_sends_again_only_after_a_new_report():
+    req = replace(INSIDE, last_unanswered_at=1005.0)
+    assert run(replace(HOME, heard_at=1004.0), req, now=1015.0) is Action.WAIT
+    assert run(replace(HOME, heard_at=1006.0), req, now=1015.0) is Action.SEND
+
+
+def test_an_alarm_does_not_matter_here():
+    assert run(replace(HOME, alarm=True), INSIDE) is Action.SEND
+
+
+def test_an_inside_unlock_waits_while_an_arm_is_pending():
+    assert run(HOME, INSIDE, arm_pending=True) is Action.WAIT
+    assert run(replace(HOME, mode=3), INSIDE, arm_pending=True) is Action.ARMED_AGAIN
+    assert run(arm_pending=True) is Action.SEND  # a code unlock does not care
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"now": UNLOCK + 5}, {"now": UNLOCK + 80}, {"app_arm": UNLOCK - 1, "now": UNLOCK + 2},
+])
+def test_inside_does_not_believe_a_report_from_the_future(kwargs):
+    assert run(replace(HOME, heard_at=UNLOCK + 500), INSIDE, **kwargs) is Action.WAIT
+
+
+def test_inside_without_a_baseline_or_a_counter():
+    assert run(HOME, replace(INSIDE, baseline_counter=None)) is Action.ORDER_UNKNOWN
+    assert run(replace(HOME, counter=None), INSIDE) is Action.WAIT
+
+
+@pytest.mark.parametrize("req", [INSIDE, replace(INSIDE, baseline_counter=None)])
+def test_a_panic_before_an_inside_unlock_ends_it(req):
+    assert run(HOME, req, panic_before=True) is Action.ARMED_AGAIN
+
+
+def test_a_panic_before_a_code_unlock_does_not_matter():
+    assert run(HOME, REQ, panic_before=True) is Action.SEND

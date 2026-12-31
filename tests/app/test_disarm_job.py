@@ -72,6 +72,15 @@ class Rig:
     def unlock(self, at=None, device="front", name="Front Door Lock", slot=2):
         return self.jobs.submit(Unlock(device, name, self.clock.t if at is None else at, slot))
 
+    def inside(self, at=None, device="front", name="Front Door Lock"):
+        return self.jobs.submit(Unlock(device, name, self.clock.t if at is None else at, None,
+                                       inside=True))
+
+    def see(self, mode=2, alarm=False):
+        """The app reads the Guard now."""
+        state = ArmState(True, mode, 7, heard_at=self.clock.t, alarm=alarm)
+        self.history.observe(state, now=self.clock.t)
+
     def saved(self):
         return json.loads(self.path.read_text())
 
@@ -112,7 +121,7 @@ def test_saved_before_the_first_attempt(rig):
     rig.jobs.step()
     job = seen[0]["job"]
     assert (job["device_id"], job["at"], job["slot"], job["baseline"]) == ("front", T0, 2, 7)
-    assert seen[0]["handled"] == [["front", T0]]
+    assert seen[0]["handled"] == [["front", T0, False]]
     assert rig.path.stat().st_mode & 0o777 == 0o600
 
 
@@ -280,7 +289,8 @@ def test_finishes_on_each_outcome(rig, outcome):
     assert rig.jobs.snapshot()["job"] is None
     assert rig.saved()["job"] is None
     assert rig.jobs.snapshot()["last"] == {
-        "lock_name": "Front Door Lock", "slot": 2, "at": T0, "outcome": outcome, "elapsed_s": 1.5}
+        "lock_name": "Front Door Lock", "slot": 2, "at": T0, "outcome": outcome, "elapsed_s": 1.5,
+        "inside": False}
 
 
 def test_elapsed_is_never_negative(rig):
@@ -409,7 +419,7 @@ def test_newer_unlock_replaces_the_time_and_baseline(rig):
     for at in (T0 + 5, T0 + 10):
         assert rig.unlock(at=at) is True
         assert rig.jobs.snapshot()["job"] == job
-    assert rig.saved()["handled"][-2:] == [["front", T0 + 5], ["front", T0 + 10]]
+    assert rig.saved()["handled"][-2:] == [["front", T0 + 5, False], ["front", T0 + 10, False]]
 
 
 def test_a_job_dated_in_the_future_does_not_block_a_new_unlock(rig):
@@ -661,7 +671,7 @@ def test_activity_after_the_app_disarmed_an_armed_guard(rig, mode):
     rig.unlock()
     assert rig.jobs.take_activity() is None
     rig.jobs.step()
-    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2}
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2, "inside": False}
     assert rig.jobs.take_activity() is None  # once
 
 
@@ -694,7 +704,186 @@ def test_activity_names_the_unlock_that_was_sent_for(rig, during):
     rig.unlock(at=T0 - 5)
     rig.api.script = [accept]
     rig.jobs.step()
-    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2}
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": 2, "inside": False}
+
+
+# --- unlocked from inside ---------------------------------------------------
+
+@pytest.mark.parametrize("seen", [None, dict(mode=1), dict(mode=3), dict(alarm=True)])
+def test_an_inside_unlock_needs_a_quiet_guard_armed_home(rig, seen):
+    if seen is not None:
+        rig.see(**seen)
+    assert rig.inside() is False
+    assert rig.jobs.step() is None
+    snapshot = rig.jobs.snapshot()
+    assert snapshot["job"] is None and snapshot["message"] is None and rig.api.requests == []
+
+
+@pytest.mark.parametrize("seen, reason", [
+    (None, "the app did not know the Guard's state"),
+    (dict(mode=1), "the Guard was not armed Home"),
+    (dict(alarm=True), "an alarm was running"),
+    ("code", "a code unlock is under way"),
+])
+def test_an_ignored_inside_unlock_says_why(rig, seen, reason, caplog):
+    caplog.set_level(logging.INFO, "sac.disarm_job")
+    if seen == "code":
+        rig.see()
+        rig.unlock(at=T0 - 5)
+    elif seen is not None:
+        rig.see(**seen)
+    rig.inside()
+    line = caplog.records[-1]
+    assert line.levelno == logging.INFO and line.getMessage().endswith(reason)
+
+
+def test_an_inside_unlock_without_a_baseline_is_ignored(rig, caplog):
+    caplog.set_level(logging.INFO, "sac.disarm_job")
+    rig.clock.t = 800.0  # set back to before the counter was first seen
+    rig.see()
+    assert rig.history.guard_at(800.0) == (2, False) and rig.history.baseline(800.0) is None
+    assert rig.inside() is False
+    assert rig.jobs.step() is None and rig.api.requests == []
+    snapshot = rig.jobs.snapshot()
+    assert snapshot["job"] is None and snapshot["message"] is None
+    assert caplog.records[-1].getMessage().endswith("the app did not know the Guard's arming history")
+
+
+def test_an_inside_unlock_becomes_a_job(rig):
+    rig.see()
+    assert rig.inside() is True
+    rig.api.script = [accepted(mode=2)]
+    rig.jobs.step()
+    assert rig.api.requests[0].inside is True
+    assert rig.jobs.snapshot()["last"]["inside"] is True
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": None,
+                                        "inside": True}
+
+
+def test_countdown_after_the_unlock_does_not_stop_the_retry(rig):
+    rig.see()
+    rig.inside()
+    rig.api.script = ["no_answer", answer("disarmed", attempt_at=T0 + 10)]
+    rig.jobs.step()
+    rig.clock.t += 10
+    rig.see(alarm=True)
+    rig.jobs.step()
+    assert rig.jobs.snapshot()["last"]["outcome"] == "disarmed"
+
+
+def test_a_code_within_two_seconds_of_the_knob_counts(rig):
+    rig.see()
+    rig.inside()
+    rig.clock.t += 1
+    assert rig.unlock() is True
+    assert rig.jobs.snapshot()["job"]["inside"] is False
+
+
+@pytest.mark.parametrize("offset", [-30, -1, 0])
+def test_a_code_replaces_the_knob_whatever_their_order(rig, offset):
+    rig.see()
+    rig.inside()
+    assert rig.unlock(at=T0 + offset) is True
+    job = rig.jobs.snapshot()["job"]
+    assert (job["inside"], job["at"]) == (False, T0 + offset)
+
+
+def test_a_code_during_an_inside_attempt_goes_on_after_it(rig):
+    rig.see()
+    rig.inside(at=T0)
+    rig.api.script = [during(rig, lambda: rig.unlock(at=T0 + 3), accepted(mode=2)), "disarmed"]
+    assert rig.jobs.step() == 0
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": None,
+                                        "inside": True}
+    job = rig.jobs.snapshot()["job"]
+    assert (job["inside"], job["at"], rig.outcome()) == (False, T0 + 3, None)
+    rig.jobs.step()
+    assert [(r.unlock_at, r.inside) for r in rig.api.requests] == [(T0, True), (T0 + 3, False)]
+    last = rig.jobs.snapshot()["last"]
+    assert (last["outcome"], last["inside"], last["slot"]) == ("disarmed", False, 2)
+
+
+@pytest.mark.parametrize("outcome", ["armed_again", "order_unknown", "waiting"])
+def test_the_end_of_an_inside_attempt_does_not_end_the_code_that_replaced_it(rig, outcome):
+    rig.see()
+    rig.inside()
+    rig.api.script = [during(rig, lambda: rig.unlock(at=T0 - 1), outcome)]  # its report came late
+    assert rig.jobs.step() == 0
+    assert rig.outcome() is None and rig.jobs.snapshot()["job"]["inside"] is False
+    rig.jobs.step()
+    assert rig.api.requests[1].inside is False
+
+
+def test_an_inside_attempt_without_an_answer_counts_for_the_code_that_replaced_it(rig):
+    rig.see()
+    rig.inside()
+    rig.api.script = [during(rig, lambda: rig.unlock(at=T0 + 3), answer("no_answer", T0 + 1))]
+    rig.jobs.step()
+    assert rig.saved()["job"]["last_unanswered_at"] == T0 + 1
+    rig.jobs.step()
+    request = rig.api.requests[1]
+    assert (request.inside, request.last_unanswered_at) == (False, T0 + 1)
+
+
+def test_an_inside_job_dropped_during_its_attempt(rig):
+    rig.see()
+    rig.inside()
+    rig.api.script = [during(rig, lambda: rig.jobs.drop("front", inside=True), accepted(mode=2))]
+    assert rig.jobs.step() is None
+    assert rig.jobs.take_activity() == {"lock_name": "Front Door Lock", "slot": None,
+                                        "inside": True}
+    assert rig.jobs.snapshot() == {"job": None, "last": None, "message": None}
+
+
+def test_the_knob_never_replaces_a_code(rig):
+    rig.see()
+    rig.unlock()
+    rig.clock.t += 5
+    rig.see()
+    assert rig.inside() is False
+    assert rig.jobs.snapshot()["job"]["inside"] is False
+
+
+def test_an_ignored_knob_turn_leaves_the_pending_one(rig):
+    rig.see()
+    rig.inside()
+    job = rig.jobs.snapshot()["job"]
+    rig.clock.t += 5
+    rig.see(alarm=True)  # the door was opened
+    assert rig.inside() is False
+    assert rig.jobs.snapshot()["job"] == job
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_only_the_setting_turned_off_drops_the_job(rig, inside):
+    rig.see()
+    assert (rig.inside() if inside else rig.unlock()) is True
+    rig.jobs.drop("front", inside=not inside)
+    assert rig.jobs.snapshot()["job"] is not None
+    rig.jobs.drop("front", inside=inside)
+    assert rig.jobs.snapshot()["job"] is None and rig.saved()["job"] is None
+
+
+def test_an_inside_job_survives_a_restart(rig):
+    rig.see()
+    rig.inside()
+    rig.restart()
+    rig.jobs.step()
+    assert [(r.unlock_at, r.inside) for r in rig.api.requests] == [(T0, True)]
+
+
+@pytest.mark.parametrize("first", [dict(mode=2), dict(mode=1)], ids=["taken", "ignored"])
+def test_the_same_knob_turn_is_handled_once(rig, first):
+    rig.see(**first)
+    rig.inside()
+    job = rig.jobs.snapshot()["job"]
+    rig.see()
+    assert rig.inside(at=T0) is False
+    assert rig.jobs.snapshot()["job"] == job
+    rig.restart()
+    rig.see()
+    assert rig.inside(at=T0) is False
+    assert rig.saved()["handled"] == [["front", T0, True]]
 
 
 # --- saving and loading -----------------------------------------------------
@@ -779,15 +968,31 @@ def test_save_failure_in_step_does_not_wake_the_worker(rig, monkeypatch):
 
 
 GOOD_JOB = {"id": "a", "device_id": "front", "lock_name": "Door", "at": 1000.0, "slot": 2,
-            "baseline": 7, "last_unanswered_at": None, "warned": False}
-GOOD_LAST = {"lock_name": "Door", "slot": None, "at": 1.0, "outcome": "disarmed", "elapsed_s": 2}
+            "baseline": 7, "last_unanswered_at": None, "warned": False, "inside": False}
+GOOD_LAST = {"lock_name": "Door", "slot": None, "at": 1.0, "outcome": "disarmed", "elapsed_s": 2,
+             "inside": False}
 GOOD_MESSAGE = {"id": "m", "kind": "expired", "lock_name": "Door"}
-GOOD = {"job": GOOD_JOB, "last": GOOD_LAST, "handled": [["front", 1000.0]],
+GOOD = {"job": GOOD_JOB, "last": GOOD_LAST, "handled": [["front", 1000.0, False]],
         "message": GOOD_MESSAGE}
 
 
 def bad(section, **changes):
     return json.dumps({**GOOD, section: {**GOOD[section], **changes}})
+
+
+def test_files_from_0_13_0_load(rig):
+    rig.path.parent.mkdir(parents=True)
+    rig.path.write_text(
+        '{"job": {"id": "a", "device_id": "front", "lock_name": "Door", "at": 1000.0,'
+        ' "slot": 2, "baseline": 7, "last_unanswered_at": null, "warned": false},'
+        ' "last": {"lock_name": "Door", "slot": null, "at": 1.0, "outcome": "disarmed",'
+        ' "elapsed_s": 2},'
+        ' "handled": [["front", 1000.0]], "message": null}')
+    snap = rig.restart().snapshot()
+    assert snap["job"]["inside"] is False and snap["last"]["inside"] is False
+    assert rig.unlock(at=1000.0) is False
+    rig.jobs.step()
+    assert [(r.unlock_at, r.inside) for r in rig.api.requests] == [(1000.0, False)]
 
 
 def test_a_well_formed_file_is_loaded(rig):
@@ -810,9 +1015,14 @@ def test_a_well_formed_file_is_loaded(rig):
     bad("job", last_unanswered_at=float("inf")), bad("job", warned=0),
     bad("last", outcome="waiting"), bad("last", outcome=["disarmed"]), bad("last", elapsed_s=True),
     bad("message", kind={}), bad("message", id=None),
+    bad("job", inside="yes"), bad("job", inside=0), bad("last", inside="yes"),
     json.dumps({**GOOD, "handled": {}}), json.dumps({**GOOD, "handled": [["front"]]}),
     json.dumps({**GOOD, "handled": [["front", True]]}), json.dumps({**GOOD, "handled": [[1, 1]]}),
-    json.dumps({**GOOD, "handled": ["ab"]}),
+    json.dumps({**GOOD, "handled": [["front", True, False]]}),
+    json.dumps({**GOOD, "handled": [[1, 1, False]]}),
+    json.dumps({**GOOD, "handled": [["front", 1000.0, "yes"]]}),
+    json.dumps({**GOOD, "handled": [["front", 1000.0, 0]]}),
+    json.dumps({**GOOD, "handled": ["ab"]}), json.dumps({**GOOD, "handled": "ab"}),
 ])
 def test_a_malformed_file_counts_as_empty(rig, text, caplog):
     rig.path.parent.mkdir(parents=True)

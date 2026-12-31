@@ -141,7 +141,10 @@ class GuardApi:
         return _parse_arm_state(self._call("GET", "/sac/v1/arm-state"))
 
     def lock_disarm(self, req: Request) -> dict:
-        result = self._call("POST", "/sac/v1/lock-disarm", asdict(req), timeout=LOCK_DISARM_TIMEOUT_S)
+        body = asdict(req)
+        if not body["inside"]:
+            del body["inside"]  # a code unlock asks as it always did
+        result = self._call("POST", "/sac/v1/lock-disarm", body, timeout=LOCK_DISARM_TIMEOUT_S)
         return result if isinstance(result, dict) else {}
 
 
@@ -149,15 +152,18 @@ def _parse_arm_state(body: Any) -> ArmState:
     """An answer that is not exactly an ArmState counts as not ready."""
     if not isinstance(body, dict):
         return ArmState(ready=False)
-    ready, mode, counter, heard_at = (body.get(k) for k in ("ready", "mode", "counter", "heard_at"))
+    ready, mode, counter, heard_at, alarm = (
+        body.get(k) for k in ("ready", "mode", "counter", "heard_at", "alarm"))
     ints_ok = all(v is None or type(v) is int for v in (mode, counter))
     try:
         heard_ok = heard_at is None or (type(heard_at) in (int, float) and math.isfinite(heard_at))
     except OverflowError:  # an integer too large for a float
         heard_ok = False
-    if type(ready) is not bool or not ints_ok or not heard_ok or (ready and None in (mode, counter)):
+    alarm_ok = alarm is None or type(alarm) is bool
+    if (type(ready) is not bool or not ints_ok or not heard_ok or not alarm_ok
+            or (ready and None in (mode, counter))):
         return ArmState(ready=False)
-    return ArmState(ready=ready, mode=mode, counter=counter, heard_at=heard_at)
+    return ArmState(ready=ready, mode=mode, counter=counter, heard_at=heard_at, alarm=alarm)
 
 
 def fetch_timezone(supervisor_token: Optional[str], *, url: str = SUPERVISOR_INFO_URL,

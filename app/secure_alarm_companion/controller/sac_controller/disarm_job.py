@@ -1,4 +1,4 @@
-"""The pending disarm after a keypad unlock: saved to disk and retried until it ends.
+"""The pending disarm after a lock unlock: saved to disk and retried until it ends.
 
 Whether a disarm may still be sent is decided in the Guard API (arm_decision); this
 keeps the job, retries, and records the result and the message for the user.
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .arm_decision import BLIND_RETRY_S, Request
+from .arm_decision import BLIND_RETRY_S, HOME_MODE, Request
 from .arm_history import ArmHistory
 from .settings_push import _write_atomic
 
@@ -43,6 +43,7 @@ class Unlock:
     lock_name: str
     at: float
     slot: int | None
+    inside: bool = False  # by the knob, not a code
 
 
 def _is_number(value: Any) -> bool:
@@ -60,6 +61,10 @@ def _is_whole_or_none(value: Any) -> bool:
     return value is None or type(value) is int
 
 
+def _is_bool(value: Any) -> bool:
+    return type(value) is bool
+
+
 def _is_one_of(*values: str) -> Callable[[Any], bool]:
     return lambda value: _is_text(value) and value in values
 
@@ -67,9 +72,11 @@ def _is_one_of(*values: str) -> Callable[[Any], bool]:
 _JOB = {"id": _is_text, "device_id": _is_text, "lock_name": _is_text, "at": _is_number,
         "slot": _is_whole_or_none, "baseline": _is_whole_or_none,
         "last_unanswered_at": lambda v: v is None or _is_number(v),
-        "warned": lambda v: type(v) is bool}  # still_trying was raised
+        "warned": _is_bool,  # still_trying was raised
+        "inside": _is_bool}
 _LAST = {"lock_name": _is_text, "slot": _is_whole_or_none, "at": _is_number,
-         "outcome": _is_one_of(*FINISHED, "expired"), "elapsed_s": _is_number}
+         "outcome": _is_one_of(*FINISHED, "expired"), "elapsed_s": _is_number,
+         "inside": _is_bool}
 _MESSAGE = {"id": _is_text, "kind": _is_one_of("still_trying", "dropped", *FINISHED, "expired"),
             "lock_name": _is_text}
 
@@ -83,14 +90,30 @@ def _is_saved(data: Any) -> bool:
     return (isinstance(data, dict) and data.keys() == {"job", "last", "handled", "message"}
             and _is_record(data["job"], _JOB) and _is_record(data["last"], _LAST)
             and _is_record(data["message"], _MESSAGE) and isinstance(data["handled"], list)
-            and all(isinstance(e, list) and len(e) == 2 and _is_text(e[0]) and _is_number(e[1])
-                    for e in data["handled"]))
+            and all(isinstance(e, list) and len(e) == 3 and _is_text(e[0]) and _is_number(e[1])
+                    and _is_bool(e[2]) for e in data["handled"]))
+
+
+def _upgrade(data: Any) -> None:
+    """Files from 0.13.0 and older say nothing of the knob: those were code unlocks.
+
+    Anything else that is wrong is left for _is_saved to refuse.
+    """
+    if not isinstance(data, dict):
+        return
+    for name in ("job", "last"):
+        if isinstance(data.get(name), dict):
+            data[name].setdefault("inside", False)
+    if isinstance(data.get("handled"), list):
+        data["handled"] = [[*e, False] if isinstance(e, list) and len(e) == 2 else e
+                           for e in data["handled"]]
 
 
 def _load(path: Path) -> dict:
     empty = {"job": None, "last": None, "handled": [], "message": None}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        _upgrade(data)
         if not _is_saved(data):
             raise ValueError("unexpected shape")
     except FileNotFoundError:
@@ -155,37 +178,35 @@ class DisarmJobs:
     # --- called from other threads -------------------------------------------
 
     def submit(self, unlock: Unlock) -> bool:
-        """False if this unlock was already handled."""
+        """False if this unlock was already handled, or is by the knob and does not count."""
         with self._lock:
-            if any(device == unlock.device_id and abs(at - unlock.at) <= SAME_UNLOCK_S
-                   for device, at in self._handled):
+            # A code entered just after a turn of the knob counts. A turn of the knob just
+            # after a code counts only once the code's job has ended.
+            if any(device == unlock.device_id and inside == unlock.inside
+                   and abs(at - unlock.at) <= SAME_UNLOCK_S
+                   for device, at, inside in self._handled):
                 return False
-            self._handled.append([unlock.device_id, unlock.at])
+            self._handled.append([unlock.device_id, unlock.at, unlock.inside])
             del self._handled[:-KEEP_HANDLED]
-            now = self._clock()
-            old = self._job
-            # A job dated in the future means the clock was set back since.
-            if old is None or unlock.at > old["at"] or old["at"] > now:
-                self._job = {
-                    "id": uuid.uuid4().hex, "device_id": unlock.device_id,
-                    "lock_name": unlock.lock_name, "at": unlock.at, "slot": unlock.slot,
-                    "baseline": self._history.baseline(unlock.at),
-                    "last_unanswered_at": old["last_unanswered_at"] if old else None,
-                    "warned": old["warned"] if old else False}
-                self._take_on(now)
-                log.info("%s was unlocked (slot %s): disarming the Guard",
-                         unlock.lock_name, unlock.slot)
+            # Judged once, now: an alarm that starts later is the door being opened.
+            reason = self._why_not(unlock) if unlock.inside else None
+            if reason is None:
+                self._replace(unlock)
+            else:
+                log.info("%s was unlocked from inside: not disarming: %s",
+                         unlock.lock_name, reason)
             self._save()
         self._wake.set()
-        return True
+        return reason is None
 
-    def drop(self, device_id: str) -> None:
-        """The lock was unticked."""
+    def drop(self, device_id: str, inside: bool = False) -> None:
+        """The lock's setting for this kind of unlock was turned off."""
         with self._lock:
-            if self._job is None or self._job["device_id"] != device_id:
+            job = self._job
+            if job is None or job["device_id"] != device_id or job["inside"] != inside:
                 return
-            job, self._job = self._job, None
-            log.info("%s was unticked: its disarm is dropped", job["lock_name"])
+            self._job = None
+            log.info("%s: the setting was turned off: its disarm is dropped", job["lock_name"])
             self._drops += 1
             # "Still trying" must not stay up, and may be on its way out right now.
             if job["warned"]:
@@ -265,7 +286,7 @@ class DisarmJobs:
         heard_at = None if baseline is None else self._history.heard_at(baseline)
         request = Request(unlock_at=job["at"], baseline_counter=baseline,
                           baseline_heard_at=heard_at,
-                          last_unanswered_at=job["last_unanswered_at"])
+                          last_unanswered_at=job["last_unanswered_at"], inside=job["inside"])
         started = self._clock()
         if started >= job["at"] + EXPIRE_S:
             return 0  # the next step ends it
@@ -279,7 +300,8 @@ class DisarmJobs:
         with self._lock:
             # The unlock this was sent for, even if the job was replaced or dropped meanwhile.
             if outcome == "disarmed" and _switched_off(answer):
-                self._activity = {"lock_name": job["lock_name"], "slot": job["slot"]}
+                self._activity = {"lock_name": job["lock_name"], "slot": job["slot"],
+                                  "inside": job["inside"]}
             current = self._job
             changed = False
             # About what was sent, so it counts for whichever job is pending now.
@@ -319,6 +341,43 @@ class DisarmJobs:
 
     # --- with the lock held ---------------------------------------------------
 
+    def _why_not(self, unlock: Unlock) -> Optional[str]:
+        """Why an inside unlock may not become a job; None if it may."""
+        if self._job is not None and not self._job["inside"]:
+            return "a code unlock is under way"
+        seen = self._history.guard_at(unlock.at)
+        if seen is None:
+            return "the app did not know the Guard's state"
+        mode, alarm = seen
+        if mode != HOME_MODE:
+            return "the Guard was not armed Home"
+        if alarm:
+            return "an alarm was running"
+        # Such a job could only end in doubt. It happens after the clock was set back.
+        if self._history.baseline(unlock.at) is None:
+            return "the app did not know the Guard's arming history"
+        return None
+
+    def _replace(self, unlock: Unlock) -> None:
+        """Make this unlock the job, unless the pending one stands for it."""
+        now = self._clock()
+        old = self._job
+        # A code takes over from the knob even if it is the older one: the knob may
+        # never take the place of a code. A job dated in the future means the clock
+        # was set back since.
+        if not (old is None or (old["inside"] and not unlock.inside)
+                or unlock.at > old["at"] or old["at"] > now):
+            return
+        self._job = {
+            "id": uuid.uuid4().hex, "device_id": unlock.device_id,
+            "lock_name": unlock.lock_name, "at": unlock.at, "slot": unlock.slot,
+            "baseline": self._history.baseline(unlock.at),
+            "last_unanswered_at": old["last_unanswered_at"] if old else None,
+            "warned": old["warned"] if old else False, "inside": unlock.inside}
+        self._take_on(now)
+        how = "from inside" if unlock.inside else f"(slot {unlock.slot})"
+        log.info("%s was unlocked %s: disarming the Guard", unlock.lock_name, how)
+
     def _forget(self) -> None:
         """Drop an old job without a message, one still waiting to be sent included."""
         log.info("%s: a disarm from over 24 h ago is dropped", self._job["lock_name"])
@@ -351,7 +410,8 @@ class DisarmJobs:
     def _finish(self, outcome: str, now: float) -> None:
         job = self._job
         self._last = {"lock_name": job["lock_name"], "slot": job["slot"], "at": job["at"],
-                      "outcome": outcome, "elapsed_s": max(0.0, now - job["at"])}
+                      "outcome": outcome, "elapsed_s": max(0.0, now - job["at"]),
+                      "inside": job["inside"]}
         # Good or harmless news is only worth telling after "still trying".
         if job["warned"] or outcome in ("order_unknown", "expired"):
             self._tell(outcome, job["lock_name"])

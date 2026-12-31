@@ -1,5 +1,6 @@
 import json
 import logging
+from dataclasses import replace
 
 import pytest
 
@@ -141,3 +142,85 @@ def test_unreadable_file_is_empty(tmp_path, caplog):
     path.mkdir()  # reading a directory raises OSError
     assert ArmHistory(path).baseline(100) is None
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+HOME = ArmState(True, 2, 7, heard_at=990.0, alarm=False)
+
+
+def test_guard_at(tmp_path):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(HOME, 1000.0)
+    history.observe(HOME, 1001.0)
+    history.observe(replace(HOME, alarm=True), 1002.0)
+    assert history.guard_at(999.0) is None
+    assert history.guard_at(1001.9) == (2, False)
+    assert history.guard_at(1002.0) == (2, True)
+    assert history.guard_at(1007.0) == (2, True)    # 5 s after the last reading
+    assert history.guard_at(1007.1) is None
+
+
+@pytest.mark.parametrize("state", [
+    replace(HOME, ready=False), replace(HOME, alarm=None),
+    replace(HOME, heard_at=None), replace(HOME, heard_at=819.9)])  # over 180 s before
+def test_a_reading_that_says_too_little_is_a_gap(tmp_path, state):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(HOME, 1000.0)
+    history.observe(state, 1001.0)
+    assert history.guard_at(1000.0) == (2, False)
+    assert history.guard_at(1001.0) is None
+    history.observe(HOME, 1002.0)
+    assert history.guard_at(1002.0) == (2, False)
+    assert history.guard_at(1001.5) is None
+
+
+@pytest.mark.parametrize("heard_at, known", [
+    (820.0, True), (1001.0, True), (1001.1, False)])
+def test_how_old_or_early_a_heard_from_time_may_be(tmp_path, heard_at, known):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(replace(HOME, heard_at=heard_at), 1000.0)
+    assert history.guard_at(1000.0) == ((2, False) if known else None)
+
+
+def test_readings_are_not_saved(tmp_path):
+    path = tmp_path / "h.json"
+    ArmHistory(path).observe(HOME, 1000.0)
+    again = ArmHistory(path)
+    assert again.guard_at(1000.0) is None
+    assert again.baseline(1000.0) == 7
+
+
+@pytest.mark.parametrize("heard_at, known", [(895.0, (2, False)), (990.0, None)])
+def test_a_clock_set_back_forgets_the_readings(tmp_path, heard_at, known):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(HOME, 1000.0)
+    # With the old heard-from time, now far ahead, the new reading does not count itself.
+    history.observe(replace(HOME, heard_at=heard_at), 900.0)
+    assert history.guard_at(1000.0) is None
+    assert history.guard_at(900.0) == known
+
+
+def test_a_clock_set_back_to_after_the_last_clear_reading_forgets_too(tmp_path):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(HOME, 1000.0)
+    history.observe(replace(HOME, alarm=None), 1100.0)
+    history.observe(HOME, 1050.0)
+    assert history.guard_at(1000.0) is None
+    assert history.guard_at(1050.0) == (2, False)
+
+
+def test_a_gap_is_remembered(tmp_path):
+    history = ArmHistory(tmp_path / "h.json")
+    history.observe(HOME, 1000.0)
+    history.observe(HOME, 1020.0)
+    assert history.guard_at(1003.0) == (2, False)
+    assert history.guard_at(1010.0) is None
+    assert history.guard_at(1020.0) == (2, False)
+
+
+def test_keeps_the_newest_100_spans(tmp_path):
+    history = ArmHistory(tmp_path / "h.json")
+    for i in range(101):
+        history.observe(replace(HOME, alarm=bool(i % 2)), 1000.0 + i)
+    assert history.guard_at(1000.0) is None
+    assert history.guard_at(1001.0) == (2, True)
+    assert history.guard_at(1100.0) == (2, False)

@@ -25,7 +25,7 @@ When someone unlocks the front door with a valid code, the Guard should disarm. 
 
 ## Must never happen
 
-- An unlock from inside, by key, or from Home Assistant disarms the Guard.
+- An unlock from Home Assistant disarms the Guard, or one from inside does outside the rules of the [inside unlock design](2026-12-30-inside-unlock-design.md).
 - An old unlock switches off an alarm that was set after it.
 - The app reports success from out-of-date Guard data.
 - A PIN is read, stored or logged by this feature.
@@ -74,8 +74,6 @@ All parts are in the app. The integration does not change.
 
 ```
 Locks that disarm the Guard
-Unlocking with a code disarms the Guard. Unlocking from inside, with a
-key or from Home Assistant does not.
 
 [x] Front Door Lock      Entry Hall
 [ ] Garage Lock          Garage    Not supported yet
@@ -84,6 +82,8 @@ Notify   [ Tim's iPhone          v ]
 Status   Listening for unlocks
 Last     5:20 PM  Front Door Lock, code slot 2: disarmed in 1.4 s
 ```
+
+The screen's text about what disarms has changed: each lock's row now names its two settings. See the [inside unlock design](2026-12-30-inside-unlock-design.md).
 
 ### Recognising a code unlock
 

@@ -89,7 +89,7 @@ def observe_arm_state(api: GuardApi, history: ArmHistory, links: LinkStore, *,
     failing = False
     while True:
         try:
-            if links.links():
+            if links.any():
                 state = api.arm_state()
                 now = clock()  # after the answer: the counter is not known to be older
                 history.observe(state, now)
